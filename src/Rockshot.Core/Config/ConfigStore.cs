@@ -1,0 +1,267 @@
+/**
+ * [INPUT]: 依赖 Tomlyn 的 TomlSerializer / TomlTable；依赖 Config/RockshotConfig、Input/HotkeyGesture
+ * [OUTPUT]: ConfigStore（Load / Save / Import / Parse）、ConfigIssue
+ * [POS]: config.toml 与 RockshotConfig 的唯一转换层。规则与 macOS 版一致:
+ *        未知键原样保留、不报错；任一已知键类型或取值错误，整份不导入。
+ *        保存时只改写已知键，用户手写的其他段（如 macOS 专有键）不丢。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+ */
+using Rockshot.Core.Input;
+using Tomlyn;
+using Tomlyn.Model;
+
+namespace Rockshot.Core.Config;
+
+public sealed record ConfigIssue(string Key, string Message);
+
+public sealed class ConfigStore
+{
+    private readonly string path;
+    /// <summary>上次读到的完整表；保存时在它上面改写已知键，保留未知键。</summary>
+    private TomlTable document = new();
+
+    public ConfigStore(string path) => this.path = path;
+
+    public string FilePath => path;
+
+    // ============================================================
+    // MARK: - Load / Save
+    // ============================================================
+
+    /// <summary>读配置。文件不存在或有错误时返回默认值，错误放进 issues。</summary>
+    public RockshotConfig Load(out IReadOnlyList<ConfigIssue> issues)
+    {
+        if (!File.Exists(path))
+        {
+            issues = [];
+            document = new TomlTable();
+            return new RockshotConfig();
+        }
+        var (config, table, found) = Parse(File.ReadAllText(path));
+        issues = found;
+        if (found.Count > 0) return new RockshotConfig();
+        document = table!;
+        return config!;
+    }
+
+    public void Save(RockshotConfig config)
+    {
+        Write(document, config);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var tmp = path + ".tmp";
+        File.WriteAllText(tmp, TomlSerializer.Serialize(document));
+        File.Move(tmp, path, overwrite: true);
+    }
+
+    /// <summary>导入外部文件。有错误时什么都不改，返回错误。</summary>
+    public IReadOnlyList<ConfigIssue> Import(string sourceFile, out RockshotConfig? imported)
+    {
+        var (config, table, issues) = Parse(File.ReadAllText(sourceFile));
+        imported = null;
+        if (issues.Count > 0) return issues;
+        document = table!;
+        imported = config;
+        Save(config!);
+        return [];
+    }
+
+    public void Export(RockshotConfig config, string destination)
+    {
+        Write(document, config);
+        File.WriteAllText(destination, TomlSerializer.Serialize(document));
+    }
+
+    // ============================================================
+    // MARK: - Parse
+    // ============================================================
+
+    public static (RockshotConfig? Config, TomlTable? Table, IReadOnlyList<ConfigIssue> Issues) Parse(string text)
+    {
+        TomlTable table;
+        try
+        {
+            table = TomlSerializer.Deserialize<TomlTable>(text) ?? new TomlTable();
+        }
+        catch (Exception e)
+        {
+            return (null, null, [new ConfigIssue("", e.Message)]);
+        }
+
+        var issues = new List<ConfigIssue>();
+        var c = new RockshotConfig();
+        var r = new Reader(table, issues);
+
+        r.String("general", "language", v => c.General.Language = v, "system", "en", "zh-Hans");
+        r.Bool("general", "play_sounds", v => c.General.PlaySounds = v);
+        r.Bool("general", "start_at_login", v => c.General.StartAtLogin = v);
+        r.String("general", "export_location", v => c.General.ExportLocation = v);
+
+        r.String("capture.naming", "screenshot_template", v => c.Capture.ScreenshotTemplate = v);
+        r.String("capture.screenshot", "format", v => c.Capture.Format = v switch
+        {
+            "jpeg" or "jpg" => ImageFormat.Jpeg,
+            "webp" => ImageFormat.Webp,
+            _ => ImageFormat.Png,
+        }, "png", "jpeg", "jpg", "webp", "heic", "avif");
+        r.Bool("capture.screenshot", "show_cursor", v => c.Capture.ShowCursor = v);
+        r.Int("capture.screenshot", "delayed_capture_seconds", v => c.Capture.DelayedCaptureSeconds = v, 1, 60);
+        r.Bool("capture.screenshot", "show_magnifier_by_default", v => c.Capture.ShowMagnifier = v);
+
+        r.Bool("capture.after.screenshot", "save", v => c.AfterCapture.Save = v);
+        r.Bool("capture.after.screenshot", "quick_access", v => c.AfterCapture.QuickAccess = v);
+        r.Bool("capture.after.screenshot", "copy_file", v => c.AfterCapture.CopyFile = v);
+        r.Bool("capture.after.screenshot", "open_annotate", v => c.AfterCapture.OpenAnnotate = v);
+
+        r.Bool("quick_access", "enabled", v => c.QuickAccess.Enabled = v);
+        r.String("quick_access", "position", v => c.QuickAccess.Position = Enum.Parse<QuickAccessPosition>(v, ignoreCase: true),
+            "topLeading", "topTrailing", "bottomLeading", "bottomTrailing");
+        r.Bool("quick_access", "auto_dismiss", v => c.QuickAccess.AutoDismiss = v);
+        r.Double("quick_access", "auto_dismiss_delay", v => c.QuickAccess.AutoDismissDelay = v, 1, 120);
+        r.Bool("quick_access", "pause_countdown_on_hover", v => c.QuickAccess.PauseCountdownOnHover = v);
+
+        r.Bool("history", "enabled", v => c.History.Enabled = v);
+        r.Int("history", "retention_days", v => c.History.RetentionDays = v, 0, 3650);
+        r.Int("history", "max_count", v => c.History.MaxCount = v, 0, 100000);
+
+        r.Bool("clipboard", "enabled", v => c.Clipboard.Enabled = v);
+        r.Int("clipboard", "max_count", v => c.Clipboard.MaxCount = v, 0, 100000);
+        r.Int("clipboard", "retention_days", v => c.Clipboard.RetentionDays = v, 0, 3650);
+        r.Bool("clipboard", "paste_on_select", v => c.Clipboard.PasteOnSelect = v);
+        r.Bool("clipboard", "recognize_image_text", v => c.Clipboard.RecognizeImageText = v);
+        r.Bool("clipboard", "include_captures", v => c.Clipboard.IncludeCaptures = v);
+        r.StringList("clipboard", "excluded_apps", v => c.Clipboard.ExcludedApps = v.Select(s => s.ToLowerInvariant()).ToList());
+
+        foreach (var action in Enum.GetValues<ShortcutAction>())
+        {
+            r.String("shortcuts", action.Key(), v =>
+            {
+                // 另一平台的写法（如 macOS 的 ⌘⇧4）解析不了：跳过，保留默认值
+                if (v.Length == 0 || HotkeyGesture.Parse(v) is not null) c.Shortcuts[action] = v;
+            });
+        }
+
+        return issues.Count > 0 ? (null, null, issues) : (c, table, issues);
+    }
+
+    // ============================================================
+    // MARK: - Write
+    // ============================================================
+
+    private static void Write(TomlTable doc, RockshotConfig c)
+    {
+        doc["schema_version"] = 1L;
+        Set(doc, "general", "language", c.General.Language);
+        Set(doc, "general", "play_sounds", c.General.PlaySounds);
+        Set(doc, "general", "start_at_login", c.General.StartAtLogin);
+        Set(doc, "general", "export_location", c.General.ExportLocation);
+
+        Set(doc, "capture.naming", "screenshot_template", c.Capture.ScreenshotTemplate);
+        Set(doc, "capture.screenshot", "format", c.Capture.Format.ToString().ToLowerInvariant());
+        Set(doc, "capture.screenshot", "show_cursor", c.Capture.ShowCursor);
+        Set(doc, "capture.screenshot", "delayed_capture_seconds", (long)c.Capture.DelayedCaptureSeconds);
+        Set(doc, "capture.screenshot", "show_magnifier_by_default", c.Capture.ShowMagnifier);
+
+        Set(doc, "capture.after.screenshot", "save", c.AfterCapture.Save);
+        Set(doc, "capture.after.screenshot", "quick_access", c.AfterCapture.QuickAccess);
+        Set(doc, "capture.after.screenshot", "copy_file", c.AfterCapture.CopyFile);
+        Set(doc, "capture.after.screenshot", "open_annotate", c.AfterCapture.OpenAnnotate);
+
+        Set(doc, "quick_access", "enabled", c.QuickAccess.Enabled);
+        var pos = c.QuickAccess.Position.ToString();
+        Set(doc, "quick_access", "position", char.ToLowerInvariant(pos[0]) + pos[1..]);
+        Set(doc, "quick_access", "auto_dismiss", c.QuickAccess.AutoDismiss);
+        Set(doc, "quick_access", "auto_dismiss_delay", c.QuickAccess.AutoDismissDelay);
+        Set(doc, "quick_access", "pause_countdown_on_hover", c.QuickAccess.PauseCountdownOnHover);
+
+        Set(doc, "history", "enabled", c.History.Enabled);
+        Set(doc, "history", "retention_days", (long)c.History.RetentionDays);
+        Set(doc, "history", "max_count", (long)c.History.MaxCount);
+
+        Set(doc, "clipboard", "enabled", c.Clipboard.Enabled);
+        Set(doc, "clipboard", "max_count", (long)c.Clipboard.MaxCount);
+        Set(doc, "clipboard", "retention_days", (long)c.Clipboard.RetentionDays);
+        Set(doc, "clipboard", "paste_on_select", c.Clipboard.PasteOnSelect);
+        Set(doc, "clipboard", "recognize_image_text", c.Clipboard.RecognizeImageText);
+        Set(doc, "clipboard", "include_captures", c.Clipboard.IncludeCaptures);
+        var apps = new TomlArray();
+        foreach (var app in c.Clipboard.ExcludedApps) apps.Add(app);
+        Set(doc, "clipboard", "excluded_apps", apps);
+
+        foreach (var (action, gesture) in c.Shortcuts.OrderBy(kv => kv.Key))
+            Set(doc, "shortcuts", action.Key(), gesture);
+    }
+
+    private static void Set(TomlTable doc, string section, string key, object value) =>
+        Section(doc, section, create: true)![key] = value;
+
+    private static TomlTable? Section(TomlTable doc, string dotted, bool create)
+    {
+        var current = doc;
+        foreach (var part in dotted.Split('.'))
+        {
+            if (current.TryGetValue(part, out var next) && next is TomlTable t)
+            {
+                current = t;
+                continue;
+            }
+            if (!create) return null;
+            var made = new TomlTable();
+            current[part] = made;
+            current = made;
+        }
+        return current;
+    }
+
+    // ============================================================
+    // MARK: - Typed reader
+    // ============================================================
+
+    private sealed class Reader(TomlTable doc, List<ConfigIssue> issues)
+    {
+        private bool TryGet(string section, string key, out object value)
+        {
+            value = null!;
+            var table = Section(doc, section, create: false);
+            return table is not null && table.TryGetValue(key, out value!);
+        }
+
+        private void Fail(string section, string key, string message) =>
+            issues.Add(new ConfigIssue($"{section}.{key}", message));
+
+        public void Bool(string section, string key, Action<bool> apply)
+        {
+            if (!TryGet(section, key, out var v)) return;
+            if (v is bool b) apply(b); else Fail(section, key, "expected true or false");
+        }
+
+        public void Int(string section, string key, Action<int> apply, int min, int max)
+        {
+            if (!TryGet(section, key, out var v)) return;
+            if (v is long l && l >= min && l <= max) apply((int)l);
+            else Fail(section, key, $"expected an integer from {min} to {max}");
+        }
+
+        public void Double(string section, string key, Action<double> apply, double min, double max)
+        {
+            if (!TryGet(section, key, out var v)) return;
+            double? d = v switch { double x => x, long l => l, _ => null };
+            if (d is { } ok && ok >= min && ok <= max) apply(ok);
+            else Fail(section, key, $"expected a number from {min} to {max}");
+        }
+
+        public void String(string section, string key, Action<string> apply, params string[] allowed)
+        {
+            if (!TryGet(section, key, out var v)) return;
+            if (v is not string s) { Fail(section, key, "expected a string"); return; }
+            if (allowed.Length > 0 && !allowed.Contains(s)) { Fail(section, key, $"expected one of: {string.Join(", ", allowed)}"); return; }
+            apply(s);
+        }
+
+        public void StringList(string section, string key, Action<List<string>> apply)
+        {
+            if (!TryGet(section, key, out var v)) return;
+            if (v is TomlArray arr && arr.All(x => x is string)) apply(arr.Cast<string>().ToList());
+            else Fail(section, key, "expected an array of strings");
+        }
+    }
+}
