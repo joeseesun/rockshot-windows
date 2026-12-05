@@ -1,0 +1,246 @@
+/**
+ * [INPUT]: 依赖 Shell/AppServices、Shell/TrayIcon、Capture/*、QuickAccess/*、Pin/PinWindow、Annotate/AnnotateWindow、Clipboard/ClipboardPanel、Ocr/OcrService、Settings/SettingsWindow、Updates/UpdateService
+ * [OUTPUT]: AppController（Start、Run 快捷键与托盘命令、IQuickAccessActions 实现、HandleExternalArgs）
+ * [POS]: 应用的总调度。快捷键、托盘、第二实例传来的参数都汇到这里，再分派给截图、面板、标注、设置。
+ *        这里只编排，不画界面、不读写数据库。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+ */
+using System.Diagnostics;
+using System.Windows;
+using Rockshot.App.Annotate;
+using Rockshot.App.Capture;
+using Rockshot.App.Clipboard;
+using Rockshot.App.Infrastructure;
+using Rockshot.App.Ocr;
+using Rockshot.App.Pin;
+using Rockshot.App.QuickAccess;
+using Rockshot.App.Settings;
+using Rockshot.App.Updates;
+using Rockshot.Core.Clips;
+using Rockshot.Core.Config;
+
+namespace Rockshot.App.Shell;
+
+internal sealed class AppController : IQuickAccessActions
+{
+    private readonly AppServices services;
+    private TrayIcon? tray;
+
+    public CaptureService Capture { get; }
+    public PostCaptureHandler PostCapture { get; }
+    public QuickAccessManager QuickAccess { get; }
+    public ClipboardPanel Panel { get; }
+
+    public AppController(AppServices services)
+    {
+        this.services = services;
+        var config = () => services.Config;
+        Capture = new CaptureService(() => services.Config.Capture.ShowCursor, () => services.Config.Capture.ShowMagnifier);
+        PostCapture = new PostCaptureHandler(config, services.Paths, services.Library);
+        QuickAccess = new QuickAccessManager(config, this);
+        Panel = new ClipboardPanel(services.Library)
+        {
+            OpenSettings = () => SettingsWindow.ShowSingle(services),
+            // 剪贴图片的载荷不能被覆盖：以无路径方式打开，保存走另存为
+            OpenEditor = (path, item) =>
+            {
+                if (item is ClipFeedItem) AnnotateWindow.Open(ImageCodec.Load(path), null);
+                else AnnotateWindow.OpenFile(path);
+            },
+        };
+        AppSettings.PasteOnSelectProvider = () => services.Config.Clipboard.PasteOnSelect;
+
+        Capture.ChromeVisibilityRequested += QuickAccess.SetChromeVisible;
+        PostCapture.QuickAccessRequested += QuickAccess.Add;
+        PostCapture.AnnotateRequested += saved => AnnotateWindow.OpenFile(saved.Path);
+        AnnotateWindow.Saved = path =>
+        {
+            services.Library.NotifyFileChanged(path);
+            QuickAccess.RefreshFile(path);
+        };
+        AnnotateWindow.DefaultDirectory = () => PostCapture.ExportDirectory;
+        PinWindow.OpenInEditor = image => AnnotateWindow.Open(image, null);
+        services.Hotkeys.Triggered += action => _ = RunAsync(action);
+    }
+
+    public void Start(bool background)
+    {
+        tray = new TrayIcon(() => services.Config);
+        tray.Command += cmd => _ = RunAsync(cmd);
+        var conflicts = services.Hotkeys.Apply(services.Config.Shortcuts);
+        services.ClipboardMonitor.Start();
+        services.Library.Prune();
+
+        if (conflicts.Count > 0)
+            tray.Notify(L10n.T("notify.hotkeyConflictTitle"),
+                string.Join(", ", conflicts.Select(c => services.Config.Shortcuts[c])), () => SettingsWindow.ShowSingle(services, "shortcuts"));
+        if (services.ConfigIssues.Count > 0)
+            tray.Notify(L10n.T("notify.configInvalidTitle"), services.ConfigIssues[0].Key + ": " + services.ConfigIssues[0].Message);
+        if (!background)
+            Onboarding.WelcomeWindow.ShowOnce(services.Paths.DataDir, services.Config, () => SettingsWindow.ShowSingle(services));
+
+        UpdateService.StartBackgroundChecks(version => Application.Current.Dispatcher.BeginInvoke(() =>
+            tray.Notify(L10n.T("update.readyTitle"), string.Format(L10n.T("update.readyBody"), version), UpdateService.ApplyAndRestart)));
+    }
+
+    public void Stop() => tray?.Dispose();
+
+    /// <summary>第二个实例启动时的参数。无参数时打开设置。</summary>
+    public void HandleExternalArgs(string[] args)
+    {
+        var cmd = args.FirstOrDefault()?.ToLowerInvariant();
+        switch (cmd)
+        {
+            case "--background": break;
+            case "--clipboard": Panel.ShowPanel(); break;
+            case "--capture-area": _ = RunAsync(ShortcutAction.Area); break;
+            default: SettingsWindow.ShowSingle(services); break;
+        }
+    }
+
+    // ============================================================
+    // MARK: - Commands
+    // ============================================================
+
+    public Task RunAsync(TrayCommand cmd) => cmd switch
+    {
+        TrayCommand.CaptureArea => RunAsync(ShortcutAction.Area),
+        TrayCommand.CaptureFullscreen => RunAsync(ShortcutAction.Fullscreen),
+        TrayCommand.CaptureWindow => RunAsync(ShortcutAction.ActiveWindow),
+        TrayCommand.RepeatArea => RunAsync(ShortcutAction.RepeatArea),
+        TrayCommand.DelayedCapture => RunAsync(ShortcutAction.DelayedCapture),
+        TrayCommand.CaptureText => RunAsync(ShortcutAction.Ocr),
+        TrayCommand.PickColor => RunAsync(ShortcutAction.PickColor),
+        TrayCommand.OpenClipboard => RunAsync(ShortcutAction.Clipboard),
+        TrayCommand.OpenAnnotate => RunAsync(ShortcutAction.Annotate),
+        _ => RunTrayOnly(cmd),
+    };
+
+    private Task RunTrayOnly(TrayCommand cmd)
+    {
+        switch (cmd)
+        {
+            case TrayCommand.TogglePauseClipboard:
+                services.ClipboardMonitor.Paused = !services.ClipboardMonitor.Paused;
+                tray?.SetClipboardPaused(services.ClipboardMonitor.Paused);
+                break;
+            case TrayCommand.IgnoreNextCopy:
+                services.ClipboardMonitor.IgnoreNext();
+                break;
+            case TrayCommand.OpenSettings:
+                SettingsWindow.ShowSingle(services);
+                break;
+            case TrayCommand.CheckForUpdates:
+                SettingsWindow.ShowSingle(services, "about");
+                break;
+            case TrayCommand.OpenDataFolder:
+                Process.Start("explorer.exe", services.Paths.DataDir);
+                break;
+            case TrayCommand.Quit:
+                Application.Current.Shutdown();
+                break;
+        }
+        return Task.CompletedTask;
+    }
+
+    public async Task RunAsync(ShortcutAction action)
+    {
+        try
+        {
+            switch (action)
+            {
+                case ShortcutAction.Area:
+                    Handle(await Capture.AreaAsync());
+                    break;
+                case ShortcutAction.Fullscreen:
+                    foreach (var shot in await Capture.FullscreenAsync()) Handle(shot);
+                    break;
+                case ShortcutAction.ActiveWindow:
+                    Handle(await Capture.ActiveWindowAsync());
+                    break;
+                case ShortcutAction.RepeatArea:
+                    Handle(await Capture.RepeatAreaAsync());
+                    break;
+                case ShortcutAction.DelayedCapture:
+                    Handle(await Capture.DelayedAsync(services.Config.Capture.DelayedCaptureSeconds));
+                    break;
+                case ShortcutAction.Ocr:
+                    await CaptureTextAsync();
+                    break;
+                case ShortcutAction.PickColor:
+                    if (await Capture.PickColorAsync() is { } color)
+                    {
+                        var hex = $"#{color.R:X2}{color.G:X2}{color.B:X2}";
+                        services.Library.CopyText(hex);
+                        tray?.Notify(L10n.T("notify.colorCopied"), hex);
+                    }
+                    break;
+                case ShortcutAction.Clipboard:
+                    Panel.Toggle();
+                    break;
+                case ShortcutAction.Annotate:
+                    OpenAnnotateFromClipboardOrFile();
+                    break;
+            }
+        }
+        catch (Exception e)
+        {
+            Log.Error($"Action {action} failed", e);
+            tray?.Notify("Rockshot", e.Message);
+        }
+    }
+
+    private void Handle(CaptureResult? result)
+    {
+        if (result is null) return;
+        PostCapture.Handle(result);
+    }
+
+    private async Task CaptureTextAsync()
+    {
+        var shot = await Capture.SelectTextAsync();
+        if (shot is null) return;
+        var codes = OcrService.DecodeQr(shot.Image);
+        var text = codes.Count > 0 ? string.Join("\n", codes) : await OcrService.RecognizeAsync(shot.Image);
+        if (text.Length == 0)
+        {
+            tray?.Notify(L10n.T("notify.noText"), OcrService.IsAvailable ? L10n.T("notify.noTextBody") : L10n.T("notify.ocrUnavailable"));
+            return;
+        }
+        services.Library.CopyText(text);
+        var isLink = ClipClassifier.IsLink(text.Trim());
+        tray?.Notify(codes.Count > 0 ? L10n.T("notify.qrCopied") : string.Format(L10n.T("notify.textCopied"), text.Length), text,
+            isLink ? () => Process.Start(new ProcessStartInfo(text.Trim()) { UseShellExecute = true }) : null);
+    }
+
+    private void OpenAnnotateFromClipboardOrFile()
+    {
+        if (System.Windows.Clipboard.ContainsImage() && ClipboardReader.Retry(System.Windows.Clipboard.GetImage) is { } image)
+        {
+            AnnotateWindow.Open(image, null);
+            return;
+        }
+        var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "Images|*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif" };
+        if (dialog.ShowDialog() == true) AnnotateWindow.OpenFile(dialog.FileName);
+    }
+
+    // ============================================================
+    // MARK: - Quick Access actions
+    // ============================================================
+
+    public void Copy(SavedCapture capture) =>
+        ClipboardWriter.WriteImage(ImageCodec.Load(capture.Path), capture.Path, ingest: capture.History is null);
+
+    public string Save(SavedCapture capture) => PostCapture.SaveToExport(capture);
+
+    public void Edit(SavedCapture capture) => AnnotateWindow.OpenFile(capture.Path);
+
+    public void Pin(SavedCapture capture) => PinWindow.Open(ImageCodec.Load(capture.Path), capture.Capture.ScreenRect);
+
+    public void Delete(SavedCapture capture)
+    {
+        if (capture.History is { } h) services.Store.DeleteCaptures([h.Id]);
+        try { File.Delete(capture.Path); }
+        catch (IOException e) { Log.Warn($"Delete failed: {e.Message}"); }
+    }
+}

@@ -1,0 +1,53 @@
+# [POS]: 发布。推送 v* 标签后打包自包含 win-x64，用 Velopack 生成 Setup.exe / 便携包 / 增量包，并发布到本仓库 Releases。
+#        packId 固定为 ai.qiaomu.rockshot：安装目录与数据目录 %LOCALAPPDATA%\Rockshot 分开，卸载不删用户数据。
+# [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag to release, e.g. v0.1.0
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Version
+        shell: pwsh
+        run: echo "VERSION=$($env:TAG.TrimStart('v'))" >> $env:GITHUB_ENV
+
+      - name: Test core
+        run: dotnet test tests/Rockshot.Core.Tests -c Release
+
+      - name: Publish app
+        run: dotnet publish src/Rockshot.App -c Release -r win-x64 --self-contained -o publish -p:Version=${{ env.VERSION }}
+
+      - name: Pack and upload
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          dotnet tool install -g vpk --version 1.2.161
+          $repo = "https://github.com/${{ github.repository }}"
+          vpk download github --repoUrl $repo --token $env:GH_TOKEN
+          vpk pack --packId ai.qiaomu.rockshot --packVersion $env:VERSION --packDir publish `
+            --mainExe Rockshot.exe --packTitle Rockshot --packAuthors "乔木" `
+            --icon src/Rockshot.App/Assets/Rockshot.ico
+          vpk upload github --repoUrl $repo --token $env:GH_TOKEN --publish `
+            --releaseName "Rockshot $env:VERSION" --tag $env:TAG

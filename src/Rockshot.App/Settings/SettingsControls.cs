@@ -1,0 +1,192 @@
+/**
+ * [INPUT]: 依赖 Theme/Palette、Shell/HotkeyManager（录入时暂停全局快捷键）与 VirtualKeys、Rockshot.Core.Input.HotkeyGesture、Infrastructure/L10n
+ * [OUTPUT]: SettingsControls（PageTitle、SectionLabel、Card、Toggle、Choice、Number、Text、Folder、Hotkey、Action 行构造器）
+ * [POS]: 设置页的行组件工厂。每行左边是标题与说明，右边是控件；卡片内行间用细线分隔。
+ *        所有页面都用这些构造器，保证一致的间距与字号。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+ */
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using Microsoft.Win32;
+using Rockshot.App.Infrastructure;
+using Rockshot.App.Shell;
+using Rockshot.App.Theme;
+using Rockshot.Core.Input;
+using Rockshot.Core.Storage;
+
+namespace Rockshot.App.Settings;
+
+internal static class SettingsControls
+{
+    public static TextBlock PageTitle(string text) => new()
+    {
+        Text = text, FontSize = 22, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 16),
+    };
+
+    public static TextBlock SectionLabel(string text) => new()
+    {
+        Text = text, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Palette.Brush("Rs.TextMuted"),
+        Margin = new Thickness(2, 12, 0, 8),
+    };
+
+    public static Border Card(params FrameworkElement[] rows)
+    {
+        var stack = new StackPanel();
+        for (var i = 0; i < rows.Length; i++)
+        {
+            if (i > 0) stack.Children.Add(new Border { Height = 1, Background = Palette.Brush("Rs.Stroke") });
+            stack.Children.Add(rows[i]);
+        }
+        return new Border
+        {
+            Background = Palette.Brush("Rs.CardBg"),
+            BorderBrush = Palette.Brush("Rs.Stroke"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Margin = new Thickness(0, 0, 0, 14),
+            Child = stack,
+        };
+    }
+
+    private static Grid Row(string title, string? hint, FrameworkElement control, FrameworkElement? below = null)
+    {
+        var grid = new Grid { Margin = new Thickness(16, 12, 16, 12) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition());
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 16, 0) };
+        text.Children.Add(new TextBlock { Text = title, FontSize = 13, TextWrapping = TextWrapping.Wrap });
+        if (hint is not null)
+            text.Children.Add(new TextBlock { Text = hint, FontSize = 12, Foreground = Palette.Brush("Rs.TextMuted"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
+        if (below is not null) text.Children.Add(below);
+        grid.Children.Add(text);
+        control.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(control, 1);
+        grid.Children.Add(control);
+        return grid;
+    }
+
+    public static Grid Toggle(string title, string? hint, bool value, Action<bool> onChange)
+    {
+        var box = new CheckBox { IsChecked = value, Style = (Style)Application.Current.Resources["Rs.Switch"] };
+        box.Click += (_, _) => onChange(box.IsChecked == true);
+        return Row(title, hint, box);
+    }
+
+    public static Grid Choice(string title, string? hint, (string Value, string Label)[] options, string current, Action<string> onChange)
+    {
+        var combo = new ComboBox { MinWidth = 160 };
+        foreach (var (value, label) in options) combo.Items.Add(new ComboBoxItem { Content = label, Tag = value });
+        combo.SelectedItem = combo.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == current) ?? combo.Items[0];
+        combo.SelectionChanged += (_, _) =>
+        {
+            if (combo.SelectedItem is ComboBoxItem { Tag: string v }) onChange(v);
+        };
+        return Row(title, hint, combo);
+    }
+
+    public static Grid Number(string title, string? hint, int value, int min, int max, Action<int> onChange)
+    {
+        var box = new TextBox { Text = value.ToString(), Width = 90, TextAlignment = TextAlignment.Right };
+        void Commit()
+        {
+            if (int.TryParse(box.Text, out var v))
+            {
+                v = Math.Clamp(v, min, max);
+                box.Text = v.ToString();
+                onChange(v);
+            }
+            else box.Text = value.ToString();
+        }
+        box.LostKeyboardFocus += (_, _) => Commit();
+        box.KeyDown += (_, e) => { if (e.Key == Key.Enter) Commit(); };
+        return Row(title, hint, box);
+    }
+
+    public static Grid Text(string title, string? hint, string value, Action<string> onChange, FrameworkElement? below = null)
+    {
+        var box = new TextBox { Text = value, Width = 280 };
+        void Commit() { if (box.Text != value) { value = box.Text; onChange(box.Text); } }
+        box.LostKeyboardFocus += (_, _) => Commit();
+        box.KeyDown += (_, e) => { if (e.Key == Key.Enter) Commit(); };
+        return Row(title, hint, box, below);
+    }
+
+    public static Grid Folder(string title, string value, Action<string> onChange)
+    {
+        var label = new TextBlock { Text = AppPaths.ExpandHome(value), FontSize = 12, Foreground = Palette.Brush("Rs.TextMuted"), TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 3, 0, 0) };
+        var button = new Button { Content = L10n.T("settings.choose"), Padding = new Thickness(14, 5, 14, 5) };
+        button.Click += (_, _) =>
+        {
+            var dialog = new OpenFolderDialog { InitialDirectory = AppPaths.ExpandHome(value) };
+            if (dialog.ShowDialog() != true) return;
+            value = dialog.FolderName;
+            label.Text = value;
+            onChange(value);
+        };
+        return Row(title, null, button, label);
+    }
+
+    public static Grid Action(string title, string? hint, string buttonText, Action onClick, FrameworkElement? below = null)
+    {
+        var button = new Button { Content = buttonText, Padding = new Thickness(14, 5, 14, 5) };
+        button.Click += (_, _) => onClick();
+        return Row(title, hint, button, below);
+    }
+
+    /// <summary>快捷键录入框：获得焦点时暂停全局快捷键；Backspace / Delete 清除。</summary>
+    public static Grid Hotkey(string title, string? warning, string value, HotkeyManager hotkeys, Action<string> onChange)
+    {
+        var box = new TextBox
+        {
+            Text = value.Length == 0 ? L10n.T("settings.unbound") : value,
+            Width = 200,
+            IsReadOnly = true,
+            IsReadOnlyCaretVisible = false,
+            TextAlignment = TextAlignment.Center,
+            Cursor = Cursors.Hand,
+        };
+        box.GotKeyboardFocus += (_, _) =>
+        {
+            hotkeys.Suspend();
+            box.Text = L10n.T("settings.pressKeys");
+        };
+        box.LostKeyboardFocus += (_, _) =>
+        {
+            hotkeys.Resume();
+            box.Text = value.Length == 0 ? L10n.T("settings.unbound") : value;
+        };
+        box.PreviewKeyDown += (_, e) =>
+        {
+            e.Handled = true;
+            var key = e.Key == Key.System ? e.SystemKey : e.Key;
+            if (key is Key.Back or Key.Delete && Keyboard.Modifiers == ModifierKeys.None)
+            {
+                value = "";
+                onChange(value);
+                Keyboard.ClearFocus();
+                return;
+            }
+            if (key == Key.Escape)
+            {
+                Keyboard.ClearFocus();
+                return;
+            }
+            var name = VirtualKeys.NameOf(key);
+            if (name is null) return;
+            var mods = HotkeyModifiers.None;
+            if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) mods |= HotkeyModifiers.Ctrl;
+            if (Keyboard.Modifiers.HasFlag(ModifierKeys.Alt)) mods |= HotkeyModifiers.Alt;
+            if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) mods |= HotkeyModifiers.Shift;
+            if (Keyboard.Modifiers.HasFlag(ModifierKeys.Windows)) mods |= HotkeyModifiers.Win;
+            var gesture = HotkeyGesture.Parse(new HotkeyGesture(mods, name).ToString());
+            if (gesture is null) return;
+            value = gesture.ToString();
+            onChange(value);
+            Keyboard.ClearFocus();
+        };
+        var warn = warning is null ? null : new TextBlock { Text = warning, FontSize = 12, Foreground = Palette.Brush("Rs.Danger"), Margin = new Thickness(0, 3, 0, 0) };
+        return Row(title, null, box, warn);
+    }
+}

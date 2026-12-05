@@ -1,0 +1,113 @@
+/**
+ * [INPUT]: 依赖 Capture/CaptureNaming 的默认模板
+ * [OUTPUT]: RockshotConfig 及其分段（General、Capture、AfterCapture、QuickAccess、History、Clipboard、Shortcuts）、ImageFormat、QuickAccessPosition、ShortcutAction
+ * [POS]: 全部用户设置的内存模型，带默认值。ConfigStore 负责与 config.toml 互转；
+ *        App 层只读写这个对象，再调用 ConfigStore.Save。键名与默认值见 CROSS_PLATFORM.md 第 5 节。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+ */
+using Rockshot.Core.Capture;
+
+namespace Rockshot.Core.Config;
+
+public enum ImageFormat { Png, Jpeg, Webp }
+
+public enum QuickAccessPosition { TopLeading, TopTrailing, BottomLeading, BottomTrailing }
+
+/// <summary>可绑定全局快捷键的动作。存储名见 ShortcutActions.Key。</summary>
+public enum ShortcutAction { Area, Fullscreen, RepeatArea, ActiveWindow, Ocr, Clipboard, Annotate, DelayedCapture, PickColor }
+
+public static class ShortcutActions
+{
+    public static string Key(this ShortcutAction a) => a switch
+    {
+        ShortcutAction.Area => "area",
+        ShortcutAction.Fullscreen => "fullscreen",
+        ShortcutAction.RepeatArea => "repeat_area",
+        ShortcutAction.ActiveWindow => "active_window",
+        ShortcutAction.Ocr => "ocr",
+        ShortcutAction.Clipboard => "clipboard",
+        ShortcutAction.Annotate => "annotate",
+        ShortcutAction.DelayedCapture => "delayed_capture",
+        ShortcutAction.PickColor => "pick_color",
+        _ => a.ToString(),
+    };
+
+    /// <summary>默认快捷键。空字符串表示未绑定。</summary>
+    public static string Default(this ShortcutAction a) => a switch
+    {
+        ShortcutAction.Area => "Ctrl+Shift+4",
+        ShortcutAction.Fullscreen => "Ctrl+Shift+3",
+        ShortcutAction.RepeatArea => "Ctrl+Alt+Shift+4",
+        ShortcutAction.ActiveWindow => "Ctrl+Shift+9",
+        ShortcutAction.Ocr => "Ctrl+Shift+2",
+        ShortcutAction.Clipboard => "Ctrl+Shift+V",
+        ShortcutAction.Annotate => "Ctrl+Shift+A",
+        _ => "",
+    };
+}
+
+public sealed class RockshotConfig
+{
+    public GeneralSection General { get; set; } = new();
+    public CaptureSection Capture { get; set; } = new();
+    public AfterCaptureSection AfterCapture { get; set; } = new();
+    public QuickAccessSection QuickAccess { get; set; } = new();
+    public HistorySection History { get; set; } = new();
+    public ClipboardSection Clipboard { get; set; } = new();
+    public Dictionary<ShortcutAction, string> Shortcuts { get; set; } =
+        Enum.GetValues<ShortcutAction>().ToDictionary(a => a, a => a.Default());
+
+    public sealed class GeneralSection
+    {
+        /// <summary>"system" | "en" | "zh-Hans"</summary>
+        public string Language { get; set; } = "system";
+        public bool PlaySounds { get; set; } = true;
+        public bool StartAtLogin { get; set; }
+        public string ExportLocation { get; set; } = "~/Pictures/Rockshot";
+    }
+
+    public sealed class CaptureSection
+    {
+        public string ScreenshotTemplate { get; set; } = CaptureNaming.DefaultScreenshotTemplate;
+        public ImageFormat Format { get; set; } = ImageFormat.Png;
+        public bool ShowCursor { get; set; }
+        public int DelayedCaptureSeconds { get; set; } = 3;
+        public bool ShowMagnifier { get; set; } = true;
+    }
+
+    public sealed class AfterCaptureSection
+    {
+        public bool Save { get; set; } = true;
+        public bool QuickAccess { get; set; } = true;
+        public bool CopyFile { get; set; } = true;
+        public bool OpenAnnotate { get; set; }
+    }
+
+    public sealed class QuickAccessSection
+    {
+        public bool Enabled { get; set; } = true;
+        public QuickAccessPosition Position { get; set; } = QuickAccessPosition.BottomTrailing;
+        public bool AutoDismiss { get; set; } = true;
+        public double AutoDismissDelay { get; set; } = 8.0;
+        public bool PauseCountdownOnHover { get; set; } = true;
+    }
+
+    public sealed class HistorySection
+    {
+        public bool Enabled { get; set; } = true;
+        public int RetentionDays { get; set; } = 30;
+        public int MaxCount { get; set; } = 500;
+    }
+
+    public sealed class ClipboardSection
+    {
+        public bool Enabled { get; set; } = true;
+        public int MaxCount { get; set; } = 1000;
+        public int RetentionDays { get; set; } = 30;
+        public bool PasteOnSelect { get; set; } = true;
+        public bool RecognizeImageText { get; set; } = true;
+        public bool IncludeCaptures { get; set; } = true;
+        public List<string> ExcludedApps { get; set; } =
+            ["1password.exe", "keepass.exe", "keepassxc.exe", "bitwarden.exe", "dashlane.exe", "enpass.exe", "lastpass.exe"];
+    }
+}

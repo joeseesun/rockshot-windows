@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Rockshot.App/Rockshot.App.csproj" />
+    <Project Path="src/Rockshot.Core/Rockshot.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Rockshot.Core.Tests/Rockshot.Core.Tests.csproj" />
+  </Folder>
+</Solution>

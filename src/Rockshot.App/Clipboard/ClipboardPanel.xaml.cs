@@ -1,0 +1,276 @@
+/**
+ * [INPUT]: 依赖 Clipboard/ClipboardPanelViewModel、Clipboard/ClipLibrary、Rockshot.Core.Clips.ClipTextTransform、Infrastructure/Native 与 L10n
+ * [OUTPUT]: ClipboardPanel（ShowPanel 记住前台窗口后唤出、键盘导航、粘贴回原窗口、右键菜单）
+ * [POS]: 剪贴板面板窗口（默认 Ctrl+Shift+V）。唤出时记下原前台窗口，回车把条目粘贴回去；
+ *        失去焦点即隐藏，进程常驻不退出。打开时重置为「全部」并清空搜索，与 macOS 一致。
+ *        中文输入法组字时（IME 处理中）放行按键，不当作面板快捷键。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+ */
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using Rockshot.App.Infrastructure;
+using Rockshot.Core.Clips;
+
+namespace Rockshot.App.Clipboard;
+
+internal partial class ClipboardPanel : Window
+{
+    private readonly ClipLibrary library;
+    private readonly ClipboardPanelViewModel vm;
+    private IntPtr target;
+    private bool reloadPending;
+    private bool modal;
+
+    /// <summary>打开设置与标注由 AppController 注入。</summary>
+    public Action? OpenSettings { get; set; }
+    public Action<string, FeedItem>? OpenEditor { get; set; }
+
+    public ClipboardPanel(ClipLibrary library)
+    {
+        InitializeComponent();
+        this.library = library;
+        vm = new ClipboardPanelViewModel(library);
+        DataContext = vm;
+        SourceInitialized += (_, _) => Native.SetToolWindow(new WindowInteropHelper(this).Handle, noActivate: false);
+        Deactivated += (_, _) =>
+        {
+            if (!modal && IsVisible) Hide();
+        };
+        library.Changed += () => Dispatcher.BeginInvoke(() =>
+        {
+            if (IsVisible) ScheduleReload();
+            else reloadPending = true;
+        });
+        vm.Rows.CollectionChanged += (_, _) => EmptyHint.Visibility = vm.Rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    public void Toggle()
+    {
+        if (IsVisible && IsActive) Hide();
+        else ShowPanel();
+    }
+
+    public void ShowPanel()
+    {
+        target = Native.GetForegroundWindow();
+        library.ReconcileDeletedFiles();
+        vm.ResetFilters();
+        vm.Reload();
+        reloadPending = false;
+        Show();
+        Activate();
+        SearchBox.Focus();
+        if (vm.Rows.Count > 0) FeedList.ScrollIntoView(vm.Rows[0]);
+    }
+
+    private void ScheduleReload()
+    {
+        if (reloadPending) return;
+        reloadPending = true;
+        Dispatcher.BeginInvoke(() =>
+        {
+            reloadPending = false;
+            vm.Reload();
+        }, System.Windows.Threading.DispatcherPriority.Background);
+    }
+
+    // ============================================================
+    // MARK: - Keyboard
+    // ============================================================
+
+    private void OnSearchKey(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.ImeProcessed) return;
+        HandleNavigation(e);
+    }
+
+    private void OnListKey(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Delete)
+        {
+            DeleteSelected();
+            e.Handled = true;
+            return;
+        }
+        HandleNavigation(e);
+    }
+
+    private void HandleNavigation(KeyEventArgs e)
+    {
+        var ctrl = Keyboard.Modifiers == ModifierKeys.Control;
+        switch (e.Key)
+        {
+            case Key.Escape:
+                Hide();
+                break;
+            case Key.Down:
+                Move(1);
+                break;
+            case Key.Up:
+                Move(-1);
+                break;
+            case Key.Enter:
+                _ = PasteSelectedAsync();
+                break;
+            case Key.C when ctrl && SearchBox.SelectionLength == 0:
+                CopySelected();
+                break;
+            case Key.D when ctrl:
+                OnFavorite(this, new RoutedEventArgs());
+                break;
+            case Key.E when ctrl:
+                OnEdit(this, new RoutedEventArgs());
+                break;
+            case Key.OemComma when ctrl:
+                OnSettings(this, new RoutedEventArgs());
+                break;
+            case >= Key.D1 and <= Key.D9 when ctrl:
+                var index = e.Key - Key.D1;
+                if (index < vm.Rows.Count)
+                {
+                    vm.Selected = vm.Rows[index];
+                    CopySelected();
+                    Hide();
+                }
+                break;
+            default:
+                return;
+        }
+        e.Handled = true;
+    }
+
+    private void Move(int delta)
+    {
+        if (vm.Rows.Count == 0) return;
+        var i = vm.Selected is null ? -1 : vm.Rows.IndexOf(vm.Selected);
+        var next = Math.Clamp(i + delta, 0, vm.Rows.Count - 1);
+        vm.Selected = vm.Rows[next];
+        FeedList.ScrollIntoView(vm.Selected);
+    }
+
+    // ============================================================
+    // MARK: - Actions
+    // ============================================================
+
+    private async Task PasteSelectedAsync()
+    {
+        if (vm.Selected is not { } row) return;
+        Hide();
+        if (AppSettings.PasteOnSelect) await library.PasteAsync(row.Item, target);
+        else library.Copy(row.Item);
+    }
+
+    private void CopySelected()
+    {
+        if (vm.Selected is { } row) library.Copy(row.Item);
+    }
+
+    private void DeleteSelected()
+    {
+        var items = FeedList.SelectedItems.OfType<FeedRow>().Select(r => r.Item).ToList();
+        if (items.Count == 0) return;
+        if (items.Count > 1)
+        {
+            modal = true;
+            var ok = MessageBox.Show(this, string.Format(L10n.T("panel.deleteMany"), items.Count), "Rockshot",
+                MessageBoxButton.OKCancel, MessageBoxImage.Warning) == MessageBoxResult.OK;
+            modal = false;
+            Activate();
+            if (!ok) return;
+        }
+        library.Delete(items);
+    }
+
+    private void OnRowDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (e.OriginalSource is DependencyObject d && ItemsControl.ContainerFromElement(FeedList, d) is ListBoxItem)
+            _ = PasteSelectedAsync();
+    }
+
+    private void OnPaste(object sender, RoutedEventArgs e) => _ = PasteSelectedAsync();
+
+    private void OnCopy(object sender, RoutedEventArgs e)
+    {
+        CopySelected();
+        Hide();
+    }
+
+    private void OnEdit(object sender, RoutedEventArgs e)
+    {
+        if (vm.Selected is not { } row || library.ImagePathOf(row.Item) is not { } path) return;
+        Hide();
+        OpenEditor?.Invoke(path, row.Item);
+    }
+
+    private void OnFavorite(object sender, RoutedEventArgs e)
+    {
+        if (vm.Selected is { } row) library.ToggleFavorite(row.Item);
+    }
+
+    private void OnTagsKey(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) return;
+        TagsBox.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
+        e.Handled = true;
+    }
+
+    private void OnSettings(object sender, RoutedEventArgs e)
+    {
+        Hide();
+        OpenSettings?.Invoke();
+    }
+
+    private void OnClose(object sender, RoutedEventArgs e) => Hide();
+
+    private void OnDragArea(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ButtonState == MouseButtonState.Pressed && e.OriginalSource is not TextBox) DragMove();
+    }
+
+    // ============================================================
+    // MARK: - Context menu
+    // ============================================================
+
+    private void OnRowMenuOpened(object sender, RoutedEventArgs e)
+    {
+        RowMenu.Items.Clear();
+        if (vm.Selected is not { } row) return;
+        void Add(string key, Action action, bool enabled = true)
+        {
+            var item = new MenuItem { Header = L10n.T(key), IsEnabled = enabled };
+            item.Click += (_, _) => action();
+            RowMenu.Items.Add(item);
+        }
+        Add("panel.paste", () => _ = PasteSelectedAsync());
+        Add("panel.copy", CopySelected);
+        Add("panel.edit", () => OnEdit(this, new RoutedEventArgs()), library.ImagePathOf(row.Item) is not null);
+        Add(row.IsFavorite ? "panel.unfavorite" : "panel.favorite", () => library.ToggleFavorite(row.Item));
+        if (row.Item is CaptureFeedItem cap)
+            Add("panel.showInFolder", () => System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{cap.Record.FilePath}\""));
+        if (row.Item is ClipFeedItem { Record.PlainText: { Length: > 0 } text })
+        {
+            var transforms = new MenuItem { Header = L10n.T("panel.transform") };
+            foreach (var t in Enum.GetValues<ClipTextTransform>())
+            {
+                var mi = new MenuItem { Header = t.Title() };
+                mi.Click += (_, _) =>
+                {
+                    if (t.Apply(text) is { } result) library.CopyText(result);
+                };
+                transforms.Items.Add(mi);
+            }
+            RowMenu.Items.Add(transforms);
+        }
+        RowMenu.Items.Add(new Separator());
+        Add("panel.delete", DeleteSelected);
+    }
+}
+
+/// <summary>面板需要读的少量设置；由 AppController 在启动时绑定。</summary>
+internal static class AppSettings
+{
+    public static Func<bool> PasteOnSelectProvider { get; set; } = () => true;
+    public static bool PasteOnSelect => PasteOnSelectProvider();
+}

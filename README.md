@@ -1,3 +1,84 @@
 # Rockshot for Windows
 
-截图与剪贴板合一的 Windows 工具。Rockshot macOS 版的 Windows 重写。
+截图与剪贴板合一的 Windows 小工具。它是 [Rockshot for macOS](https://github.com/joeseesun/rockshot) 的 Windows 版，功能和数据格式与 Mac 版一致。
+
+A screenshot tool and clipboard history in one small Windows app. It is the Windows edition of [Rockshot for macOS](https://github.com/joeseesun/rockshot), with the same features and data format.
+
+## 功能 · Features
+
+| 功能 | 说明 |
+|---|---|
+| 区域 / 全屏 / 窗口截图 | 多显示器、混合 DPI；悬停自动吸附窗口；放大镜像素级对齐；可重复上次区域、延时截图 |
+| 快速访问卡片 | 截图后在角落出现：复制、保存、编辑、贴图、删除，可直接拖进聊天软件 |
+| 标注编辑器 | 矩形、椭圆、箭头、直线、画笔、荧光笔、文字、序号、模糊、聚光、裁剪、渐变背景；撤销重做 |
+| 贴图 | 置顶浮窗，滚轮缩放，调整透明度 |
+| 文字识别 OCR | 框选即识别并复制，中英文都支持；自动识别二维码 |
+| 取色 | 点一下复制 HEX |
+| 剪贴板历史 | 文本、链接、代码、颜色、图片、文件自动分类；搜索 `#标签` `type:image` `from:chrome` `is:fav`；Ctrl+1..9 快速粘贴；文本转换 |
+| 隐私 | 尊重密码管理器的「不记录」标记，可排除指定应用，可暂停或忽略下一次复制；数据只在本机 |
+| 自动更新 | 后台下载新版本，点击通知重启安装 |
+
+| Feature | Notes |
+|---|---|
+| Area / fullscreen / window capture | Multi-monitor and mixed DPI, window snapping, pixel magnifier, repeat last area, delayed capture |
+| Quick Access card | Copy, save, edit, pin, delete, or drag the shot straight into another app |
+| Annotation editor | Shapes, arrows, pen, highlighter, text, counters, blur, spotlight, crop, gradient background, undo/redo |
+| Pin | Always-on-top image with zoom and opacity |
+| OCR | Select an area to copy its text; QR codes are decoded too |
+| Color picker | Click to copy the HEX value |
+| Clipboard history | Auto-categorized items, search syntax, Ctrl+1..9 quick paste, text transforms |
+| Privacy | Honors password-manager "do not record" flags, app exclusions, pause; everything stays local |
+| Auto update | Downloads in the background, installs on restart |
+
+## 默认快捷键 · Default shortcuts
+
+| 动作 Action | 快捷键 Shortcut |
+|---|---|
+| 截取区域 Capture area | `Ctrl+Shift+4` |
+| 截取全屏 Capture fullscreen | `Ctrl+Shift+3` |
+| 截取当前窗口 Capture window | `Ctrl+Shift+9` |
+| 重复上次区域 Repeat last area | `Ctrl+Alt+Shift+4` |
+| 识别文字 Capture text | `Ctrl+Shift+2` |
+| 剪贴板历史 Clipboard history | `Ctrl+Shift+V` |
+| 标注剪贴板图片 Annotate | `Ctrl+Shift+A` |
+
+都可以在设置里改。快捷键被其他程序占用时，Rockshot 会提示。
+All shortcuts can be changed in Settings. Rockshot tells you when another app already uses one.
+
+## 安装 · Install
+
+从 [Releases](https://github.com/joeseesun/rockshot-windows/releases) 下载 `ai.qiaomu.rockshot-win-Setup.exe` 并运行。需要 Windows 10 1809 或更新版本，64 位。
+
+Download `ai.qiaomu.rockshot-win-Setup.exe` from [Releases](https://github.com/joeseesun/rockshot-windows/releases) and run it. Requires 64-bit Windows 10 1809 or later.
+
+> 安装包暂未签名，Windows SmartScreen 会提示「未知发布者」，点「更多信息 → 仍要运行」即可。
+> The installer is not code-signed yet. In the SmartScreen prompt choose "More info → Run anyway".
+
+## 数据位置 · Data
+
+| 内容 | 路径 |
+|---|---|
+| 资料库、剪贴载荷、日志 | `%LOCALAPPDATA%\Rockshot` |
+| 配置文件（与 Mac 版同格式） | `%USERPROFILE%\.config\rockshot\config.toml` |
+| 截图默认保存位置 | `图片\Rockshot` |
+
+卸载不会删除这些数据。Uninstalling keeps this data.
+
+## 开发 · Development
+
+```bash
+dotnet test tests/Rockshot.Core.Tests
+```
+
+```bash
+dotnet publish src/Rockshot.App -c Release -r win-x64 --self-contained -o publish
+```
+
+- `src/Rockshot.Core`：纯逻辑，跨平台，有单测。Platform-independent logic with tests.
+- `src/Rockshot.App`：WPF 界面与 Windows 系统集成。WPF UI and Windows integration.
+- `Rockshot.exe --selftest <dir>`：真机自检，把每个窗口截图和 `results.json` 写到目录里。CI 每次都跑并上传结果。Runs an end-to-end self-test and writes screenshots plus `results.json`.
+- 打 `v*` 标签后，`release.yml` 用 Velopack 打包并发布到 Releases。Tagging `v*` builds and publishes a release with Velopack.
+
+## 许可 · License
+
+BSD-3-Clause. 第三方许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

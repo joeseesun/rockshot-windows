@@ -1,0 +1,301 @@
+/**
+ * [INPUT]: 依赖 Shell/AppServices 与 AppController、Capture/*、Clipboard/*、Annotate/*、Pin/PinWindow、Settings/SettingsWindow、
+ *          Onboarding/WelcomeWindow、Ocr/OcrService、ZXing（生成二维码）
+ * [OUTPUT]: SelfTest.RunAsync（逐项真机检查，写 results.json 与每个窗口的 PNG，返回进程退出码）
+ * [POS]: 没有 Windows 开发机时的验收手段。CI 在 windows-latest 上运行 Rockshot.exe --selftest <dir>，
+ *        再把目录作为 artifact 上传，人工查看截图。数据目录由 Program 指向 <dir>/data，不碰用户数据。
+ *        关键项失败返回 1；OCR、粘贴、快捷键依赖运行环境，只记警告。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+ */
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Rockshot.App.Annotate;
+using Rockshot.App.Capture;
+using Rockshot.App.Clipboard;
+using Rockshot.App.Infrastructure;
+using Rockshot.App.Ocr;
+using Rockshot.App.Onboarding;
+using Rockshot.App.Pin;
+using Rockshot.App.Settings;
+using Rockshot.App.Shell;
+using Rockshot.Core.Clips;
+using ZXing;
+using ZXing.QrCode;
+
+namespace Rockshot.App.Diagnostics;
+
+internal sealed class SelfTest(AppServices services, AppController controller, string outDir)
+{
+    private sealed record Check(string Name, bool Ok, bool Critical, string Detail);
+
+    private readonly List<Check> checks = [];
+
+    public async Task<int> RunAsync()
+    {
+        services.Config.General.ExportLocation = Path.Combine(outDir, "exports");
+        services.Config.QuickAccess.AutoDismiss = false;
+        services.ClipboardMonitor.Start();
+
+        await Step("clipboard.ingest", true, ClipboardIngestAsync);
+        await Step("capture.fullscreen", true, CaptureAsync);
+        await Step("window.panel", true, PanelAsync);
+        await Step("window.annotate", true, AnnotateAsync);
+        await Step("window.settings", true, SettingsAsync);
+        await Step("window.pin", true, PinAsync);
+        await Step("window.welcome", false, WelcomeAsync);
+        await Step("window.overlay", true, OverlayAsync);
+        await Step("ocr", false, OcrAsync);
+        await Step("qr", true, QrAsync);
+        await Step("paste", false, PasteAsync);
+        await Step("hotkeys", false, HotkeysAsync);
+        await Step("desktop", false, async () => { await Idle(400); SaveScreen("desktop"); return "ok"; });
+
+        var json = JsonSerializer.Serialize(new
+        {
+            version = AppInfo.Version,
+            os = Environment.OSVersion.VersionString,
+            monitors = Monitors.All().Select(m => $"{m.Device} {m.Bounds.Width}x{m.Bounds.Height}@{m.Bounds.X},{m.Bounds.Y}"),
+            checks,
+        }, new JsonSerializerOptions { WriteIndented = true });
+        File.WriteAllText(Path.Combine(outDir, "results.json"), json);
+        foreach (var c in checks) Console.WriteLine($"{(c.Ok ? "PASS" : c.Critical ? "FAIL" : "WARN")} {c.Name}: {c.Detail}");
+        return checks.Any(c => c.Critical && !c.Ok) ? 1 : 0;
+    }
+
+    private async Task Step(string name, bool critical, Func<Task<string>> body)
+    {
+        try
+        {
+            checks.Add(new Check(name, true, critical, await body()));
+        }
+        catch (Exception e)
+        {
+            Log.Error($"Self-test {name} failed", e);
+            checks.Add(new Check(name, false, critical, e.Message));
+        }
+    }
+
+    // ============================================================
+    // MARK: - Checks
+    // ============================================================
+
+    private async Task<string> ClipboardIngestAsync()
+    {
+        var samples = new (Action Write, ClipKind Expected)[]
+        {
+            (() => System.Windows.Clipboard.SetText("Rockshot self-test plain text"), ClipKind.Text),
+            (() => System.Windows.Clipboard.SetText("https://github.com/joeseesun/rockshot-windows"), ClipKind.Link),
+            (() => System.Windows.Clipboard.SetText("public static int Main(string[] args)\n{\n    return 0;\n}"), ClipKind.Code),
+            (() => System.Windows.Clipboard.SetText("#2563EB"), ClipKind.Color),
+            (() => System.Windows.Clipboard.SetImage(SampleImage(320, 200, "Clipboard image")), ClipKind.Image),
+            (() =>
+            {
+                var file = Path.Combine(outDir, "sample.txt");
+                File.WriteAllText(file, "sample");
+                System.Windows.Clipboard.SetFileDropList([file]);
+            }, ClipKind.File),
+        };
+        var missing = new List<string>();
+        foreach (var (write, expected) in samples)
+        {
+            write();
+            await Idle(450);
+            var latest = services.Store.AllClips().OrderByDescending(c => c.CreatedAt).FirstOrDefault();
+            if (latest?.Kind != expected) missing.Add($"{expected}→{latest?.Kind.ToString() ?? "none"}");
+        }
+        if (missing.Count > 0) throw new InvalidOperationException("kind mismatch: " + string.Join(", ", missing));
+        return $"{services.Store.AllClips().Count} clips";
+    }
+
+    private async Task<string> CaptureAsync()
+    {
+        var shots = await controller.Capture.FullscreenAsync();
+        if (shots.Count == 0) throw new InvalidOperationException("no monitor captured");
+        foreach (var shot in shots) controller.PostCapture.Handle(shot);
+        await Idle(600);
+        var exported = Directory.GetFiles(Path.Combine(outDir, "exports"));
+        if (exported.Length < shots.Count) throw new InvalidOperationException($"saved {exported.Length} of {shots.Count}");
+        if (controller.QuickAccess.Cards.Count == 0) throw new InvalidOperationException("no quick access card");
+        SaveScreen("quick-access");
+        return $"{shots.Count} shots, {shots[0].Image.PixelWidth}x{shots[0].Image.PixelHeight}";
+    }
+
+    private async Task<string> PanelAsync()
+    {
+        controller.Panel.ShowPanel();
+        await Idle(700);
+        SaveWindow(controller.Panel, "panel");
+        controller.Panel.Hide();
+        return "rendered";
+    }
+
+    private async Task<string> AnnotateAsync()
+    {
+        var w = AnnotateWindow.Open(SampleImage(900, 560, "Annotate"), null);
+        var doc = w.Canvas.Document;
+        w.Canvas.Commit(() =>
+        {
+            doc.Items.Add(new BoxAnnotation { Kind = BoxKind.Rectangle, Rect = new Rect(80, 80, 260, 140) });
+            doc.Items.Add(new LineAnnotation { A = new Point(420, 380), B = new Point(560, 260), Arrow = true });
+            doc.Items.Add(new CounterAnnotation { Center = new Point(640, 140), Number = 1 });
+            doc.Items.Add(new TextAnnotation { Origin = new Point(420, 420), Text = "Rockshot 标注" });
+            doc.Items.Add(new BoxAnnotation { Kind = BoxKind.Blur, Rect = new Rect(600, 360, 200, 120) });
+        });
+        await Idle(500);
+        SaveWindow(w, "annotate");
+        Save(w.RenderForTest(), "annotate-export");
+        w.MarkClean();
+        w.Close();
+        return $"{doc.Items.Count} annotations";
+    }
+
+    private async Task<string> SettingsAsync()
+    {
+        SettingsWindow.ShowSingle(services);
+        var w = SettingsWindow.Instance ?? throw new InvalidOperationException("settings did not open");
+        foreach (var page in new[] { "general", "capture", "quickAccess", "clipboard", "shortcuts", "advanced", "about" })
+        {
+            w.Navigate(page);
+            await Idle(300);
+            SaveWindow(w, $"settings-{page}");
+        }
+        w.Close();
+        return "7 pages";
+    }
+
+    private async Task<string> PinAsync()
+    {
+        var w = PinWindow.Open(SampleImage(400, 240, "Pinned"));
+        await Idle(300);
+        SaveWindow(w, "pin");
+        w.Close();
+        return "rendered";
+    }
+
+    private async Task<string> WelcomeAsync()
+    {
+        WelcomeWindow.ShowOnce(services.Paths.DataDir, services.Config, () => { });
+        await Idle(400);
+        var w = Application.Current.Windows.OfType<WelcomeWindow>().FirstOrDefault()
+                ?? throw new InvalidOperationException("welcome did not open");
+        SaveWindow(w, "welcome");
+        w.Close();
+        return "rendered";
+    }
+
+    private async Task<string> OverlayAsync()
+    {
+        var screen = ScreenGrabber.Grab(includeCursor: false);
+        var session = SelectionSession.ShowForInspection(screen, WindowFinder.List());
+        await Idle(600);
+        SaveScreen("overlay");
+        session.Cancel();
+        return $"{screen.Monitors.Count} monitors";
+    }
+
+    private async Task<string> OcrAsync()
+    {
+        if (!OcrService.IsAvailable) throw new InvalidOperationException("no OCR language installed");
+        var text = await OcrService.RecognizeAsync(SampleImage(900, 200, "Rockshot OCR 2026"));
+        if (!text.Contains("Rockshot", StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException($"got '{text}'");
+        return text;
+    }
+
+    private Task<string> QrAsync()
+    {
+        const string content = "https://github.com/joeseesun/rockshot-windows";
+        var writer = new BarcodeWriterPixelData
+        {
+            Format = BarcodeFormat.QR_CODE,
+            Options = new QrCodeEncodingOptions { Width = 300, Height = 300, Margin = 2 },
+        };
+        var data = writer.Write(content);
+        var bitmap = BitmapSource.Create(data.Width, data.Height, 96, 96, PixelFormats.Bgra32, null, data.Pixels, data.Width * 4);
+        var decoded = OcrService.DecodeQr(bitmap);
+        if (!decoded.Contains(content)) throw new InvalidOperationException($"decoded [{string.Join(",", decoded)}]");
+        return Task.FromResult(content);
+    }
+
+    private async Task<string> PasteAsync()
+    {
+        var box = new TextBox { Width = 360, Margin = new Thickness(20) };
+        var w = new Window { Title = "Paste target", Content = box, SizeToContent = SizeToContent.WidthAndHeight, Topmost = true };
+        w.Show();
+        w.Activate();
+        box.Focus();
+        await Idle(300);
+        services.Library.CopyText("paste-check-42");
+        await Paster.PasteIntoAsync(new System.Windows.Interop.WindowInteropHelper(w).Handle);
+        await Idle(500);
+        var got = box.Text;
+        w.Close();
+        if (!got.Contains("paste-check-42")) throw new InvalidOperationException($"textbox has '{got}'");
+        return "pasted";
+    }
+
+    private Task<string> HotkeysAsync()
+    {
+        var conflicts = services.Hotkeys.Apply(services.Config.Shortcuts);
+        services.Hotkeys.Suspend();
+        if (conflicts.Count > 0) throw new InvalidOperationException("conflicts: " + string.Join(", ", conflicts));
+        return Task.FromResult($"{services.Config.Shortcuts.Count(s => s.Value.Length > 0)} registered");
+    }
+
+    // ============================================================
+    // MARK: - Helpers
+    // ============================================================
+
+    private static async Task Idle(int ms)
+    {
+        await Task.Delay(ms);
+        await Application.Current.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+    }
+
+    /// <summary>窗口内容按 DIP 渲染，不受遮挡影响。根元素的 Margin 计入画面，用 VisualBrush 平移绘制。</summary>
+    private void SaveWindow(Window w, string name)
+    {
+        w.UpdateLayout();
+        var root = (FrameworkElement)w.Content;
+        var m = root.Margin;
+        var size = new Size(root.ActualWidth + m.Left + m.Right, root.ActualHeight + m.Top + m.Bottom);
+        var dpi = VisualTreeHelper.GetDpi(root);
+        var width = (int)Math.Ceiling(size.Width * dpi.DpiScaleX);
+        var height = (int)Math.Ceiling(size.Height * dpi.DpiScaleY);
+        if (root.ActualWidth == 0 || root.ActualHeight == 0) throw new InvalidOperationException($"{name} has zero size");
+        var visual = new DrawingVisual();
+        using (var ctx = visual.RenderOpen())
+        {
+            ctx.DrawRectangle(w.Background ?? Brushes.White, null, new Rect(size));
+            ctx.DrawRectangle(new VisualBrush(root), null, new Rect(m.Left, m.Top, root.ActualWidth, root.ActualHeight));
+        }
+        var target = new RenderTargetBitmap(width, height, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+        target.Render(visual);
+        Save(target, name);
+    }
+
+    /// <summary>真实屏幕像素：覆盖层、快速访问卡片这种分层窗口要看合成后的样子。</summary>
+    private void SaveScreen(string name) => Save(ScreenGrabber.Grab(includeCursor: false).Bitmap, name);
+
+    private void Save(BitmapSource image, string name) =>
+        File.WriteAllBytes(Path.Combine(outDir, $"{name}.png"), ImageCodec.EncodePng(image));
+
+    private static BitmapSource SampleImage(int width, int height, string label)
+    {
+        var visual = new DrawingVisual();
+        using (var ctx = visual.RenderOpen())
+        {
+            var bg = new LinearGradientBrush(Color.FromRgb(0xEF, 0xF6, 0xFF), Color.FromRgb(0xDB, 0xEA, 0xFE), 45);
+            ctx.DrawRectangle(bg, null, new Rect(0, 0, width, height));
+            var text = new FormattedText(label, System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
+                new Typeface("Segoe UI Semibold"), Math.Min(64, height / 3.0), new SolidColorBrush(Color.FromRgb(0x17, 0x17, 0x17)), 1);
+            ctx.DrawText(text, new Point((width - text.Width) / 2, (height - text.Height) / 2));
+        }
+        var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(visual);
+        bitmap.Freeze();
+        return bitmap;
+    }
+}

@@ -1,0 +1,99 @@
+/**
+ * [INPUT]: 依赖 System.Windows.Forms.NotifyIcon、Infrastructure/L10n、Rockshot.Core.Config
+ * [OUTPUT]: TrayIcon（托盘图标、右键菜单、Notify 气泡通知）、TrayCommand
+ * [POS]: macOS 菜单栏图标的 Windows 对应物。只负责展示与派发 TrayCommand，
+ *        具体动作由 AppController 执行。左键单击打开剪贴板面板。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+ */
+using System.Windows.Forms;
+using Rockshot.App.Infrastructure;
+using Rockshot.Core.Config;
+
+namespace Rockshot.App.Shell;
+
+internal enum TrayCommand
+{
+    CaptureArea, CaptureFullscreen, CaptureWindow, RepeatArea, DelayedCapture, CaptureText, PickColor,
+    OpenClipboard, OpenAnnotate, TogglePauseClipboard, IgnoreNextCopy,
+    OpenSettings, CheckForUpdates, OpenDataFolder, Quit,
+}
+
+internal sealed class TrayIcon : IDisposable
+{
+    private readonly NotifyIcon icon;
+    private readonly ToolStripMenuItem pauseItem;
+    private Action? balloonClick;
+
+    public event Action<TrayCommand>? Command;
+
+    public TrayIcon(Func<RockshotConfig> config)
+    {
+        var stream = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/Assets/Rockshot.ico"))!.Stream;
+        icon = new NotifyIcon
+        {
+            Icon = new System.Drawing.Icon(stream, System.Windows.Forms.SystemInformation.SmallIconSize),
+            Text = "Rockshot",
+            Visible = true,
+        };
+
+        var menu = new ContextMenuStrip { ShowImageMargin = false };
+        ToolStripMenuItem Item(string key, TrayCommand cmd, ShortcutAction? shortcut = null)
+        {
+            var item = new ToolStripMenuItem(L10n.T(key)) { Tag = cmd };
+            item.Click += (_, _) => Command?.Invoke(cmd);
+            menu.Opening += (_, _) =>
+            {
+                if (shortcut is { } s) item.ShortcutKeyDisplayString = config().Shortcuts.GetValueOrDefault(s, "");
+            };
+            return item;
+        }
+
+        menu.Items.Add(Item("tray.captureArea", TrayCommand.CaptureArea, ShortcutAction.Area));
+        menu.Items.Add(Item("tray.captureFullscreen", TrayCommand.CaptureFullscreen, ShortcutAction.Fullscreen));
+        menu.Items.Add(Item("tray.captureWindow", TrayCommand.CaptureWindow, ShortcutAction.ActiveWindow));
+        menu.Items.Add(Item("tray.repeatArea", TrayCommand.RepeatArea, ShortcutAction.RepeatArea));
+        menu.Items.Add(Item("tray.delayedCapture", TrayCommand.DelayedCapture, ShortcutAction.DelayedCapture));
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(Item("tray.captureText", TrayCommand.CaptureText, ShortcutAction.Ocr));
+        menu.Items.Add(Item("tray.pickColor", TrayCommand.PickColor, ShortcutAction.PickColor));
+        menu.Items.Add(Item("tray.openAnnotate", TrayCommand.OpenAnnotate, ShortcutAction.Annotate));
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(Item("tray.openClipboard", TrayCommand.OpenClipboard, ShortcutAction.Clipboard));
+        pauseItem = Item("tray.pauseClipboard", TrayCommand.TogglePauseClipboard);
+        menu.Items.Add(pauseItem);
+        menu.Items.Add(Item("tray.ignoreNext", TrayCommand.IgnoreNextCopy));
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(Item("tray.settings", TrayCommand.OpenSettings));
+        menu.Items.Add(Item("tray.checkUpdates", TrayCommand.CheckForUpdates));
+        menu.Items.Add(Item("tray.openDataFolder", TrayCommand.OpenDataFolder));
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(Item("tray.quit", TrayCommand.Quit));
+        icon.ContextMenuStrip = menu;
+
+        icon.MouseClick += (_, e) =>
+        {
+            if (e.Button == MouseButtons.Left) Command?.Invoke(TrayCommand.OpenClipboard);
+        };
+        icon.BalloonTipClicked += (_, _) =>
+        {
+            var action = balloonClick;
+            balloonClick = null;
+            action?.Invoke();
+        };
+    }
+
+    public void SetClipboardPaused(bool paused) => pauseItem.Checked = paused;
+
+    /// <summary>系统通知。onClick 在用户点击通知时执行。</summary>
+    public void Notify(string title, string text, Action? onClick = null)
+    {
+        balloonClick = onClick;
+        icon.ShowBalloonTip(4000, title, text.Length > 200 ? text[..200] + "…" : text, ToolTipIcon.None);
+    }
+
+    public void Dispose()
+    {
+        icon.Visible = false;
+        icon.Dispose();
+    }
+}
