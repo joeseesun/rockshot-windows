@@ -139,9 +139,9 @@ internal sealed class SettingsWindow : Window
 
         p.Children.Add(SettingsControls.SectionLabel(L10n.T("settings.output")));
         var preview = new TextBlock { FontSize = 12, Foreground = Palette.Brush("Rs.TextMuted"), Margin = new Thickness(0, 6, 0, 0), TextWrapping = TextWrapping.Wrap };
-        void UpdatePreview() => preview.Text = L10n.T("settings.namingPreview") + " " +
+        void UpdatePreview() => preview.Text = string.Format(L10n.T("settings.namingPreview"),
             CaptureNaming.Render(C.Capture.ScreenshotTemplate, CaptureKind.Screenshot, DateTime.Now, new NamingContext("Code", "README.md"))
-            + "." + Capture.ImageCodec.Extension(C.Capture.Format);
+            + "." + Capture.ImageCodec.Extension(C.Capture.Format));
         UpdatePreview();
         p.Children.Add(SettingsControls.Card(
             SettingsControls.Choice(L10n.T("settings.format"), null,
@@ -259,7 +259,7 @@ internal sealed class SettingsWindow : Window
         header.Children.Add(new Image { Source = new BitmapImage(new Uri("pack://application:,,,/Assets/Rockshot-256.png")), Width = 64, Height = 64 });
         var info = new StackPanel { Margin = new Thickness(16, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         info.Children.Add(new TextBlock { Text = "Rockshot", FontSize = 22, FontWeight = FontWeights.SemiBold });
-        info.Children.Add(new TextBlock { Text = $"{L10n.T("settings.version")} {AppInfo.Version}", Foreground = Palette.Brush("Rs.TextMuted"), Margin = new Thickness(0, 4, 0, 0) });
+        info.Children.Add(new TextBlock { Text = string.Format(L10n.T("settings.version"), AppInfo.Version), Foreground = Palette.Brush("Rs.TextMuted"), Margin = new Thickness(0, 4, 0, 0) });
         header.Children.Add(info);
         p.Children.Add(header);
         p.Children.Add(new TextBlock { Text = L10n.T("settings.aboutText"), TextWrapping = TextWrapping.Wrap, Foreground = Palette.Brush("Rs.TextMuted"), Margin = new Thickness(0, 0, 0, 16) });

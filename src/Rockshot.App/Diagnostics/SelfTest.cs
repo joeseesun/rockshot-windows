@@ -254,21 +254,25 @@ internal sealed class SelfTest(AppServices services, AppController controller, s
         await Application.Current.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
     }
 
-    /// <summary>窗口内容按 DIP 渲染，不受遮挡影响。</summary>
+    /// <summary>窗口内容按 DIP 渲染，不受遮挡影响。根元素的 Margin 计入画面，用 VisualBrush 平移绘制。</summary>
     private void SaveWindow(Window w, string name)
     {
         w.UpdateLayout();
         var root = (FrameworkElement)w.Content;
+        var m = root.Margin;
+        var size = new Size(root.ActualWidth + m.Left + m.Right, root.ActualHeight + m.Top + m.Bottom);
         var dpi = VisualTreeHelper.GetDpi(root);
-        var width = (int)Math.Ceiling(root.ActualWidth * dpi.DpiScaleX);
-        var height = (int)Math.Ceiling(root.ActualHeight * dpi.DpiScaleY);
-        if (width == 0 || height == 0) throw new InvalidOperationException($"{name} has zero size");
+        var width = (int)Math.Ceiling(size.Width * dpi.DpiScaleX);
+        var height = (int)Math.Ceiling(size.Height * dpi.DpiScaleY);
+        if (root.ActualWidth == 0 || root.ActualHeight == 0) throw new InvalidOperationException($"{name} has zero size");
+        var visual = new DrawingVisual();
+        using (var ctx = visual.RenderOpen())
+        {
+            ctx.DrawRectangle(w.Background ?? Brushes.White, null, new Rect(size));
+            ctx.DrawRectangle(new VisualBrush(root), null, new Rect(m.Left, m.Top, root.ActualWidth, root.ActualHeight));
+        }
         var target = new RenderTargetBitmap(width, height, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
-        var bg = new DrawingVisual();
-        using (var ctx = bg.RenderOpen())
-            ctx.DrawRectangle(w.Background ?? Brushes.White, null, new Rect(0, 0, root.ActualWidth, root.ActualHeight));
-        target.Render(bg);
-        target.Render(root);
+        target.Render(visual);
         Save(target, name);
     }
 

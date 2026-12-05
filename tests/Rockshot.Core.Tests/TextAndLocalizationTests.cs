@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 Rockshot.Core.Text.OcrText、Rockshot.Core.Clips 与 Config 的枚举；读取 src/Rockshot.App 源码与 Infrastructure/Strings.cs
- * [OUTPUT]: OcrText 规范化测试；界面文案 key 覆盖测试
+ * [OUTPUT]: OcrText 规范化测试；界面文案 key 覆盖测试；占位符格式化测试
  * [POS]: 文案覆盖测试不引用 WPF 程序集，而是静态扫描源码，所以在 macOS 上也能跑。
  *        代码里出现的每个 "区域.名称" 字面量与动态拼出的 key，都必须在 Strings 表里。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -53,6 +53,23 @@ public partial class LocalizationCoverageTests
             .ToHashSet();
         Assert.True(used.Count > 100, $"scanner found only {used.Count} keys");
         Assert.Empty(used.Except(defined).Order());
+    }
+
+    [GeneratedRegex("""\("([a-z]+\.[A-Za-z0-9_.]+)",\s*"[^"]*\{0\}[^"]*",""")]
+    private static partial Regex PlaceholderRow();
+
+    /// <summary>带 {0} 的文案必须经过 string.Format，否则界面会露出占位符。</summary>
+    [Fact]
+    public void PlaceholderKeysAreFormatted()
+    {
+        var keys = PlaceholderRow().Matches(File.ReadAllText(Path.Combine(AppDir(), "Infrastructure", "Strings.cs")))
+            .Select(m => m.Groups[1].Value).ToList();
+        Assert.NotEmpty(keys);
+        var sources = Directory.EnumerateFiles(AppDir(), "*.cs", SearchOption.AllDirectories)
+            .Where(f => !f.Contains("/obj/") && !f.Contains("\\obj\\") && !f.EndsWith("Strings.cs"))
+            .Select(File.ReadAllText).ToList();
+        var bad = keys.Where(k => sources.Any(s => s.Contains($"L10n.T(\"{k}\")") && s.Replace($"string.Format(L10n.T(\"{k}\")", "").Contains($"L10n.T(\"{k}\")")));
+        Assert.Empty(bad);
     }
 
     [Fact]
