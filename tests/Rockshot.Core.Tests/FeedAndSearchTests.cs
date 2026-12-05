@@ -1,3 +1,9 @@
+/**
+ * [INPUT]: 依赖 Rockshot.Core.Clips（FeedBuilder、ClipSearchQuery、ClipTextTransform、FeedCategories）
+ * [OUTPUT]: 搜索语法、分类过滤、按天分组、文本转换的测试
+ * [POS]: 面板数据管线的回归测试，不依赖 UI。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+ */
 using Rockshot.Core.Clips;
 
 namespace Rockshot.Core.Tests;

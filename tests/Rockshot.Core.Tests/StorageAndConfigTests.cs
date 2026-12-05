@@ -1,3 +1,9 @@
+/**
+ * [INPUT]: 依赖 Rockshot.Core.Storage、Config、Capture、Input
+ * [OUTPUT]: SQLite 去重与修剪、载荷读写、命名模板、TOML 读写与非法值回退、快捷键解析的测试
+ * [POS]: 每个测试用临时目录，不碰用户数据。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+ */
 using Rockshot.Core.Capture;
 using Rockshot.Core.Clips;
 using Rockshot.Core.Config;

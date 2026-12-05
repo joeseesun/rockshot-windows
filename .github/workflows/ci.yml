@@ -1,0 +1,53 @@
+# [POS]: 真机验收。windows-latest 上构建、单测、无界面截图、--selftest 自检，并上传截图与 results.json。
+# [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Test core
+        run: dotnet test tests/Rockshot.Core.Tests -c Release
+
+      - name: Publish app
+        run: dotnet publish src/Rockshot.App -c Release -r win-x64 --self-contained -o publish
+
+      - name: Headless capture
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force selftest | Out-Null
+          $p = Start-Process publish\Rockshot.exe -ArgumentList 'capture','fullscreen','-o',"$PWD\selftest\cli-capture.png" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "capture exited $($p.ExitCode)" }
+          Get-Item selftest\cli-capture.png | Format-List Name,Length
+
+      - name: Self-test
+        shell: pwsh
+        run: |
+          $p = Start-Process publish\Rockshot.exe -ArgumentList '--selftest',"$PWD\selftest" -PassThru
+          if (-not $p.WaitForExit(240000)) { $p.Kill(); throw "self-test timed out" }
+          Get-Content selftest\results.json
+          Get-Content selftest\data\Logs\*.log -Tail 80
+          if ($p.ExitCode -ne 0) { throw "self-test exited $($p.ExitCode)" }
+
+      - name: Upload self-test artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selftest
+          path: |
+            selftest/*.png
+            selftest/results.json
+            selftest/data/Logs/

@@ -1,3 +1,9 @@
+/**
+ * [INPUT]: 依赖 Rockshot.Core.Clips（ClipClassifier、ClipColorParser、ClipTitleBuilder、ClipboardSnapshot）
+ * [OUTPUT]: 分类顺序、链接与代码判定、颜色解析、标题生成的测试
+ * [POS]: 守住与 macOS 版一致的分类规则（见 docs/spec/CROSS_PLATFORM.md）。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+ */
 using Rockshot.Core.Clips;
 
 namespace Rockshot.Core.Tests;
