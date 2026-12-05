@@ -1,0 +1,60 @@
+# [POS]: 安装验收。下载指定 Release 的 Setup.exe 静默安装，确认安装位置、启动器与无界面截图可用，然后卸载并确认用户数据保留。
+# [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+name: Install check
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, e.g. v0.1.0
+        required: true
+
+jobs:
+  install:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      TAG: ${{ github.event.inputs.tag || github.event.release.tag_name }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Download installer
+        run: gh release download $env:TAG --repo ${{ github.repository }} --pattern '*-Setup.exe' --dir dl
+
+      - name: Install silently
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dl\*-Setup.exe | Select-Object -First 1
+          $p = Start-Process $setup.FullName -ArgumentList '--silent' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "setup exited $($p.ExitCode)" }
+          $root = "$env:LOCALAPPDATA\ai.qiaomu.rockshot"
+          Get-ChildItem $root -Recurse -Depth 1 | Select-Object FullName | Format-Table -AutoSize
+          if (-not (Test-Path "$root\current\Rockshot.exe")) { throw "Rockshot.exe not installed" }
+          if (Test-Path "$env:LOCALAPPDATA\Rockshot\Update.exe") { throw "install dir collides with data dir" }
+
+      - name: Run installed app
+        shell: pwsh
+        run: |
+          $exe = "$env:LOCALAPPDATA\ai.qiaomu.rockshot\current\Rockshot.exe"
+          $p = Start-Process $exe -ArgumentList 'capture','fullscreen','-o',"$PWD\installed.png" -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or -not (Test-Path installed.png)) { throw "installed capture failed" }
+          $app = Start-Process $exe -ArgumentList '--background' -PassThru
+          Start-Sleep 8
+          if ($app.HasExited) { throw "app exited early with $($app.ExitCode)" }
+          Get-Content "$env:LOCALAPPDATA\Rockshot\Logs\*.log" -Tail 20
+          Stop-Process $app.Id -Force
+
+      - name: Uninstall keeps user data
+        shell: pwsh
+        run: |
+          $p = Start-Process "$env:LOCALAPPDATA\ai.qiaomu.rockshot\Update.exe" -ArgumentList '--uninstall','--silent' -Wait -PassThru
+          Start-Sleep 3
+          if (-not (Test-Path "$env:LOCALAPPDATA\Rockshot\library.sqlite")) { throw "user data was removed" }
+          "uninstall exit $($p.ExitCode); data kept"
+
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: install-check
+          path: installed.png
