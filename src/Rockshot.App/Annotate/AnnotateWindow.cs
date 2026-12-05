@@ -1,0 +1,540 @@
+/**
+ * [INPUT]: 依赖 Annotate/AnnotateCanvas、Annotate/AnnotateRenderer、Capture/ImageCodec、Clipboard/ClipboardWriter、Pin/PinWindow、Theme/Palette、Infrastructure/L10n
+ * [OUTPUT]: AnnotateWindow（Open 打开图片或文件；工具栏、颜色、线宽、背景、缩放、复制、保存、另存为、钉图）
+ * [POS]: 标注编辑器窗口。工具键位与 macOS 相同（V R F O A L P H T N B S C）。
+ *        保存写回原文件（编码按扩展名），没有原文件时走另存为；保存后通知 ClipLibrary 刷新缩略图与文字索引。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+ */
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Shapes;
+using Path = System.Windows.Shapes.Path;
+using Microsoft.Win32;
+using Rockshot.App.Capture;
+using Rockshot.App.Clipboard;
+using Rockshot.App.Infrastructure;
+using Rockshot.App.Pin;
+using Rockshot.App.Theme;
+
+namespace Rockshot.App.Annotate;
+
+internal sealed class AnnotateWindow : Window
+{
+    private static readonly (AnnotateTool Tool, Key Key, string Icon, string Label)[] Tools =
+    [
+        (AnnotateTool.Select, Key.V, "M6,3 L6,19 L10,15 L13,21 L15,20 L12,14 L18,14 Z", "annotate.tool.select"),
+        (AnnotateTool.Arrow, Key.A, "M5,19 L18,6 M10,5 L19,5 L19,14", "annotate.tool.arrow"),
+        (AnnotateTool.Rectangle, Key.R, "M4,6 L20,6 L20,18 L4,18 Z", "annotate.tool.rectangle"),
+        (AnnotateTool.FilledRectangle, Key.F, "F M4,6 L20,6 L20,18 L4,18 Z", "annotate.tool.filled"),
+        (AnnotateTool.Ellipse, Key.O, "M20,12 A8,6.5 0 1 1 4,12 A8,6.5 0 1 1 20,12 Z", "annotate.tool.ellipse"),
+        (AnnotateTool.Line, Key.L, "M5,19 L19,5", "annotate.tool.line"),
+        (AnnotateTool.Pen, Key.P, "M4,20 L8,19 L19,8 L16,5 L5,16 Z", "annotate.tool.pen"),
+        (AnnotateTool.Highlighter, Key.H, "M3,21 L21,21 M7,16 L15,4 L19,7 L11,19 Z", "annotate.tool.highlighter"),
+        (AnnotateTool.Text, Key.T, "M5,5 L19,5 M12,5 L12,19", "annotate.tool.text"),
+        (AnnotateTool.Counter, Key.N, "M20,12 A8,8 0 1 1 4,12 A8,8 0 1 1 20,12 Z M10.5,9 L12.5,8 L12.5,16", "annotate.tool.counter"),
+        (AnnotateTool.Blur, Key.B, "M4,4 L10,4 L10,10 L4,10 Z M14,4 L20,4 L20,10 L14,10 Z M4,14 L10,14 L10,20 L4,20 Z M14,14 L20,14 L20,20 L14,20 Z", "annotate.tool.blur"),
+        (AnnotateTool.Spotlight, Key.S, "M20,12 A8,8 0 1 1 4,12 A8,8 0 1 1 20,12 Z M15,12 A3,3 0 1 1 9,12 A3,3 0 1 1 15,12 Z", "annotate.tool.spotlight"),
+        (AnnotateTool.Crop, Key.C, "M7,3 L7,17 L21,17 M3,7 L17,7 L17,21", "annotate.tool.crop"),
+    ];
+
+    private static readonly Color[] Swatches =
+    [
+        Color.FromRgb(0xEF, 0x44, 0x44), Color.FromRgb(0xF9, 0x73, 0x16), Color.FromRgb(0xEA, 0xB3, 0x08),
+        Color.FromRgb(0x22, 0xC5, 0x5E), Color.FromRgb(0x3B, 0x82, 0xF6), Color.FromRgb(0xA8, 0x55, 0xF7),
+        Color.FromRgb(0x11, 0x11, 0x11), Color.FromRgb(0xFF, 0xFF, 0xFF),
+    ];
+
+    private readonly AnnotateCanvas canvas;
+    private readonly Canvas overlay = new();
+    private readonly Grid surface = new();
+    private readonly ScaleTransform zoomTransform = new(1, 1);
+    private readonly ScrollViewer scroller;
+    private readonly TextBlock zoomLabel = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 12, 0) };
+    private readonly Dictionary<AnnotateTool, ToggleButton> toolButtons = [];
+    private readonly List<ToggleButton> swatchButtons = [];
+    private readonly List<ToggleButton> strokeButtons = [];
+    private readonly CheckBox backgroundToggle = new() { VerticalAlignment = VerticalAlignment.Center };
+    private readonly StackPanel backgroundOptions = new() { Orientation = Orientation.Horizontal, Visibility = Visibility.Collapsed };
+    private readonly Slider paddingSlider = new() { Minimum = 16, Maximum = 160, Width = 110, VerticalAlignment = VerticalAlignment.Center, Value = 64 };
+    private TextBox? editor;
+    private bool dirty;
+    private double zoom = 1;
+
+    public string? FilePath { get; private set; }
+
+    /// <summary>保存写盘后回调，参数为文件路径。</summary>
+    public static Action<string>? Saved { get; set; }
+    /// <summary>另存为的默认目录。</summary>
+    public static Func<string>? DefaultDirectory { get; set; }
+
+    private AnnotateWindow(BitmapSource image, string? path)
+    {
+        FilePath = path;
+        canvas = new AnnotateCanvas(new AnnotateDocument(ImageCodec.Normalize(image)));
+        Title = path is null ? "Rockshot" : $"{System.IO.Path.GetFileName(path)} — Rockshot";
+        Width = 1100;
+        Height = 760;
+        MinWidth = 720;
+        MinHeight = 480;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        Background = Palette.Brush("Rs.WindowBg");
+        Icon = new BitmapImage(new Uri("pack://application:,,,/Assets/Rockshot-256.png"));
+
+        surface.Children.Add(canvas);
+        surface.Children.Add(overlay);
+        surface.LayoutTransform = zoomTransform;
+        surface.HorizontalAlignment = HorizontalAlignment.Center;
+        surface.VerticalAlignment = VerticalAlignment.Center;
+        surface.Margin = new Thickness(24);
+        scroller = new ScrollViewer
+        {
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Background = Palette.Brush("Rs.Checker"),
+            Content = surface,
+        };
+        scroller.PreviewMouseWheel += (_, e) =>
+        {
+            if (Keyboard.Modifiers != ModifierKeys.Control) return;
+            SetZoom(zoom * (e.Delta > 0 ? 1.1 : 1 / 1.1));
+            e.Handled = true;
+        };
+
+        var root = new Grid();
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition());
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var top = BuildToolbar();
+        var bottom = BuildBottomBar();
+        Grid.SetRow(top, 0);
+        Grid.SetRow(scroller, 1);
+        Grid.SetRow(bottom, 2);
+        root.Children.Add(top);
+        root.Children.Add(scroller);
+        root.Children.Add(bottom);
+        Content = root;
+
+        canvas.Changed += () =>
+        {
+            dirty = true;
+            SyncControls();
+        };
+        canvas.TextEditRequested += ShowTextEditor;
+        PreviewKeyDown += OnKey;
+        Loaded += (_, _) =>
+        {
+            FitToWindow();
+            SelectTool(AnnotateTool.Arrow);
+            canvas.Focus();
+        };
+        Closing += (_, e) =>
+        {
+            if (!dirty) return;
+            var answer = MessageBox.Show(this, L10n.T("annotate.unsaved"), "Rockshot", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+            if (answer == MessageBoxResult.Cancel) e.Cancel = true;
+            else if (answer == MessageBoxResult.Yes && !Save()) e.Cancel = true;
+        };
+    }
+
+    public static AnnotateWindow Open(BitmapSource image, string? path)
+    {
+        var w = new AnnotateWindow(image, path);
+        w.Show();
+        w.Activate();
+        return w;
+    }
+
+    public static AnnotateWindow? OpenFile(string path)
+    {
+        try
+        {
+            return Open(ImageCodec.Load(path), path);
+        }
+        catch (Exception e) when (e is IOException or NotSupportedException or InvalidDataException or System.Runtime.InteropServices.COMException)
+        {
+            Log.Error($"Annotate open failed {path}", e);
+            MessageBox.Show(L10n.T("annotate.openFailed"), "Rockshot", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return null;
+        }
+    }
+
+    internal AnnotateCanvas Canvas => canvas;
+
+    // ============================================================
+    // MARK: - Toolbar
+    // ============================================================
+
+    private FrameworkElement BuildToolbar()
+    {
+        var bar = new DockPanel { Margin = new Thickness(10, 8, 10, 8), LastChildFill = false };
+        var tools = new StackPanel { Orientation = Orientation.Horizontal };
+        foreach (var (tool, key, icon, label) in Tools)
+        {
+            var b = new ToggleButton
+            {
+                Content = IconPath(icon),
+                ToolTip = $"{L10n.T(label)}  ({key})",
+                Style = (Style)Application.Current.Resources["Rs.ToolButton"],
+            };
+            b.Click += (_, _) => SelectTool(tool);
+            toolButtons[tool] = b;
+            tools.Children.Add(b);
+        }
+        DockPanel.SetDock(tools, Dock.Left);
+        bar.Children.Add(tools);
+
+        bar.Children.Add(Divider());
+        var colors = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        foreach (var c in Swatches)
+        {
+            var b = new ToggleButton
+            {
+                Width = 22, Height = 22, Margin = new Thickness(3, 0, 3, 0),
+                Style = (Style)Application.Current.Resources["Rs.SwatchButton"],
+                Background = new SolidColorBrush(c), Tag = c,
+            };
+            b.Click += (_, _) =>
+            {
+                canvas.CurrentColor = c;
+                canvas.ApplyStyle();
+                SyncControls();
+            };
+            swatchButtons.Add(b);
+            colors.Children.Add(b);
+        }
+        DockPanel.SetDock(colors, Dock.Left);
+        bar.Children.Add(colors);
+
+        bar.Children.Add(Divider());
+        var strokes = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        foreach (var (size, dot) in new[] { (2.0, 4.0), (4.0, 7.0), (8.0, 11.0) })
+        {
+            var b = new ToggleButton
+            {
+                Content = new Ellipse { Width = dot, Height = dot, Fill = Palette.Brush("Rs.Text") },
+                Tag = size,
+                ToolTip = L10n.T("annotate.stroke"),
+                Style = (Style)Application.Current.Resources["Rs.ToolButton"],
+            };
+            b.Click += (_, _) =>
+            {
+                canvas.CurrentStroke = size;
+                canvas.ApplyStyle();
+                SyncControls();
+            };
+            strokeButtons.Add(b);
+            strokes.Children.Add(b);
+        }
+        DockPanel.SetDock(strokes, Dock.Left);
+        bar.Children.Add(strokes);
+
+        var history = new StackPanel { Orientation = Orientation.Horizontal };
+        history.Children.Add(GlyphButton(Glyphs.Undo, "annotate.undo", canvas.Undo));
+        history.Children.Add(GlyphButton(Glyphs.Redo, "annotate.redo", canvas.Redo));
+        DockPanel.SetDock(history, Dock.Right);
+        bar.Children.Add(history);
+
+        return new Border
+        {
+            BorderBrush = Palette.Brush("Rs.Stroke"),
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Child = bar,
+        };
+    }
+
+    private FrameworkElement BuildBottomBar()
+    {
+        var bar = new DockPanel { Margin = new Thickness(12, 8, 12, 8), LastChildFill = false };
+
+        var bg = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        backgroundToggle.Content = L10n.T("annotate.background");
+        backgroundToggle.Click += (_, _) =>
+        {
+            var s = canvas.Document.Background;
+            canvas.SetBackground(s with { Enabled = backgroundToggle.IsChecked == true });
+            SyncControls();
+        };
+        bg.Children.Add(backgroundToggle);
+        for (var i = 0; i < BackgroundStyle.Presets.Length; i++)
+        {
+            var (from, to) = BackgroundStyle.Presets[i];
+            var preset = i;
+            var b = new Button
+            {
+                Width = 22, Height = 22, Margin = new Thickness(4, 0, 0, 0),
+                Style = (Style)Application.Current.Resources["Rs.GradientButton"],
+                Background = new LinearGradientBrush(from, to, 45),
+            };
+            b.Click += (_, _) => canvas.SetBackground(canvas.Document.Background with { Enabled = true, Preset = preset });
+            backgroundOptions.Children.Add(b);
+        }
+        backgroundOptions.Children.Add(new TextBlock { Text = L10n.T("annotate.padding"), Margin = new Thickness(12, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center, Foreground = Palette.Brush("Rs.TextMuted") });
+        paddingSlider.PreviewMouseLeftButtonUp += (_, _) =>
+            canvas.SetBackground(canvas.Document.Background with { Padding = (int)paddingSlider.Value });
+        backgroundOptions.Children.Add(paddingSlider);
+        bg.Children.Add(backgroundOptions);
+        DockPanel.SetDock(bg, Dock.Left);
+        bar.Children.Add(bg);
+
+        var actions = new StackPanel { Orientation = Orientation.Horizontal };
+        actions.Children.Add(GlyphButton(Glyphs.ZoomOut, "annotate.zoomOut", () => SetZoom(zoom / 1.25)));
+        zoomLabel.Foreground = Palette.Brush("Rs.TextMuted");
+        actions.Children.Add(zoomLabel);
+        actions.Children.Add(GlyphButton(Glyphs.ZoomIn, "annotate.zoomIn", () => SetZoom(zoom * 1.25)));
+        actions.Children.Add(Divider());
+        actions.Children.Add(TextButton("annotate.pin", () => PinWindow.Open(AnnotateRenderer.Export(canvas.Document))));
+        actions.Children.Add(TextButton("annotate.copy", Copy));
+        actions.Children.Add(TextButton("annotate.saveAs", () => SaveAs()));
+        var done = TextButton("annotate.done", () =>
+        {
+            if (Save()) Close();
+        });
+        done.Style = (Style)Application.Current.Resources["Rs.AccentButton"];
+        actions.Children.Add(done);
+        DockPanel.SetDock(actions, Dock.Right);
+        bar.Children.Add(actions);
+
+        return new Border
+        {
+            BorderBrush = Palette.Brush("Rs.Stroke"),
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Child = bar,
+        };
+    }
+
+    private static Path IconPath(string data) => new()
+    {
+        Data = Geometry.Parse(data.StartsWith("F ") ? data[2..] : data),
+        Width = 18, Height = 18, Stretch = Stretch.Uniform,
+        Stroke = Palette.Brush("Rs.Text"),
+        StrokeThickness = 1.6,
+        StrokeLineJoin = PenLineJoin.Round,
+        StrokeStartLineCap = PenLineCap.Round,
+        StrokeEndLineCap = PenLineCap.Round,
+        Fill = data.StartsWith("F ") ? Palette.Brush("Rs.Text") : null,
+    };
+
+    private static Border Divider() => new()
+    {
+        Width = 1, Margin = new Thickness(10, 6, 10, 6), Background = Palette.Brush("Rs.Stroke"),
+    };
+
+    private static Button GlyphButton(string glyph, string tipKey, Action onClick)
+    {
+        var b = new Button
+        {
+            Content = glyph, ToolTip = L10n.T(tipKey),
+            FontFamily = new FontFamily(Glyphs.FontFamily), FontSize = 14,
+            Style = (Style)Application.Current.Resources["Rs.GhostIconButton"],
+        };
+        b.Click += (_, _) => onClick();
+        return b;
+    }
+
+    private static Button TextButton(string key, Action onClick)
+    {
+        var b = new Button { Content = L10n.T(key), Margin = new Thickness(6, 0, 0, 0), Padding = new Thickness(14, 5, 14, 5) };
+        b.Click += (_, _) => onClick();
+        return b;
+    }
+
+    // ============================================================
+    // MARK: - State
+    // ============================================================
+
+    private void SelectTool(AnnotateTool tool)
+    {
+        CommitTextEditor();
+        canvas.Tool = tool;
+        SyncControls();
+    }
+
+    private void SyncControls()
+    {
+        foreach (var (tool, b) in toolButtons) b.IsChecked = tool == canvas.Tool;
+        foreach (var b in swatchButtons) b.IsChecked = (Color)b.Tag == canvas.CurrentColor;
+        foreach (var b in strokeButtons) b.IsChecked = (double)b.Tag == canvas.CurrentStroke;
+        var bg = canvas.Document.Background;
+        backgroundToggle.IsChecked = bg.Enabled;
+        backgroundOptions.Visibility = bg.Enabled ? Visibility.Visible : Visibility.Collapsed;
+        paddingSlider.Value = bg.Padding;
+        zoomLabel.Text = $"{Math.Round(zoom * 100)}%";
+    }
+
+    private void SetZoom(double value)
+    {
+        zoom = Math.Clamp(value, 0.1, 8);
+        zoomTransform.ScaleX = zoomTransform.ScaleY = zoom;
+        SyncControls();
+    }
+
+    private void FitToWindow()
+    {
+        var size = canvas.Document.OutputSize;
+        var availW = Math.Max(100, scroller.ActualWidth - 60);
+        var availH = Math.Max(100, scroller.ActualHeight - 60);
+        // 画布单位是图片像素；按显示器 DPI 折算，100% 时 1 图片像素 = 1 物理像素
+        var dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
+        var actual = 1 / dpi;
+        SetZoom(Math.Min(actual, Math.Min(availW / size.Width, availH / size.Height)));
+    }
+
+    // ============================================================
+    // MARK: - Text editing
+    // ============================================================
+
+    private void ShowTextEditor(Point at, TextAnnotation t)
+    {
+        CommitTextEditor();
+        editor = new TextBox
+        {
+            Text = t.Text,
+            FontSize = t.FontSize,
+            FontWeight = FontWeights.SemiBold,
+            FontFamily = new FontFamily("Segoe UI"),
+            Foreground = new SolidColorBrush(t.Color),
+            Background = new SolidColorBrush(Color.FromArgb(0xCC, 0xFF, 0xFF, 0xFF)),
+            BorderThickness = new Thickness(1),
+            MinWidth = 60,
+            AcceptsReturn = true,
+            Padding = new Thickness(0),
+            Tag = t,
+        };
+        System.Windows.Controls.Canvas.SetLeft(editor, at.X);
+        System.Windows.Controls.Canvas.SetTop(editor, at.Y);
+        overlay.Children.Add(editor);
+        editor.LostKeyboardFocus += (_, _) => CommitTextEditor();
+        editor.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape || (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None))
+            {
+                CommitTextEditor();
+                canvas.Focus();
+                e.Handled = true;
+            }
+        };
+        Dispatcher.BeginInvoke(() =>
+        {
+            editor?.Focus();
+            editor?.SelectAll();
+        });
+    }
+
+    private void CommitTextEditor()
+    {
+        if (editor is not { } box) return;
+        editor = null;
+        overlay.Children.Remove(box);
+        canvas.FinishTextEdit((TextAnnotation)box.Tag, box.Text);
+        canvas.InvalidateVisual();
+    }
+
+    // ============================================================
+    // MARK: - Keys & output
+    // ============================================================
+
+    private void OnKey(object sender, KeyEventArgs e)
+    {
+        if (editor is not null) return;
+        var ctrl = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
+        var shift = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
+        if (ctrl)
+        {
+            switch (e.Key)
+            {
+                case Key.Z when shift: canvas.Redo(); break;
+                case Key.Z: canvas.Undo(); break;
+                case Key.Y: canvas.Redo(); break;
+                case Key.C: Copy(); break;
+                case Key.S when shift: SaveAs(); break;
+                case Key.S: Save(); break;
+                case Key.D0: FitToWindow(); break;
+                case Key.OemPlus or Key.Add: SetZoom(zoom * 1.25); break;
+                case Key.OemMinus or Key.Subtract: SetZoom(zoom / 1.25); break;
+                default: return;
+            }
+            e.Handled = true;
+            return;
+        }
+        if (Keyboard.Modifiers != ModifierKeys.None) return;
+        switch (e.Key)
+        {
+            case Key.Delete or Key.Back:
+                canvas.DeleteSelected();
+                e.Handled = true;
+                return;
+            case Key.Enter when canvas.Tool == AnnotateTool.Crop:
+                SelectTool(AnnotateTool.Select);
+                e.Handled = true;
+                return;
+            case Key.Escape:
+                if (canvas.Tool == AnnotateTool.Crop) { canvas.ResetCrop(); SelectTool(AnnotateTool.Select); }
+                else Close();
+                e.Handled = true;
+                return;
+        }
+        var match = Tools.FirstOrDefault(t => t.Key == e.Key);
+        if (match.Label is not null)
+        {
+            SelectTool(match.Tool);
+            e.Handled = true;
+        }
+    }
+
+    private BitmapSource Render()
+    {
+        CommitTextEditor();
+        if (canvas.Tool == AnnotateTool.Crop) canvas.Tool = AnnotateTool.Select;
+        return AnnotateRenderer.Export(canvas.Document);
+    }
+
+    private void Copy() => ClipboardWriter.WriteImage(Render(), null, ingest: true);
+
+    public bool Save()
+    {
+        if (FilePath is null) return SaveAs();
+        return WriteTo(FilePath);
+    }
+
+    public bool SaveAs()
+    {
+        var dialog = new SaveFileDialog
+        {
+            Filter = "PNG|*.png|JPEG|*.jpg;*.jpeg|WebP|*.webp",
+            FileName = FilePath is null ? $"Rockshot_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.png" : System.IO.Path.GetFileName(FilePath),
+            InitialDirectory = FilePath is null ? DefaultDirectory?.Invoke() : System.IO.Path.GetDirectoryName(FilePath),
+        };
+        if (dialog.ShowDialog(this) != true) return false;
+        if (!WriteTo(dialog.FileName)) return false;
+        FilePath = dialog.FileName;
+        Title = $"{System.IO.Path.GetFileName(FilePath)} — Rockshot";
+        return true;
+    }
+
+    private bool WriteTo(string path)
+    {
+        try
+        {
+            File.WriteAllBytes(path, ImageCodec.Encode(Render(), ImageCodec.FormatFor(path)));
+            dirty = false;
+            Saved?.Invoke(path);
+            Log.Info($"Annotate saved {path}");
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Log.Error("Annotate save failed", e);
+            MessageBox.Show(this, e.Message, "Rockshot", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return false;
+        }
+    }
+
+    /// <summary>自检用：直接导出当前文档。</summary>
+    internal BitmapSource RenderForTest() => Render();
+
+    internal void MarkClean() => dirty = false;
+}

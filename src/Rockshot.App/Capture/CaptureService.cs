@@ -1,0 +1,136 @@
+/**
+ * [INPUT]: 依赖 Capture/ScreenGrabber、Capture/WindowFinder、Capture/SelectionOverlay、Capture/CountdownWindow、Rockshot.Core.Capture.NamingContext
+ * [OUTPUT]: CaptureResult、CaptureService（Area / Fullscreen / ActiveWindow / RepeatArea / Delayed / SelectText / PickColor）
+ * [POS]: 截图模式的编排层，只产出像素与命名上下文，不保存、不弹卡片；
+ *        保存与后续动作交给 PostCaptureHandler。截图前先隐藏本应用的浮窗（快速访问卡片、钉图），
+ *        避免把它们截进去。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+ */
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Rockshot.App.Infrastructure;
+using Rockshot.Core.Capture;
+
+namespace Rockshot.App.Capture;
+
+/// <summary>一次截图的结果。ScreenRect 是虚拟屏物理像素，钉图用它放回原位。</summary>
+internal sealed record CaptureResult(BitmapSource Image, Int32Rect ScreenRect, NamingContext Context);
+
+internal sealed class CaptureService
+{
+    private readonly Func<bool> showCursor;
+    private readonly Func<bool> showMagnifier;
+    private Int32Rect? lastArea;
+    private bool busy;
+
+    /// <summary>截图前隐藏、截图后恢复本应用的浮窗。</summary>
+    public event Action<bool>? ChromeVisibilityRequested;
+
+    public CaptureService(Func<bool> showCursor, Func<bool> showMagnifier)
+    {
+        this.showCursor = showCursor;
+        this.showMagnifier = showMagnifier;
+    }
+
+    public bool HasLastArea => lastArea is not null;
+
+    public async Task<CaptureResult?> AreaAsync() => await SelectAsync(SelectionMode.Area);
+
+    /// <summary>每个显示器一张图，与 macOS 全屏截图一致。</summary>
+    public async Task<IReadOnlyList<CaptureResult>> FullscreenAsync()
+    {
+        var screen = await FreezeAsync();
+        var app = WindowFinder.Foreground()?.AppName;
+        return screen.Monitors
+            .Select(m => screen.Crop(m.Bounds) is { } img ? new CaptureResult(img, m.Bounds, new NamingContext(app)) : null)
+            .OfType<CaptureResult>()
+            .ToList();
+    }
+
+    public async Task<CaptureResult?> ActiveWindowAsync()
+    {
+        var window = WindowFinder.Foreground();
+        if (window is null) return await AreaAsync();
+        var screen = await FreezeAsync();
+        var img = screen.Crop(window.Bounds);
+        return img is null ? null : new CaptureResult(img, window.Bounds, new NamingContext(window.AppName, window.Title));
+    }
+
+    public async Task<CaptureResult?> RepeatAreaAsync()
+    {
+        if (lastArea is not { } rect) return await AreaAsync();
+        var screen = await FreezeAsync();
+        var img = screen.Crop(rect);
+        return img is null ? null : new CaptureResult(img, rect, new NamingContext(WindowFinder.Foreground()?.AppName));
+    }
+
+    public async Task<CaptureResult?> DelayedAsync(int seconds)
+    {
+        if (!await CountdownWindow.RunAsync(seconds)) return null;
+        return await AreaAsync();
+    }
+
+    /// <summary>选区后只要像素，不进历史；识别文字用。</summary>
+    public Task<CaptureResult?> SelectTextAsync() => SelectAsync(SelectionMode.Text);
+
+    public async Task<Color?> PickColorAsync()
+    {
+        if (busy) return null;
+        busy = true;
+        try
+        {
+            var screen = await FreezeAsync();
+            var result = await SelectionSession.RunAsync(screen, [], SelectionMode.PickColor, true);
+            return result?.Color;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task<CaptureResult?> SelectAsync(SelectionMode mode)
+    {
+        if (busy) return null;
+        busy = true;
+        try
+        {
+            var windows = WindowFinder.List();
+            var screen = await FreezeAsync();
+            var result = await SelectionSession.RunAsync(screen, windows, mode, showMagnifier());
+            if (result is null)
+            {
+                Log.Info("Area selection cancelled");
+                return null;
+            }
+            Log.Info($"Area selection completed {result.Rect.Width}x{result.Rect.Height}");
+            var img = screen.Crop(result.Rect);
+            if (img is null) return null;
+            if (mode == SelectionMode.Area) lastArea = result.Rect;
+            var context = result.Window is { } w
+                ? new NamingContext(w.AppName, w.Title)
+                : new NamingContext(WindowFinder.Foreground()?.AppName);
+            return new CaptureResult(img, result.Rect, context);
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    /// <summary>隐藏本应用浮窗，等合成器刷新一帧，再冻结屏幕。</summary>
+    private async Task<ScreenImage> FreezeAsync()
+    {
+        ChromeVisibilityRequested?.Invoke(false);
+        await Task.Delay(60);
+        try
+        {
+            return ScreenGrabber.Grab(showCursor());
+        }
+        finally
+        {
+            ChromeVisibilityRequested?.Invoke(true);
+        }
+    }
+}

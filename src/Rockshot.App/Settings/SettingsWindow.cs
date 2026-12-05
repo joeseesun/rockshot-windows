@@ -1,0 +1,301 @@
+/**
+ * [INPUT]: 依赖 Shell/AppServices（Config、SaveConfig、Hotkeys）、Settings/SettingsControls、Rockshot.Core（CaptureNaming、ShortcutAction）、Infrastructure/L10n、Updates/UpdateService
+ * [OUTPUT]: SettingsWindow（左侧分页导航：通用、截图、快速访问、剪贴板、快捷键、高级、关于）
+ * [POS]: 全部设置的界面。每个控件改动即写入 AppServices.Config 并 SaveConfig，没有「应用」按钮。
+ *        卡片式布局，不常用的块放在「高级」页；对应 macOS 性能规则第 4 条（不用分组 Form 与常驻动画）。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+ */
+using System.Diagnostics;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Microsoft.Win32;
+using Rockshot.App.Infrastructure;
+using Rockshot.App.Shell;
+using Rockshot.App.Theme;
+using Rockshot.App.Updates;
+using Rockshot.Core.Capture;
+using Rockshot.Core.Config;
+
+namespace Rockshot.App.Settings;
+
+internal sealed class SettingsWindow : Window
+{
+    private static SettingsWindow? instance;
+    private readonly AppServices services;
+    private readonly ContentControl page = new();
+    private readonly ListBox nav = new();
+    private RockshotConfig C => services.Config;
+
+    public static void ShowSingle(AppServices services, string? section = null)
+    {
+        instance ??= new SettingsWindow(services);
+        instance.Show();
+        if (instance.WindowState == WindowState.Minimized) instance.WindowState = WindowState.Normal;
+        instance.Activate();
+        if (section is not null) instance.Navigate(section);
+    }
+
+    internal static SettingsWindow? Instance => instance;
+
+    private SettingsWindow(AppServices services)
+    {
+        this.services = services;
+        Title = L10n.T("settings.title");
+        Width = 860;
+        Height = 640;
+        MinWidth = 700;
+        MinHeight = 480;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        Background = Palette.Brush("Rs.WindowBg");
+        Foreground = Palette.Brush("Rs.Text");
+        Icon = new BitmapImage(new Uri("pack://application:,,,/Assets/Rockshot-256.png"));
+        Closed += (_, _) => instance = null;
+
+        var pages = new (string Key, Func<FrameworkElement> Build)[]
+        {
+            ("general", BuildGeneral),
+            ("capture", BuildCapture),
+            ("quickAccess", BuildQuickAccess),
+            ("clipboard", BuildClipboard),
+            ("shortcuts", BuildShortcuts),
+            ("advanced", BuildAdvanced),
+            ("about", BuildAbout),
+        };
+        nav.Background = Brushes.Transparent;
+        nav.BorderThickness = new Thickness(0);
+        nav.Padding = new Thickness(8);
+        nav.ItemContainerStyle = (Style)Application.Current.Resources["Rs.SidebarItem"];
+        foreach (var (key, _) in pages)
+            nav.Items.Add(new ListBoxItem { Content = new TextBlock { Text = L10n.T($"settings.page.{key}"), FontSize = 13, Margin = new Thickness(6, 2, 6, 2) }, Tag = key });
+        nav.SelectionChanged += (_, _) =>
+        {
+            if (nav.SelectedItem is ListBoxItem { Tag: string key })
+            {
+                var build = pages.First(p => p.Key == key).Build;
+                page.Content = new ScrollViewer
+                {
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    Content = new StackPanel { Margin = new Thickness(28, 20, 28, 28), Children = { build() } },
+                };
+            }
+        };
+
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(200) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition());
+        var side = new Border
+        {
+            Background = Palette.Brush("Rs.SidebarBg"),
+            BorderBrush = Palette.Brush("Rs.Stroke"),
+            BorderThickness = new Thickness(0, 0, 1, 0),
+            Child = nav,
+        };
+        grid.Children.Add(side);
+        Grid.SetColumn(page, 1);
+        grid.Children.Add(page);
+        Content = grid;
+        nav.SelectedIndex = 0;
+    }
+
+    public void Navigate(string key)
+    {
+        foreach (ListBoxItem item in nav.Items)
+            if ((string)item.Tag == key) nav.SelectedItem = item;
+    }
+
+    private void Save() => services.SaveConfig();
+
+    // ============================================================
+    // MARK: - Pages
+    // ============================================================
+
+    private FrameworkElement BuildGeneral()
+    {
+        var p = new StackPanel();
+        p.Children.Add(SettingsControls.PageTitle(L10n.T("settings.page.general")));
+        p.Children.Add(SettingsControls.Card(
+            SettingsControls.Toggle(L10n.T("settings.startAtLogin"), null, C.General.StartAtLogin, v => { C.General.StartAtLogin = v; Save(); }),
+            SettingsControls.Toggle(L10n.T("settings.playSounds"), null, C.General.PlaySounds, v => { C.General.PlaySounds = v; Save(); }),
+            SettingsControls.Choice(L10n.T("settings.language"), L10n.T("settings.languageHint"),
+                [("system", L10n.T("settings.language.system")), ("en", "English"), ("zh-Hans", "简体中文")],
+                C.General.Language, v => { C.General.Language = v; Save(); })));
+        p.Children.Add(SettingsControls.Card(
+            SettingsControls.Folder(L10n.T("settings.exportLocation"), C.General.ExportLocation, v => { C.General.ExportLocation = v; Save(); })));
+        return p;
+    }
+
+    private FrameworkElement BuildCapture()
+    {
+        var p = new StackPanel();
+        p.Children.Add(SettingsControls.PageTitle(L10n.T("settings.page.capture")));
+        p.Children.Add(SettingsControls.SectionLabel(L10n.T("settings.afterCapture")));
+        p.Children.Add(SettingsControls.Card(
+            SettingsControls.Toggle(L10n.T("settings.after.save"), L10n.T("settings.after.saveHint"), C.AfterCapture.Save, v => { C.AfterCapture.Save = v; Save(); }),
+            SettingsControls.Toggle(L10n.T("settings.after.quickAccess"), null, C.AfterCapture.QuickAccess, v => { C.AfterCapture.QuickAccess = v; Save(); }),
+            SettingsControls.Toggle(L10n.T("settings.after.copy"), null, C.AfterCapture.CopyFile, v => { C.AfterCapture.CopyFile = v; Save(); }),
+            SettingsControls.Toggle(L10n.T("settings.after.annotate"), null, C.AfterCapture.OpenAnnotate, v => { C.AfterCapture.OpenAnnotate = v; Save(); })));
+
+        p.Children.Add(SettingsControls.SectionLabel(L10n.T("settings.output")));
+        var preview = new TextBlock { FontSize = 12, Foreground = Palette.Brush("Rs.TextMuted"), Margin = new Thickness(0, 6, 0, 0), TextWrapping = TextWrapping.Wrap };
+        void UpdatePreview() => preview.Text = L10n.T("settings.namingPreview") + " " +
+            CaptureNaming.Render(C.Capture.ScreenshotTemplate, CaptureKind.Screenshot, DateTime.Now, new NamingContext("Code", "README.md"))
+            + "." + Capture.ImageCodec.Extension(C.Capture.Format);
+        UpdatePreview();
+        p.Children.Add(SettingsControls.Card(
+            SettingsControls.Choice(L10n.T("settings.format"), null,
+                [("Png", "PNG"), ("Jpeg", "JPEG"), ("Webp", "WebP")], C.Capture.Format.ToString(),
+                v => { C.Capture.Format = Enum.Parse<ImageFormat>(v); Save(); UpdatePreview(); }),
+            SettingsControls.Text(L10n.T("settings.namingTemplate"), L10n.T("settings.namingHint"), C.Capture.ScreenshotTemplate,
+                v => { C.Capture.ScreenshotTemplate = v.Trim().Length == 0 ? CaptureNaming.DefaultScreenshotTemplate : v.Trim(); Save(); UpdatePreview(); }, preview),
+            SettingsControls.Toggle(L10n.T("settings.showCursor"), null, C.Capture.ShowCursor, v => { C.Capture.ShowCursor = v; Save(); }),
+            SettingsControls.Toggle(L10n.T("settings.showMagnifier"), null, C.Capture.ShowMagnifier, v => { C.Capture.ShowMagnifier = v; Save(); }),
+            SettingsControls.Choice(L10n.T("settings.delay"), null,
+                [("3", "3 s"), ("5", "5 s"), ("10", "10 s")], C.Capture.DelayedCaptureSeconds.ToString(),
+                v => { C.Capture.DelayedCaptureSeconds = int.Parse(v); Save(); })));
+
+        p.Children.Add(SettingsControls.SectionLabel(L10n.T("settings.history")));
+        p.Children.Add(SettingsControls.Card(
+            SettingsControls.Toggle(L10n.T("settings.history.enabled"), null, C.History.Enabled, v => { C.History.Enabled = v; Save(); }),
+            SettingsControls.Number(L10n.T("settings.retentionDays"), L10n.T("settings.zeroForever"), C.History.RetentionDays, 0, 3650, v => { C.History.RetentionDays = v; Save(); }),
+            SettingsControls.Number(L10n.T("settings.maxCount"), L10n.T("settings.zeroForever"), C.History.MaxCount, 0, 100000, v => { C.History.MaxCount = v; Save(); })));
+        return p;
+    }
+
+    private FrameworkElement BuildQuickAccess()
+    {
+        var p = new StackPanel();
+        p.Children.Add(SettingsControls.PageTitle(L10n.T("settings.page.quickAccess")));
+        p.Children.Add(SettingsControls.Card(
+            SettingsControls.Toggle(L10n.T("settings.qa.enabled"), null, C.QuickAccess.Enabled, v => { C.QuickAccess.Enabled = v; Save(); }),
+            SettingsControls.Choice(L10n.T("settings.qa.position"), null,
+                [("BottomTrailing", L10n.T("settings.qa.bottomRight")), ("BottomLeading", L10n.T("settings.qa.bottomLeft")),
+                 ("TopTrailing", L10n.T("settings.qa.topRight")), ("TopLeading", L10n.T("settings.qa.topLeft"))],
+                C.QuickAccess.Position.ToString(), v => { C.QuickAccess.Position = Enum.Parse<QuickAccessPosition>(v); Save(); }),
+            SettingsControls.Toggle(L10n.T("settings.qa.autoDismiss"), null, C.QuickAccess.AutoDismiss, v => { C.QuickAccess.AutoDismiss = v; Save(); }),
+            SettingsControls.Number(L10n.T("settings.qa.delay"), null, (int)C.QuickAccess.AutoDismissDelay, 1, 120, v => { C.QuickAccess.AutoDismissDelay = v; Save(); }),
+            SettingsControls.Toggle(L10n.T("settings.qa.pauseOnHover"), null, C.QuickAccess.PauseCountdownOnHover, v => { C.QuickAccess.PauseCountdownOnHover = v; Save(); })));
+        return p;
+    }
+
+    private FrameworkElement BuildClipboard()
+    {
+        var p = new StackPanel();
+        p.Children.Add(SettingsControls.PageTitle(L10n.T("settings.page.clipboard")));
+        p.Children.Add(SettingsControls.Card(
+            SettingsControls.Toggle(L10n.T("settings.clip.enabled"), L10n.T("settings.clip.enabledHint"), C.Clipboard.Enabled, v => { C.Clipboard.Enabled = v; Save(); }),
+            SettingsControls.Toggle(L10n.T("settings.clip.pasteOnSelect"), L10n.T("settings.clip.pasteOnSelectHint"), C.Clipboard.PasteOnSelect, v => { C.Clipboard.PasteOnSelect = v; Save(); }),
+            SettingsControls.Toggle(L10n.T("settings.clip.includeCaptures"), null, C.Clipboard.IncludeCaptures, v => { C.Clipboard.IncludeCaptures = v; Save(); }),
+            SettingsControls.Toggle(L10n.T("settings.clip.ocr"), L10n.T("settings.clip.ocrHint"), C.Clipboard.RecognizeImageText, v => { C.Clipboard.RecognizeImageText = v; Save(); })));
+        p.Children.Add(SettingsControls.Card(
+            SettingsControls.Number(L10n.T("settings.retentionDays"), L10n.T("settings.zeroForever"), C.Clipboard.RetentionDays, 0, 3650, v => { C.Clipboard.RetentionDays = v; Save(); }),
+            SettingsControls.Number(L10n.T("settings.maxCount"), L10n.T("settings.zeroForever"), C.Clipboard.MaxCount, 0, 100000, v => { C.Clipboard.MaxCount = v; Save(); })));
+        p.Children.Add(SettingsControls.SectionLabel(L10n.T("settings.clip.excluded")));
+        p.Children.Add(SettingsControls.Card(
+            SettingsControls.Text(L10n.T("settings.clip.excludedApps"), L10n.T("settings.clip.excludedHint"), string.Join(", ", C.Clipboard.ExcludedApps),
+                v => { C.Clipboard.ExcludedApps = v.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(s => s.ToLowerInvariant()).ToList(); Save(); })));
+        var clear = new Button { Content = L10n.T("settings.clip.clear"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 0), Padding = new Thickness(14, 5, 14, 5) };
+        clear.Click += (_, _) =>
+        {
+            if (MessageBox.Show(this, L10n.T("settings.clip.clearConfirm"), "Rockshot", MessageBoxButton.OKCancel, MessageBoxImage.Warning) == MessageBoxResult.OK)
+                services.Library.ClearAll();
+        };
+        p.Children.Add(clear);
+        return p;
+    }
+
+    private FrameworkElement BuildShortcuts()
+    {
+        var p = new StackPanel();
+        p.Children.Add(SettingsControls.PageTitle(L10n.T("settings.page.shortcuts")));
+        var conflicts = services.Hotkeys.Conflicts;
+        var rows = Enum.GetValues<ShortcutAction>().Select(action =>
+            SettingsControls.Hotkey(L10n.T($"shortcut.{action.Key()}"),
+                conflicts.Contains(action) ? L10n.T("settings.shortcutConflict") : null,
+                C.Shortcuts.GetValueOrDefault(action, ""),
+                services.Hotkeys,
+                v =>
+                {
+                    C.Shortcuts[action] = v;
+                    Save();
+                })).ToArray();
+        p.Children.Add(SettingsControls.Card(rows));
+        var reset = new Button { Content = L10n.T("settings.resetShortcuts"), HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(14, 5, 14, 5) };
+        reset.Click += (_, _) =>
+        {
+            foreach (var a in Enum.GetValues<ShortcutAction>()) C.Shortcuts[a] = a.Default();
+            Save();
+            Navigate("general");
+            Navigate("shortcuts");
+        };
+        p.Children.Add(reset);
+        return p;
+    }
+
+    private FrameworkElement BuildAdvanced()
+    {
+        var p = new StackPanel();
+        p.Children.Add(SettingsControls.PageTitle(L10n.T("settings.page.advanced")));
+        p.Children.Add(SettingsControls.Card(
+            SettingsControls.Action(L10n.T("settings.configFile"), services.ConfigStore.FilePath, L10n.T("settings.open"), () =>
+            {
+                if (!File.Exists(services.ConfigStore.FilePath)) Save();
+                Process.Start(new ProcessStartInfo(services.ConfigStore.FilePath) { UseShellExecute = true });
+            }),
+            SettingsControls.Action(L10n.T("settings.importConfig"), null, L10n.T("settings.import"), ImportConfig),
+            SettingsControls.Action(L10n.T("settings.exportConfig"), null, L10n.T("settings.export"), ExportConfig),
+            SettingsControls.Action(L10n.T("settings.dataFolder"), services.Paths.DataDir, L10n.T("settings.open"),
+                () => Process.Start("explorer.exe", services.Paths.DataDir)),
+            SettingsControls.Action(L10n.T("settings.logs"), services.Paths.LogsDir, L10n.T("settings.open"),
+                () => Process.Start("explorer.exe", services.Paths.LogsDir))));
+        return p;
+    }
+
+    private FrameworkElement BuildAbout()
+    {
+        var p = new StackPanel();
+        var header = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 18) };
+        header.Children.Add(new Image { Source = new BitmapImage(new Uri("pack://application:,,,/Assets/Rockshot-256.png")), Width = 64, Height = 64 });
+        var info = new StackPanel { Margin = new Thickness(16, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        info.Children.Add(new TextBlock { Text = "Rockshot", FontSize = 22, FontWeight = FontWeights.SemiBold });
+        info.Children.Add(new TextBlock { Text = $"{L10n.T("settings.version")} {AppInfo.Version}", Foreground = Palette.Brush("Rs.TextMuted"), Margin = new Thickness(0, 4, 0, 0) });
+        header.Children.Add(info);
+        p.Children.Add(header);
+        p.Children.Add(new TextBlock { Text = L10n.T("settings.aboutText"), TextWrapping = TextWrapping.Wrap, Foreground = Palette.Brush("Rs.TextMuted"), Margin = new Thickness(0, 0, 0, 16) });
+        var status = new TextBlock { Foreground = Palette.Brush("Rs.TextMuted"), Margin = new Thickness(0, 0, 0, 0) };
+        p.Children.Add(SettingsControls.Card(
+            SettingsControls.Action(L10n.T("settings.checkUpdates"), null, L10n.T("settings.checkNow"), async () =>
+            {
+                status.Text = L10n.T("update.checking");
+                status.Text = await UpdateService.CheckInteractiveAsync();
+            }, status),
+            SettingsControls.Action(L10n.T("settings.website"), AppInfo.RepositoryUrl, L10n.T("settings.open"),
+                () => Process.Start(new ProcessStartInfo(AppInfo.RepositoryUrl) { UseShellExecute = true })),
+            SettingsControls.Action(L10n.T("settings.feedback"), null, L10n.T("settings.open"),
+                () => Process.Start(new ProcessStartInfo(AppInfo.RepositoryUrl + "/issues") { UseShellExecute = true }))));
+        return p;
+    }
+
+    private void ImportConfig()
+    {
+        var dialog = new OpenFileDialog { Filter = "TOML|*.toml|All|*.*" };
+        if (dialog.ShowDialog(this) != true) return;
+        var issues = services.ConfigStore.Import(dialog.FileName, out var imported);
+        if (issues.Count > 0)
+        {
+            MessageBox.Show(this, L10n.T("settings.importFailed") + "\n\n" + string.Join("\n", issues.Select(i => $"{i.Key}: {i.Message}")),
+                "Rockshot", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        services.ReplaceConfig(imported!);
+        Navigate("general");
+        Navigate("advanced");
+    }
+
+    private void ExportConfig()
+    {
+        var dialog = new SaveFileDialog { Filter = "TOML|*.toml", FileName = "config.toml" };
+        if (dialog.ShowDialog(this) == true) services.ConfigStore.Export(C, dialog.FileName);
+    }
+}
