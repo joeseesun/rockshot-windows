@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 Annotate/AnnotateDocument、Annotate/AnnotateRenderer
- * [OUTPUT]: AnnotateCanvas（画布元素：按工具创建标注、选择移动、裁剪框、撤销重做、文字输入请求）
+ * [OUTPUT]: AnnotateCanvas（画布元素：按工具创建标注、选择移动、裁剪框、撤销重做、文字输入请求、加水印；双击放大镜换倍率）
  * [POS]: 标注编辑器的交互层。只改 AnnotateDocument 并请求重绘，绘制全部交给 AnnotateRenderer。
  *        画布坐标 = 导出图坐标；底图坐标 = 画布坐标 − 补边 + 裁剪原点。裁剪工具中显示整张底图。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -26,6 +26,8 @@ internal sealed class AnnotateCanvas : FrameworkElement
     public Annotation? Selected { get; private set; }
     public Color CurrentColor { get; set; } = Color.FromRgb(0xEF, 0x44, 0x44);
     public double CurrentStroke { get; set; } = 4;
+    /// <summary>印章工具当前的贴纸键（StampCatalog）。</summary>
+    public string CurrentSticker { get; set; } = "approved";
 
     /// <summary>文档变化（可撤销）后触发。</summary>
     public event Action? Changed;
@@ -128,7 +130,14 @@ internal sealed class AnnotateCanvas : FrameworkElement
         {
             case AnnotateTool.Select:
                 Selected = Document.Items.LastOrDefault(a => a.Hit(p));
-                if (Selected is TextAnnotation text && e.ClickCount == 2)
+                if (Selected is MagnifierAnnotation lens && e.ClickCount == 2)
+                {
+                    // 双击放大镜：换到下一档倍率
+                    Commit(() => lens.Zoom = Rockshot.Core.Annotate.MagnifierMath.NextZoom(lens.Zoom));
+                    ReleaseMouseCapture();
+                    anchor = null;
+                }
+                else if (Selected is TextAnnotation text && e.ClickCount == 2)
                 {
                     BeginTextEdit(text);
                     ReleaseMouseCapture();
@@ -144,6 +153,11 @@ internal sealed class AnnotateCanvas : FrameworkElement
                 break;
             case AnnotateTool.Counter:
                 Commit(() => Document.Items.Add(new CounterAnnotation { Center = p, Number = Document.NextCounter, Color = CurrentColor, Stroke = CurrentStroke }));
+                anchor = null;
+                ReleaseMouseCapture();
+                break;
+            case AnnotateTool.Stamp:
+                Commit(() => Document.Items.Add(new StampAnnotation { Center = p, Sticker = CurrentSticker, Color = CurrentColor, Stroke = CurrentStroke }));
                 anchor = null;
                 ReleaseMouseCapture();
                 break;
@@ -198,8 +212,14 @@ internal sealed class AnnotateCanvas : FrameworkElement
         {
             var item = live;
             live = null;
-            var b = item.Bounds;
-            var big = item is PenAnnotation || b.Width >= 3 || b.Height >= 3;
+            if (item is MagnifierAnnotation m && (m.Lens - m.Source).Length < 8)
+            {
+                // 单击放大镜：镜片放到取样点右上方
+                var r = m.LensRadius * 1.5;
+                m.Lens = m.Source + new Vector(r, -r);
+            }
+            var b = item is MeasureAnnotation measure ? new Rect(measure.A, measure.B) : item.Bounds;
+            var big = item is PenAnnotation or MagnifierAnnotation || b.Width >= 3 || b.Height >= 3;
             if (big) Commit(() => Document.Items.Add(item));
         }
         InvalidateVisual();
@@ -215,6 +235,8 @@ internal sealed class AnnotateCanvas : FrameworkElement
         AnnotateTool.Arrow => new LineAnnotation { A = p, B = p, Arrow = true, Color = CurrentColor, Stroke = CurrentStroke },
         AnnotateTool.Line => new LineAnnotation { A = p, B = p, Color = CurrentColor, Stroke = CurrentStroke },
         AnnotateTool.Pen => new PenAnnotation { Points = [p], Color = CurrentColor, Stroke = CurrentStroke },
+        AnnotateTool.Magnifier => new MagnifierAnnotation { Source = p, Lens = p, Color = CurrentColor, Stroke = CurrentStroke },
+        AnnotateTool.Measure => new MeasureAnnotation { A = p, B = p, Color = CurrentColor, Stroke = CurrentStroke },
         AnnotateTool.Highlighter => new PenAnnotation { Points = [p], Highlighter = true, Color = Color.FromRgb(0xFA, 0xCC, 0x15) == CurrentColor ? CurrentColor : CurrentColor, Stroke = CurrentStroke },
         _ => null,
     };
@@ -240,6 +262,13 @@ internal sealed class AnnotateCanvas : FrameworkElement
                     p = start + new Vector(Math.Cos(angle), Math.Sin(angle)) * v.Length;
                 }
                 l.B = p;
+                break;
+            case MagnifierAnnotation m:
+                m.Lens = p;
+                break;
+            case MeasureAnnotation m:
+                var (x, y) = Rockshot.Core.Annotate.MeasureMath.Snap(start.X, start.Y, p.X, p.Y, force: shift);
+                m.B = new Point(x, y);
                 break;
             case PenAnnotation pen:
                 if (shift && pen.Points.Count > 0) pen.Points = [pen.Points[0], p];
@@ -295,7 +324,22 @@ internal sealed class AnnotateCanvas : FrameworkElement
         }
     }
 
+    /// <summary>加一层覆盖当前图片区域的水印。</summary>
+    public void AddWatermark(string text, Rockshot.Core.Annotate.WatermarkStyle style)
+    {
+        var a = Document.ImageArea;
+        Commit(() => Document.Items.Add(new WatermarkAnnotation
+        {
+            Text = text, Style = style, Area = new Rect(a.X, a.Y, a.Width, a.Height), Color = CurrentColor, Stroke = CurrentStroke,
+        }));
+    }
+
     public void SetBackground(BackgroundStyle style) => Commit(() => Document.Background = style);
+
+    public void SetAdjustments(Rockshot.Core.Media.ImageAdjustments value)
+    {
+        if (value != Document.Adjustments) Commit(() => Document.Adjustments = value);
+    }
 
     public void ApplyCrop()
     {

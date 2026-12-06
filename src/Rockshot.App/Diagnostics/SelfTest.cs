@@ -1,10 +1,10 @@
 /**
- * [INPUT]: 依赖 Shell/AppServices 与 AppController、Capture/*、Clipboard/*、Annotate/*、Pin/PinWindow、Settings/SettingsWindow、
- *          Onboarding/WelcomeWindow、Ocr/OcrService、Annotate/AutoRedactor、Rockshot.Core.Ocr、ZXing（生成二维码）
+ * [INPUT]: 依赖 Shell/AppServices、AppController 与 UrlProtocol、Capture/*、Clipboard/*、Annotate/*、Pin/PinWindow、Settings/SettingsWindow、
+ *          Onboarding/WelcomeWindow、Ocr/OcrService、Translate/*、Annotate/AutoRedactor、Rockshot.Core.Ocr、ZXing（生成二维码）
  * [OUTPUT]: SelfTest.RunAsync（逐项真机检查，写 results.json 与每个窗口的 PNG，返回进程退出码）
  * [POS]: 没有 Windows 开发机时的验收手段。CI 在 windows-latest 上运行 Rockshot.exe --selftest <dir>，
  *        再把目录作为 artifact 上传，人工查看截图。数据目录由 Program 指向 <dir>/data，不碰用户数据。
- *        关键项失败返回 1；OCR、表格还原、自动打码、粘贴、快捷键依赖运行环境，只记警告。
+ *        关键项失败返回 1；OCR、表格还原、自动打码、滚动截图、录屏、翻译、粘贴、快捷键依赖运行环境，只记警告。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 using System.Text.Json;
@@ -21,13 +21,14 @@ using Rockshot.App.Onboarding;
 using Rockshot.App.Pin;
 using Rockshot.App.Settings;
 using Rockshot.App.Shell;
+using Rockshot.App.Translate;
 using Rockshot.Core.Clips;
 using ZXing;
 using ZXing.QrCode;
 
 namespace Rockshot.App.Diagnostics;
 
-internal sealed class SelfTest(AppServices services, AppController controller, string outDir)
+internal sealed partial class SelfTest(AppServices services, AppController controller, string outDir)
 {
     private sealed record Check(string Name, bool Ok, bool Critical, string Detail);
 
@@ -43,6 +44,10 @@ internal sealed class SelfTest(AppServices services, AppController controller, s
         await Step("capture.fullscreen", true, CaptureAsync);
         await Step("window.panel", true, PanelAsync);
         await Step("window.annotate", true, AnnotateAsync);
+        await Step("window.annotate.extras", true, AnnotateExtrasAsync);
+        await Step("annotate.adjust", true, AdjustAsync);
+        await Step("composer", true, ComposerAsync);
+        await Step("mockup", false, MockupAsync);
         await Step("window.settings", true, SettingsAsync);
         await Step("window.pin", true, PinAsync);
         await Step("window.welcome", false, WelcomeAsync);
@@ -51,6 +56,11 @@ internal sealed class SelfTest(AppServices services, AppController controller, s
         await Step("ocr.table", false, TableAsync);
         await Step("redact", false, RedactAsync);
         await Step("qr", true, QrAsync);
+        await Step("capture.scrolling", false, ScrollingAsync);
+        await Step("record.mp4", false, () => RecordAsync(Rockshot.Core.Config.RecordingOutput.Video));
+        await Step("record.gif", false, () => RecordAsync(Rockshot.Core.Config.RecordingOutput.Gif));
+        await Step("translate", false, TranslateAsync);
+        await Step("link", true, LinkAsync);
         await Step("paste", false, PasteAsync);
         await Step("hotkeys", false, HotkeysAsync);
         await Step("desktop", false, async () => { await Idle(400); SaveScreen("desktop"); return "ok"; });
@@ -154,6 +164,30 @@ internal sealed class SelfTest(AppServices services, AppController controller, s
         return $"{doc.Items.Count} annotations";
     }
 
+    /// <summary>第二批标注：平铺水印、两枚印章、带马赛克的放大镜、两条测量线；截窗口并导出。</summary>
+    private async Task<string> AnnotateExtrasAsync()
+    {
+        var w = AnnotateWindow.Open(SampleImage(900, 560, "Extras"), null, AnnotateTool.Measure);
+        var doc = w.Canvas.Document;
+        w.Canvas.Commit(() =>
+        {
+            doc.Items.Add(new BoxAnnotation { Kind = BoxKind.Blur, Rect = new Rect(360, 250, 70, 80) });
+            doc.Items.Add(new MagnifierAnnotation { Source = new Point(440, 290), Lens = new Point(180, 150), Color = Colors.White });
+            doc.Items.Add(new StampAnnotation { Sticker = "zhHighlight", Center = new Point(620, 110) });
+            doc.Items.Add(new StampAnnotation { Sticker = "approved", Center = new Point(620, 190) });
+            doc.Items.Add(new StampAnnotation { Sticker = "heart", Center = new Point(800, 150), Stroke = 8 });
+            doc.Items.Add(new MeasureAnnotation { A = new Point(80, 470), B = new Point(520, 470) });
+            doc.Items.Add(new MeasureAnnotation { A = new Point(700, 300), B = new Point(820, 520), Color = Color.FromRgb(0x3B, 0x82, 0xF6) });
+            doc.Items.Add(new WatermarkAnnotation { Text = "Rockshot 乔木", Style = Rockshot.Core.Annotate.WatermarkStyle.Tiled, Area = new Rect(0, 0, 900, 560), Color = Colors.Black });
+        });
+        await Idle(500);
+        SaveWindow(w, "annotate-extras");
+        Save(w.RenderForTest(), "annotate-extras-export");
+        w.MarkClean();
+        w.Close();
+        return $"{doc.Items.Count} annotations";
+    }
+
     private async Task<string> SettingsAsync()
     {
         SettingsWindow.ShowSingle(services);
@@ -163,9 +197,47 @@ internal sealed class SelfTest(AppServices services, AppController controller, s
             w.Navigate(page);
             await Idle(300);
             SaveWindow(w, $"settings-{page}");
+            if (page == "capture" && Scrollable(w) is { } scroll)
+            {
+                scroll.ScrollToEnd();
+                await Idle(200);
+                SaveWindow(w, "settings-capture-end");
+            }
         }
         w.Close();
         return "7 pages";
+    }
+
+    /// <summary>免费 Google 引擎（含中转回退）译一句英文为中文，结果卡片截图。依赖网络，只记警告。</summary>
+    private async Task<string> TranslateAsync()
+    {
+        const string source = "Screenshot translation works on Windows.";
+        var card = new TranslationCard(source, "简体中文", _ => { });
+        card.ShowNear(new Int32Rect(120, 120, 420, 80));
+        var options = new Rockshot.Core.Config.RockshotConfig.TranslateSection { SelectedEngine = "free:google" };
+        var text = await TranslationService.TranslateAsync(source, "zh-CN", options);
+        card.ShowResult(text, "简体中文");
+        await Idle(300);
+        SaveWindow(card, "translate");
+        card.Close();
+        if (!text.Any(c => c >= 0x4E00 && c <= 0x9FFF)) throw new InvalidOperationException($"no Chinese in result: {text}");
+        return text;
+    }
+
+    /// <summary>注册 rockshot://，读回注册表核对命令行；再走一遍链接分派，应打开设置的「关于」页。</summary>
+    private async Task<string> LinkAsync()
+    {
+        UrlProtocol.Ensure();
+        using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Classes\rockshot\shell\open\command");
+        var command = key?.GetValue(null) as string ?? throw new InvalidOperationException("protocol not registered");
+        if (!command.EndsWith("\"%1\"")) throw new InvalidOperationException($"bad command: {command}");
+        controller.HandleExternalArgs(["rockshot://settings/about"]);
+        await Idle(300);
+        var w = SettingsWindow.Instance ?? throw new InvalidOperationException("settings did not open");
+        SaveWindow(w, "link-settings-about");
+        w.Close();
+        UrlProtocol.Remove();
+        return command;
     }
 
     private async Task<string> PinAsync()
@@ -263,6 +335,90 @@ internal sealed class SelfTest(AppServices services, AppController controller, s
         return bitmap;
     }
 
+    /// <summary>打开一个 200 行的长页面，真实发送滚轮，断言拼出的长图至少是视口的 3 倍高。</summary>
+    private async Task<string> ScrollingAsync()
+    {
+        var list = new StackPanel();
+        for (var i = 0; i < 200; i++)
+            list.Children.Add(new TextBlock
+            {
+                Text = $"Line {i:000} · Rockshot scrolling capture 滚动长截图 {new string('■', i % 17 + 1)}",
+                FontSize = 18, Margin = new Thickness(12, 4, 12, 4),
+                Foreground = new SolidColorBrush(Color.FromRgb((byte)(i * 37 % 200), (byte)(i * 91 % 200), (byte)(i * 53 % 200))),
+            });
+        var header = new Border { Height = 48, Background = new SolidColorBrush(Color.FromRgb(0x25, 0x63, 0xEB)), Child = new TextBlock { Text = "Sticky header", Foreground = Brushes.White, FontSize = 18, Margin = new Thickness(12) } };
+        var root = new DockPanel { Background = Brushes.White };
+        DockPanel.SetDock(header, Dock.Top);
+        root.Children.Add(header);
+        root.Children.Add(new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        var w = new Window { Width = 640, Height = 480, Left = 60, Top = 60, Content = root, Topmost = true, WindowStyle = WindowStyle.None, Title = "Scrolling test" };
+        w.Show();
+        w.Activate();
+        await Idle(500);
+        var dpi = VisualTreeHelper.GetDpi(w);
+        var origin = root.PointToScreen(new Point(0, 0));
+        var region = new Int32Rect((int)origin.X, (int)origin.Y, (int)(root.ActualWidth * dpi.DpiScaleX), (int)(root.ActualHeight * dpi.DpiScaleY));
+        var image = await ScrollingCapture.RunAsync(region) ?? throw new InvalidOperationException("no image");
+        w.Close();
+        Save(image, "scrolling");
+        if (image.PixelHeight < region.Height * 3) throw new InvalidOperationException($"only {image.PixelHeight}px from {region.Height}px viewport");
+        return $"{region.Width}x{region.Height} → {image.PixelWidth}x{image.PixelHeight}";
+    }
+
+    /// <summary>
+    /// 录一个动画窗口：MP4 3 秒、GIF 2 秒。MP4 用系统 MediaClip 读回时长并抽一帧存图，
+    /// GIF 用 WPF 解码数帧并存第一帧，人工核对方向、颜色与内容。
+    /// </summary>
+    private async Task<string> RecordAsync(Rockshot.Core.Config.RecordingOutput output)
+    {
+        var box = new Border { Width = 80, Height = 80, Background = new SolidColorBrush(Color.FromRgb(0xEF, 0x44, 0x44)), HorizontalAlignment = HorizontalAlignment.Left };
+        var label = new TextBlock { FontSize = 28, Margin = new Thickness(16), Foreground = Brushes.Black };
+        var panel = new StackPanel { Background = new SolidColorBrush(Color.FromRgb(0xEF, 0xF6, 0xFF)) };
+        panel.Children.Add(label);
+        panel.Children.Add(box);
+        var w = new Window { Width = 480, Height = 300, Left = 80, Top = 80, Content = panel, Topmost = true, WindowStyle = WindowStyle.None };
+        var started = DateTime.Now;
+        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(33) };
+        timer.Tick += (_, _) =>
+        {
+            var t = (DateTime.Now - started).TotalSeconds;
+            label.Text = $"Rockshot REC {t:0.0}s";
+            box.Margin = new Thickness(16 + t * 100 % 360, 8, 0, 0);
+        };
+        w.Show();
+        timer.Start();
+        await Idle(400);
+        var dpi = VisualTreeHelper.GetDpi(w);
+        var origin = panel.PointToScreen(new Point(0, 0));
+        var region = new Int32Rect((int)origin.X, (int)origin.Y, (int)(panel.ActualWidth * dpi.DpiScaleX), (int)(panel.ActualHeight * dpi.DpiScaleY));
+        services.Config.Recording.Output = output;
+        services.Config.Recording.Microphone = false;
+        var seconds = output == Rockshot.Core.Config.RecordingOutput.Video ? 3 : 2;
+        var path = await controller.Recording.RecordForTestAsync(region, TimeSpan.FromSeconds(seconds));
+        timer.Stop();
+        w.Close();
+        var size = new FileInfo(path).Length;
+        File.Copy(path, Path.Combine(outDir, Path.GetFileName(path)), overwrite: true);
+        if (output == Rockshot.Core.Config.RecordingOutput.Gif)
+        {
+            await using var gifStream = File.OpenRead(path);
+            var decoder = new GifBitmapDecoder(gifStream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+            Save(decoder.Frames[0], "record-gif-frame");
+            if (decoder.Frames.Count < 5) throw new InvalidOperationException($"only {decoder.Frames.Count} GIF frames");
+            return $"{decoder.Frames.Count} frames, {size / 1024} KB";
+        }
+        var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(path);
+        var clip = await Windows.Media.Editing.MediaClip.CreateFromFileAsync(file);
+        var composition = new Windows.Media.Editing.MediaComposition();
+        composition.Clips.Add(clip);
+        using var thumb = await composition.GetThumbnailAsync(TimeSpan.FromSeconds(1.5), region.Width, region.Height, Windows.Media.Editing.VideoFramePrecision.NearestFrame);
+        using var thumbStream = System.IO.WindowsRuntimeStreamExtensions.AsStreamForRead(thumb);
+        Save(BitmapFrame.Create(thumbStream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad), "record-mp4-frame");
+        var duration = clip.OriginalDuration.TotalSeconds;
+        if (duration < seconds - 1) throw new InvalidOperationException($"duration {duration:0.0}s");
+        return $"{duration:0.0}s, {size / 1024} KB";
+    }
+
     private Task<string> QrAsync()
     {
         const string content = "https://github.com/joeseesun/rockshot-windows";
@@ -306,6 +462,18 @@ internal sealed class SelfTest(AppServices services, AppController controller, s
     // ============================================================
     // MARK: - Helpers
     // ============================================================
+
+    /// <summary>窗口里第一个内容超出可视区的 ScrollViewer（设置页正文）。</summary>
+    private static ScrollViewer? Scrollable(DependencyObject root)
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is ScrollViewer { ScrollableHeight: > 0 } hit) return hit;
+            if (Scrollable(child) is { } deeper) return deeper;
+        }
+        return null;
+    }
 
     private static async Task Idle(int ms)
     {

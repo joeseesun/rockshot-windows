@@ -1,6 +1,7 @@
 /**
  * [INPUT]: 依赖 Infrastructure/Native（显示器枚举、BitBlt、光标）
- * [OUTPUT]: MonitorInfo、Monitors（All / AtCursor / VirtualBounds）、ScreenImage（整块虚拟屏像素 + Crop）、ScreenGrabber.Grab
+ * [OUTPUT]: MonitorInfo、Monitors（All / AtCursor / VirtualBounds）、ScreenImage（整块虚拟屏像素 + Crop）、
+ *           ScreenGrabber.Grab（冻结全屏）、GrabRegion（逐帧抓一块，滚动截图与录屏用）、ToBitmap
  * [POS]: 截图引擎的像素来源。一次 BitBlt 冻结全部显示器，所有截图模式都从这张图裁切，
  *        保证选区看到的就是最终得到的。坐标一律是虚拟屏物理像素（PerMonitorV2）。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -10,6 +11,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Rockshot.App.Infrastructure;
+using Rockshot.Core.Capture;
 
 namespace Rockshot.App.Capture;
 
@@ -140,6 +142,43 @@ internal static class ScreenGrabber
             Native.DeleteDC(memDc);
             Native.ReleaseDC(IntPtr.Zero, screenDc);
         }
+    }
+
+    /// <summary>只抓一块屏幕矩形（物理像素），给滚动截图与录屏逐帧用。像素为不透明 BGRA。</summary>
+    public static PixelFrame GrabRegion(Int32Rect rect, bool includeCursor)
+    {
+        var screenDc = Native.GetDC(IntPtr.Zero);
+        var memDc = Native.CreateCompatibleDC(screenDc);
+        var hBitmap = Native.CreateCompatibleBitmap(screenDc, rect.Width, rect.Height);
+        var old = Native.SelectObject(memDc, hBitmap);
+        try
+        {
+            Native.BitBlt(memDc, 0, 0, rect.Width, rect.Height, screenDc, rect.X, rect.Y, Native.SRCCOPY | Native.CAPTUREBLT);
+            if (includeCursor) DrawCursor(memDc, rect);
+            Native.SelectObject(memDc, old);
+            var pixels = new byte[rect.Width * rect.Height * 4];
+            var info = new Native.BITMAPINFOHEADER
+            {
+                biSize = Marshal.SizeOf<Native.BITMAPINFOHEADER>(), biWidth = rect.Width, biHeight = -rect.Height,
+                biPlanes = 1, biBitCount = 32,
+            };
+            Native.GetDIBits(memDc, hBitmap, 0, (uint)rect.Height, pixels, ref info, 0);
+            for (var i = 3; i < pixels.Length; i += 4) pixels[i] = 255;
+            return new PixelFrame(rect.Width, rect.Height, pixels);
+        }
+        finally
+        {
+            Native.DeleteObject(hBitmap);
+            Native.DeleteDC(memDc);
+            Native.ReleaseDC(IntPtr.Zero, screenDc);
+        }
+    }
+
+    public static BitmapSource ToBitmap(PixelFrame frame)
+    {
+        var bitmap = BitmapSource.Create(frame.Width, frame.Height, 96, 96, PixelFormats.Bgra32, null, frame.Bgra, frame.Width * 4);
+        bitmap.Freeze();
+        return bitmap;
     }
 
     private static void DrawCursor(IntPtr hdc, Int32Rect bounds)

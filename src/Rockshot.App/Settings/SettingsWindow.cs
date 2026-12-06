@@ -15,6 +15,7 @@ using Rockshot.App.Infrastructure;
 using Rockshot.App.Shell;
 using Rockshot.App.Theme;
 using Rockshot.App.Updates;
+using Rockshot.Core.Translate;
 using Rockshot.Core.Capture;
 using Rockshot.Core.Config;
 
@@ -154,6 +155,37 @@ internal sealed class SettingsWindow : Window
             SettingsControls.Choice(L10n.T("settings.delay"), null,
                 [("3", "3 s"), ("5", "5 s"), ("10", "10 s")], C.Capture.DelayedCaptureSeconds.ToString(),
                 v => { C.Capture.DelayedCaptureSeconds = int.Parse(v); Save(); })));
+
+        p.Children.Add(SettingsControls.SectionLabel(L10n.T("settings.recording")));
+        p.Children.Add(SettingsControls.Card(
+            SettingsControls.Choice(L10n.T("settings.rec.output"), null,
+                [("Video", "MP4"), ("Gif", "GIF")], C.Recording.Output.ToString(),
+                v => { C.Recording.Output = Enum.Parse<RecordingOutput>(v); Save(); }),
+            SettingsControls.Choice(L10n.T("settings.rec.quality"), null,
+                [("High", L10n.T("settings.rec.high")), ("Medium", L10n.T("settings.rec.medium")), ("Low", L10n.T("settings.rec.low"))], C.Recording.Quality.ToString(),
+                v => { C.Recording.Quality = Enum.Parse<RecordingQuality>(v); Save(); }),
+            SettingsControls.Choice(L10n.T("settings.rec.fps"), null,
+                [("24", "24 fps"), ("30", "30 fps"), ("60", "60 fps")], C.Recording.Fps.ToString(),
+                v => { C.Recording.Fps = int.Parse(v); Save(); }),
+            SettingsControls.Toggle(L10n.T("settings.rec.systemAudio"), null, C.Recording.SystemAudio, v => { C.Recording.SystemAudio = v; Save(); }),
+            SettingsControls.Toggle(L10n.T("settings.rec.microphone"), null, C.Recording.Microphone, v => { C.Recording.Microphone = v; Save(); }),
+            SettingsControls.Toggle(L10n.T("settings.rec.showCursor"), null, C.Recording.ShowCursor, v => { C.Recording.ShowCursor = v; Save(); })));
+
+        p.Children.Add(SettingsControls.SectionLabel(L10n.T("settings.translate")));
+        (string, string)[] targets = [("", L10n.T("settings.tr.auto")), .. TranslationLanguage.All.Select(l => (l.Code, l.NativeName))];
+        p.Children.Add(SettingsControls.Card(
+            SettingsControls.Choice(L10n.T("settings.tr.target"), L10n.T("settings.tr.targetHint"), targets, C.Translate.TargetLanguage,
+                v => { C.Translate.TargetLanguage = v; Save(); }),
+            SettingsControls.Choice(L10n.T("settings.tr.engine"), L10n.T("settings.tr.engineHint"),
+                [("free:google", L10n.T("settings.tr.google")), ("free:bilibili", L10n.T("settings.tr.bilibili")), ("endpoint", L10n.T("settings.tr.endpoint"))],
+                TranslationText.EngineKey(TranslationText.ParseEngine(C.Translate.SelectedEngine)),
+                v => { C.Translate.SelectedEngine = v; Save(); }),
+            SettingsControls.Text(L10n.T("settings.tr.baseUrl"), "https://api.openai.com/v1", C.Translate.EndpointBaseUrl,
+                v => { C.Translate.EndpointBaseUrl = v.Trim(); Save(); }),
+            SettingsControls.Text(L10n.T("settings.tr.model"), null, C.Translate.EndpointModel,
+                v => { C.Translate.EndpointModel = v.Trim(); Save(); }),
+            SettingsControls.Secret(L10n.T("settings.tr.apiKey"), L10n.T("settings.tr.apiKeyHint"), Translate.TranslationService.ApiKey is not null,
+                v => Translate.TranslationService.ApiKey = v)));
 
         p.Children.Add(SettingsControls.SectionLabel(L10n.T("settings.history")));
         p.Children.Add(SettingsControls.Card(

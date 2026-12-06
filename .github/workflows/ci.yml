@@ -1,4 +1,4 @@
-# [POS]: 真机验收。windows-latest 上构建、单测、无界面截图、--selftest 自检，并上传截图与 results.json。
+# [POS]: 真机验收。windows-latest 上构建、单测、无界面截图与命令行退出码、--selftest 自检，并上传截图与 results.json。
 # [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 name: CI
 
@@ -32,6 +32,11 @@ jobs:
           $p = Start-Process publish\Rockshot.exe -ArgumentList 'capture','fullscreen','-o',"$PWD\selftest\cli-capture.png" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "capture exited $($p.ExitCode)" }
           Get-Item selftest\cli-capture.png | Format-List Name,Length
+          $v = Start-Process publish\Rockshot.exe -ArgumentList 'version' -Wait -PassThru -RedirectStandardOutput selftest\cli-version.txt
+          if ($v.ExitCode -ne 0) { throw "version exited $($v.ExitCode)" }
+          Get-Content selftest\cli-version.txt
+          $u = Start-Process publish\Rockshot.exe -ArgumentList 'capture','nonsense' -Wait -PassThru
+          if ($u.ExitCode -ne 2) { throw "unknown command should exit 2, got $($u.ExitCode)" }
 
       - name: Self-test
         shell: pwsh

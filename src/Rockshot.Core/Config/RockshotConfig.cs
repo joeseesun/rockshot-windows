@@ -10,11 +10,13 @@ using Rockshot.Core.Capture;
 namespace Rockshot.Core.Config;
 
 public enum ImageFormat { Png, Jpeg, Webp }
+public enum RecordingOutput { Video, Gif }
+public enum RecordingQuality { High, Medium, Low }
 
 public enum QuickAccessPosition { TopLeading, TopTrailing, BottomLeading, BottomTrailing }
 
 /// <summary>可绑定全局快捷键的动作。存储名见 ShortcutActions.Key。</summary>
-public enum ShortcutAction { Area, Fullscreen, RepeatArea, ActiveWindow, Ocr, Clipboard, Annotate, DelayedCapture, PickColor }
+public enum ShortcutAction { Area, Fullscreen, RepeatArea, ActiveWindow, Ocr, Clipboard, Annotate, DelayedCapture, PickColor, ScrollingCapture, Record, Translate }
 
 public static class ShortcutActions
 {
@@ -29,6 +31,9 @@ public static class ShortcutActions
         ShortcutAction.Annotate => "annotate",
         ShortcutAction.DelayedCapture => "delayed_capture",
         ShortcutAction.PickColor => "pick_color",
+        ShortcutAction.ScrollingCapture => "scrolling_capture",
+        ShortcutAction.Record => "record",
+        ShortcutAction.Translate => "translate",
         _ => a.ToString(),
     };
 
@@ -42,6 +47,9 @@ public static class ShortcutActions
         ShortcutAction.Ocr => "Ctrl+Shift+2",
         ShortcutAction.Clipboard => "Ctrl+Shift+V",
         ShortcutAction.Annotate => "Ctrl+Shift+A",
+        ShortcutAction.ScrollingCapture => "Ctrl+Shift+6",
+        ShortcutAction.Record => "Ctrl+Shift+5",
+        ShortcutAction.Translate => "Alt+Shift+2",
         _ => "",
     };
 }
@@ -51,6 +59,9 @@ public sealed class RockshotConfig
     public GeneralSection General { get; set; } = new();
     public CaptureSection Capture { get; set; } = new();
     public AfterCaptureSection AfterCapture { get; set; } = new();
+    public RecordingSection Recording { get; set; } = new();
+    public TranslateSection Translate { get; set; } = new();
+    public AnnotateSection Annotate { get; set; } = new();
     public QuickAccessSection QuickAccess { get; set; } = new();
     public HistorySection History { get; set; } = new();
     public ClipboardSection Clipboard { get; set; } = new();
@@ -73,6 +84,37 @@ public sealed class RockshotConfig
         public bool ShowCursor { get; set; }
         public int DelayedCaptureSeconds { get; set; } = 3;
         public bool ShowMagnifier { get; set; } = true;
+    }
+
+    /// <summary>[recording] 段，键与 macOS 同名。format 只认 mp4（mac 的 mov 读到时按 mp4 处理）。</summary>
+    public sealed class RecordingSection
+    {
+        public string Template { get; set; } = CaptureNaming.DefaultRecordingTemplate;
+        public RecordingOutput Output { get; set; } = RecordingOutput.Video;
+        public RecordingQuality Quality { get; set; } = RecordingQuality.High;
+        public int Fps { get; set; } = 30;
+        public bool SystemAudio { get; set; } = true;
+        public bool Microphone { get; set; } = true;
+        public bool ShowCursor { get; set; } = true;
+    }
+
+    /// <summary>
+    /// [capture.translate] 段。target_language 与 selected_engine 与 mac 同名；
+    /// selected_engine 原样保存（mac 的 custom:UUID 等值不会被改写），Windows 只认 free:google、free:bilibili、endpoint。
+    /// endpoint_base_url、endpoint_model 为 Windows 独有，API Key 存在 Windows 凭据管理器里，不进配置文件。
+    /// </summary>
+    public sealed class TranslateSection
+    {
+        public string TargetLanguage { get; set; } = "";
+        public string SelectedEngine { get; set; } = "builtin";
+        public string EndpointBaseUrl { get; set; } = "";
+        public string EndpointModel { get; set; } = "";
+    }
+
+    /// <summary>[annotate] 段，Windows 独有：上次用的水印文字，空表示用「Rockshot」。</summary>
+    public sealed class AnnotateSection
+    {
+        public string WatermarkText { get; set; } = "";
     }
 
     public sealed class AfterCaptureSection

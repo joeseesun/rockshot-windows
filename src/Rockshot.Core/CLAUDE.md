@@ -19,8 +19,14 @@ Storage/AppPaths.cs: 数据目录与配置路径，支持 ROCKSHOT_DATA_DIR / RO
 Storage/LibraryStore.cs: SQLite 资料库（clipRecord、captureHistory、captureFavorite、captureText），写后发 Changed
 Storage/PayloadStore.cs: 剪贴载荷目录 <uuid>/manifest.json + N.bin + image.png + thumb.png，清理孤儿
 Capture/CaptureNaming.cs: 文件名模板渲染与重名追加 _2
+Capture/ScrollStitcher.cs: 滚动长截图拼接：行签名找位移、原像素复核、吸顶栏与底栏只留一份、高度上限；PixelFrame 是 BGRA 帧的通用载体
+Media/GifEncoder.cs: 流式 GIF 编码：只写变化的外接矩形、未变像素透明、静止帧并入上一帧；中位切分调色板与变长 LZW
+Media/FrameScaler.cs: 面积平均缩小 BGRA 帧（GIF 长边 960）
+Media/ImageAdjust.cs: 图片调整的像素算法：亮度、对比度、饱和度、色温、暗角与九个滤镜预设（mac 预设名的子集），恒等参数不改像素
+Media/RecordingMath.cs: 录屏码率公式（与 mac 同）、偶数尺寸、GIF 尺寸与帧率上限、计时格式
+Input/DeepLink.cs: rockshot:// 与命令行动词的唯一路由表，路由与别名照抄 mac 版；不支持的功能解析为 null
 Input/HotkeyGesture.cs: 快捷键文本 "Ctrl+Alt+Shift+4" 的解析与输出
-Config/RockshotConfig.cs: config.toml 的强类型模型与默认快捷键
+Config/RockshotConfig.cs: config.toml 的强类型模型与默认快捷键；[recording] 段与 mac 同名键（output_mode、quality、fps、capture_system_audio、capture_microphone、show_cursor）；[annotate] watermark_text 为 Windows 独有
 Config/ConfigStore.cs: 读写 TOML；保留未知键；任一值非法则整份回退默认并报告问题
 Text/TextFold.cs: 搜索用的大小写与全半角折叠
 Text/OcrText.cs: OCR 结果拼行，删去中日韩字间空格
@@ -29,6 +35,11 @@ Ocr/OcrRows.cs: 表格与代码共用的几何底座：按单词间距切单元�
 Ocr/OcrTable.cs: 表格还原（列间空白竖带、合并格、去空列、段落与编号列表排除、数字列修复、表头判定）与 TSV、CSV、Markdown、HTML 输出
 Ocr/OcrCode.cs: 代码还原（删行号单词、按左边缘量化缩进、按行距补空行、JSON 重排）与终端、JSON、YAML、源码分类
 Ocr/OcrStructuredAnalyzer.cs: 唯一裁决点：表格、代码还是文字；代码优先，YAML 与无块结构的多列源码让给表格
+Translate/TranslationText.cs: 翻译的纯规则：目标语言表、自动选目标（中文→英文，其余→界面语言）、引擎键与 mac 同名、gtx 解析、chat 请求与提示词、分段
+Annotate/AnnotateMath.cs: 标注第二批工具的纯规则：贴纸表（与 mac 同色同字）、水印平铺网格、放大镜倍率与外公切线、测量吸附与文案
+Composer/ComposerLayout.cs: 拼图工作室纯几何：多图条带（Smart 按 1.35 宽高比选方向）与六种前后对比/Bento 版式，照抄 mac 常量
+Composer/SmartSlicer.cs: 长图切片：逐行能量、目标页高、在空白谷里下刀，照抄 mac SmartImageSlicerService
+Composer/MockupPreset.cs: 八个 3D 倾斜预设（角度、透视、留白）与相机视角换算
 Privacy/SensitiveDataDetector.cs: 敏感文字规则：邮箱、银行卡（Luhn）、手机号、身份证（校验位）、SSN、IPv4、凭据、令牌、链接
 Privacy/SensitiveRegions.cs: 字符区间 → 像素框，加边距、裁剪、合并；人脸框外扩规则
 

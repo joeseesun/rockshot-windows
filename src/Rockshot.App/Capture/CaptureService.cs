@@ -74,6 +74,23 @@ internal sealed class CaptureService
     /// <summary>选区后只要像素，不进历史；识别文字用。</summary>
     public Task<CaptureResult?> SelectTextAsync() => SelectAsync(SelectionMode.Text);
 
+    /// <summary>滚动长截图：期间隐藏自家浮层，避免卡片挡住被滚动的内容。</summary>
+    public async Task<BitmapSource?> ScrollingAsync(Int32Rect region)
+    {
+        if (busy) return null;
+        busy = true;
+        ChromeVisibilityRequested?.Invoke(false);
+        try
+        {
+            return await ScrollingCapture.RunAsync(region);
+        }
+        finally
+        {
+            ChromeVisibilityRequested?.Invoke(true);
+            busy = false;
+        }
+    }
+
     public async Task<Color?> PickColorAsync()
     {
         if (busy) return null;

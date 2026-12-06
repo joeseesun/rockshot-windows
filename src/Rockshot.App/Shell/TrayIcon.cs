@@ -13,8 +13,8 @@ namespace Rockshot.App.Shell;
 
 internal enum TrayCommand
 {
-    CaptureArea, CaptureFullscreen, CaptureWindow, RepeatArea, DelayedCapture, CaptureText, PickColor,
-    OpenClipboard, OpenAnnotate, TogglePauseClipboard, IgnoreNextCopy,
+    CaptureArea, CaptureFullscreen, CaptureWindow, RepeatArea, DelayedCapture, ScrollingCapture, Record, CaptureText, Translate, PickColor,
+    OpenClipboard, OpenAnnotate, OpenComposer, TogglePauseClipboard, IgnoreNextCopy,
     OpenSettings, CheckForUpdates, OpenDataFolder, Quit,
 }
 
@@ -53,10 +53,14 @@ internal sealed class TrayIcon : IDisposable
         menu.Items.Add(Item("tray.captureWindow", TrayCommand.CaptureWindow, ShortcutAction.ActiveWindow));
         menu.Items.Add(Item("tray.repeatArea", TrayCommand.RepeatArea, ShortcutAction.RepeatArea));
         menu.Items.Add(Item("tray.delayedCapture", TrayCommand.DelayedCapture, ShortcutAction.DelayedCapture));
+        menu.Items.Add(Item("tray.scrollingCapture", TrayCommand.ScrollingCapture, ShortcutAction.ScrollingCapture));
+        menu.Items.Add(Item("tray.record", TrayCommand.Record, ShortcutAction.Record));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(Item("tray.captureText", TrayCommand.CaptureText, ShortcutAction.Ocr));
+        menu.Items.Add(Item("tray.translate", TrayCommand.Translate, ShortcutAction.Translate));
         menu.Items.Add(Item("tray.pickColor", TrayCommand.PickColor, ShortcutAction.PickColor));
         menu.Items.Add(Item("tray.openAnnotate", TrayCommand.OpenAnnotate, ShortcutAction.Annotate));
+        menu.Items.Add(Item("tray.openComposer", TrayCommand.OpenComposer));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(Item("tray.openClipboard", TrayCommand.OpenClipboard, ShortcutAction.Clipboard));
         pauseItem = Item("tray.pauseClipboard", TrayCommand.TogglePauseClipboard);

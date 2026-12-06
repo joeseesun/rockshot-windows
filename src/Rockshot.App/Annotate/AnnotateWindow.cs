@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 依赖 Annotate/AnnotateCanvas、Annotate/AnnotateRenderer、Annotate/AutoRedactor、Capture/ImageCodec、Clipboard/ClipboardWriter、Pin/PinWindow、Theme/Palette、Infrastructure/L10n
- * [OUTPUT]: AnnotateWindow（Open 打开图片或文件；工具栏、颜色、线宽、背景、缩放、复制、保存、另存为、钉图、自动打码）
- * [POS]: 标注编辑器窗口。工具键位与 macOS 相同（V R F O A L P H T N B S C）。
+ * [OUTPUT]: AnnotateWindow（Open 打开图片或文件；工具栏、颜色、线宽、背景、缩放、复制、保存、另存为、钉图、自动打码、印章、水印、调整、Mockup）
+ * [POS]: 标注编辑器窗口。工具键位与 macOS 相同（V R F O A L P H T N B S C），另有 M 放大镜、U 测量。
  *        保存写回原文件（编码按扩展名），没有原文件时走另存为；保存后通知 ClipLibrary 刷新缩略图与文字索引。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
@@ -39,6 +39,8 @@ internal sealed class AnnotateWindow : Window
         (AnnotateTool.Counter, Key.N, "M20,12 A8,8 0 1 1 4,12 A8,8 0 1 1 20,12 Z M10.5,9 L12.5,8 L12.5,16", "annotate.tool.counter"),
         (AnnotateTool.Blur, Key.B, "M4,4 L10,4 L10,10 L4,10 Z M14,4 L20,4 L20,10 L14,10 Z M4,14 L10,14 L10,20 L4,20 Z M14,14 L20,14 L20,20 L14,20 Z", "annotate.tool.blur"),
         (AnnotateTool.Spotlight, Key.S, "M20,12 A8,8 0 1 1 4,12 A8,8 0 1 1 20,12 Z M15,12 A3,3 0 1 1 9,12 A3,3 0 1 1 15,12 Z", "annotate.tool.spotlight"),
+        (AnnotateTool.Magnifier, Key.M, "M15,10 A5,5 0 1 1 5,10 A5,5 0 1 1 15,10 Z M13.5,13.5 L20,20 M8,10 L12,10 M10,8 L10,12", "annotate.tool.magnifier"),
+        (AnnotateTool.Measure, Key.U, "M3,12 L21,12 M3,8 L3,16 M21,8 L21,16 M8,12 L8,15 M12,12 L12,16 M16,12 L16,15", "annotate.tool.measure"),
         (AnnotateTool.Crop, Key.C, "M7,3 L7,17 L21,17 M3,7 L17,7 L17,21", "annotate.tool.crop"),
     ];
 
@@ -72,8 +74,11 @@ internal sealed class AnnotateWindow : Window
     public static Action<string>? Saved { get; set; }
     /// <summary>另存为的默认目录。</summary>
     public static Func<string>? DefaultDirectory { get; set; }
+    /// <summary>水印面板预填的文字（上次用的）；用过后回调保存。</summary>
+    public static Func<string>? WatermarkText { get; set; }
+    public static Action<string>? WatermarkTextUsed { get; set; }
 
-    private AnnotateWindow(BitmapSource image, string? path)
+    private AnnotateWindow(BitmapSource image, string? path, AnnotateTool initialTool)
     {
         FilePath = path;
         canvas = new AnnotateCanvas(new AnnotateDocument(ImageCodec.Normalize(image)));
@@ -130,7 +135,7 @@ internal sealed class AnnotateWindow : Window
         Loaded += (_, _) =>
         {
             FitToWindow();
-            SelectTool(AnnotateTool.Arrow);
+            SelectTool(initialTool);
             canvas.Focus();
         };
         Closing += (_, e) =>
@@ -142,9 +147,9 @@ internal sealed class AnnotateWindow : Window
         };
     }
 
-    public static AnnotateWindow Open(BitmapSource image, string? path)
+    public static AnnotateWindow Open(BitmapSource image, string? path, AnnotateTool initialTool = AnnotateTool.Arrow)
     {
-        var w = new AnnotateWindow(image, path);
+        var w = new AnnotateWindow(image, path, initialTool);
         w.Show();
         w.Activate();
         return w;
@@ -172,7 +177,8 @@ internal sealed class AnnotateWindow : Window
 
     private FrameworkElement BuildToolbar()
     {
-        var bar = new DockPanel { Margin = new Thickness(10, 8, 10, 8), LastChildFill = false };
+        // 左侧工具、颜色、线宽可换行；右侧动作组固定，窄窗口时不会被挤出屏幕
+        var bar = new WrapPanel { Margin = new Thickness(10, 8, 0, 8), VerticalAlignment = VerticalAlignment.Center };
         var tools = new StackPanel { Orientation = Orientation.Horizontal };
         foreach (var (tool, key, icon, label) in Tools)
         {
@@ -186,7 +192,6 @@ internal sealed class AnnotateWindow : Window
             toolButtons[tool] = b;
             tools.Children.Add(b);
         }
-        DockPanel.SetDock(tools, Dock.Left);
         bar.Children.Add(tools);
 
         bar.Children.Add(Divider());
@@ -208,7 +213,6 @@ internal sealed class AnnotateWindow : Window
             swatchButtons.Add(b);
             colors.Children.Add(b);
         }
-        DockPanel.SetDock(colors, Dock.Left);
         bar.Children.Add(colors);
 
         bar.Children.Add(Divider());
@@ -231,22 +235,40 @@ internal sealed class AnnotateWindow : Window
             strokeButtons.Add(b);
             strokes.Children.Add(b);
         }
-        DockPanel.SetDock(strokes, Dock.Left);
         bar.Children.Add(strokes);
 
-        var history = new StackPanel { Orientation = Orientation.Horizontal };
+        var history = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 10, 8), VerticalAlignment = VerticalAlignment.Top };
+        history.Children.Add(AnnotateExtrasMenus.StampButton(key =>
+        {
+            canvas.CurrentSticker = key;
+            SelectTool(AnnotateTool.Stamp);
+        }));
+        history.Children.Add(AnnotateExtrasMenus.WatermarkButton(() => WatermarkText?.Invoke() ?? "Rockshot", (text, style) =>
+        {
+            CommitTextEditor();
+            canvas.AddWatermark(text, style);
+            WatermarkTextUsed?.Invoke(text);
+        }));
+        history.Children.Add(AnnotateExtrasMenus.AdjustButton(() => canvas.Document.Adjustments, canvas.SetAdjustments));
+        var mockup = new Button { Content = L10n.T("annotate.mockup"), ToolTip = L10n.T("annotate.mockup.tip"), Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
+        mockup.Click += (_, _) => MockupWindow.Open(Render(), this);
+        history.Children.Add(mockup);
         history.Children.Add(BuildRedactButton());
         history.Children.Add(Divider());
         history.Children.Add(GlyphButton(Glyphs.Undo, "annotate.undo", canvas.Undo));
         history.Children.Add(GlyphButton(Glyphs.Redo, "annotate.redo", canvas.Redo));
-        DockPanel.SetDock(history, Dock.Right);
-        bar.Children.Add(history);
+        var layout = new Grid();
+        layout.ColumnDefinitions.Add(new ColumnDefinition());
+        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(history, 1);
+        layout.Children.Add(bar);
+        layout.Children.Add(history);
 
         return new Border
         {
             BorderBrush = Palette.Brush("Rs.Stroke"),
             BorderThickness = new Thickness(0, 0, 0, 1),
-            Child = bar,
+            Child = layout,
         };
     }
 
@@ -391,7 +413,8 @@ internal sealed class AnnotateWindow : Window
 
     private static Border Divider() => new()
     {
-        Width = 1, Margin = new Thickness(10, 6, 10, 6), Background = Palette.Brush("Rs.Stroke"),
+        Width = 1, Height = 22, Margin = new Thickness(10, 0, 10, 0), Background = Palette.Brush("Rs.Stroke"),
+        VerticalAlignment = VerticalAlignment.Center,
     };
 
     private static Button GlyphButton(string glyph, string tipKey, Action onClick)

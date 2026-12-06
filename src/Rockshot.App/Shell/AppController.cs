@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 Shell/AppServices、Shell/TrayIcon、Capture/*、QuickAccess/*、Pin/PinWindow、Annotate/AnnotateWindow、Clipboard/ClipboardPanel、Ocr/OcrService、Settings/SettingsWindow、Updates/UpdateService
- * [OUTPUT]: AppController（Start、Run 快捷键与托盘命令、识别文字（表格/代码/文字分流）、IQuickAccessActions 实现、HandleExternalArgs）
+ * [OUTPUT]: AppController（Start、Run 快捷键与托盘命令、Open 执行 rockshot:// 链接、识别文字（表格/代码/文字分流）、翻译、IQuickAccessActions 实现、HandleExternalArgs）
  * [POS]: 应用的总调度。快捷键、托盘、第二实例传来的参数都汇到这里，再分派给截图、面板、标注、设置。
  *        这里只编排，不画界面、不读写数据库。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -10,15 +10,20 @@ using System.Windows;
 using Rockshot.App.Annotate;
 using Rockshot.App.Capture;
 using Rockshot.App.Clipboard;
+using Rockshot.App.Composer;
 using Rockshot.App.Infrastructure;
 using Rockshot.App.Ocr;
 using Rockshot.App.Pin;
 using Rockshot.App.QuickAccess;
+using Rockshot.App.Recording;
+using Rockshot.App.Translate;
 using Rockshot.App.Settings;
 using Rockshot.App.Updates;
 using Rockshot.Core.Clips;
 using Rockshot.Core.Config;
+using Rockshot.Core.Input;
 using Rockshot.Core.Ocr;
+using Rockshot.Core.Translate;
 
 namespace Rockshot.App.Shell;
 
@@ -31,6 +36,7 @@ internal sealed class AppController : IQuickAccessActions
     public PostCaptureHandler PostCapture { get; }
     public QuickAccessManager QuickAccess { get; }
     public ClipboardPanel Panel { get; }
+    public RecordingController Recording { get; }
 
     public AppController(AppServices services)
     {
@@ -39,6 +45,7 @@ internal sealed class AppController : IQuickAccessActions
         Capture = new CaptureService(() => services.Config.Capture.ShowCursor, () => services.Config.Capture.ShowMagnifier);
         PostCapture = new PostCaptureHandler(config, services.Paths, services.Library);
         QuickAccess = new QuickAccessManager(config, this);
+        Recording = new RecordingController(services, Capture, (title, body, click) => tray?.Notify(title, body, click));
         Panel = new ClipboardPanel(services.Library)
         {
             OpenSettings = () => SettingsWindow.ShowSingle(services),
@@ -60,6 +67,13 @@ internal sealed class AppController : IQuickAccessActions
             QuickAccess.RefreshFile(path);
         };
         AnnotateWindow.DefaultDirectory = () => PostCapture.ExportDirectory;
+        AnnotateWindow.WatermarkText = () => services.Config.Annotate.WatermarkText is { Length: > 0 } t ? t : "Rockshot";
+        AnnotateWindow.WatermarkTextUsed = text =>
+        {
+            if (text == services.Config.Annotate.WatermarkText) return;
+            services.Config.Annotate.WatermarkText = text;
+            services.SaveConfig();
+        };
         PinWindow.OpenInEditor = image => AnnotateWindow.Open(image, null);
         services.Hotkeys.Triggered += action => _ = RunAsync(action);
     }
@@ -87,8 +101,19 @@ internal sealed class AppController : IQuickAccessActions
     public void Stop() => tray?.Dispose();
 
     /// <summary>第二个实例启动时的参数。无参数时打开设置。</summary>
+    /// <summary>第二实例转来的参数：先按 rockshot:// 路由（含命令行动词），再看旧开关，都不是就打开设置。</summary>
     public void HandleExternalArgs(string[] args)
     {
+        if (DeepLink.FromArgs(args) is { } link)
+        {
+            Open(link);
+            return;
+        }
+        if (args.FirstOrDefault()?.StartsWith(DeepLink.Scheme + ":", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            tray?.Notify(L10n.T("link.unsupported"), args[0]);
+            return;
+        }
         var cmd = args.FirstOrDefault()?.ToLowerInvariant();
         switch (cmd)
         {
@@ -97,6 +122,57 @@ internal sealed class AppController : IQuickAccessActions
             case "--capture-area": _ = RunAsync(ShortcutAction.Area); break;
             default: SettingsWindow.ShowSingle(services); break;
         }
+    }
+
+    /// <summary>执行一条已解析的链接。Tool 类交给 OpenTool，暂不支持的工具提示一下。</summary>
+    public void Open(DeepLink link)
+    {
+        Log.Info($"Open link: {link.Kind} {link.Action} {link.Page}{link.Tool}");
+        switch (link.Kind)
+        {
+            case DeepLinkKind.Run:
+                _ = RunAsync(link.Action);
+                break;
+            case DeepLinkKind.Settings:
+                SettingsWindow.ShowSingle(services, link.Page);
+                break;
+            case DeepLinkKind.Tool:
+                OpenTool(link.Tool!, link.Files);
+                break;
+        }
+    }
+
+    private void OpenTool(string tool, IReadOnlyList<string> files)
+    {
+        switch (tool)
+        {
+            case "measure":
+                _ = MeasureScreenAsync();
+                break;
+            case "combine":
+                ComposerWindow.Open(ComposerMode.Stitch, files);
+                break;
+            case "bento":
+                ComposerWindow.Open(ComposerMode.Bento, files);
+                break;
+            case "slicer":
+                ComposerWindow.Open(ComposerMode.Slicer, files.Take(1));
+                break;
+            default:
+                tray?.Notify(L10n.T("link.unsupported"), tool);
+                break;
+        }
+    }
+
+    /// <summary>屏幕标尺：截下鼠标所在显示器，直接在标注窗口里用测量工具。</summary>
+    private async Task MeasureScreenAsync()
+    {
+        var shots = await Capture.FullscreenAsync();
+        var cursor = System.Windows.Forms.Cursor.Position;
+        var shot = shots.FirstOrDefault(s => s.ScreenRect.X <= cursor.X && cursor.X < s.ScreenRect.X + s.ScreenRect.Width
+                                            && s.ScreenRect.Y <= cursor.Y && cursor.Y < s.ScreenRect.Y + s.ScreenRect.Height)
+                   ?? shots.FirstOrDefault();
+        if (shot is not null) AnnotateWindow.Open(shot.Image, null, AnnotateTool.Measure);
     }
 
     // ============================================================
@@ -110,6 +186,9 @@ internal sealed class AppController : IQuickAccessActions
         TrayCommand.CaptureWindow => RunAsync(ShortcutAction.ActiveWindow),
         TrayCommand.RepeatArea => RunAsync(ShortcutAction.RepeatArea),
         TrayCommand.DelayedCapture => RunAsync(ShortcutAction.DelayedCapture),
+        TrayCommand.ScrollingCapture => RunAsync(ShortcutAction.ScrollingCapture),
+        TrayCommand.Record => RunAsync(ShortcutAction.Record),
+        TrayCommand.Translate => RunAsync(ShortcutAction.Translate),
         TrayCommand.CaptureText => RunAsync(ShortcutAction.Ocr),
         TrayCommand.PickColor => RunAsync(ShortcutAction.PickColor),
         TrayCommand.OpenClipboard => RunAsync(ShortcutAction.Clipboard),
@@ -127,6 +206,9 @@ internal sealed class AppController : IQuickAccessActions
                 break;
             case TrayCommand.IgnoreNextCopy:
                 services.ClipboardMonitor.IgnoreNext();
+                break;
+            case TrayCommand.OpenComposer:
+                ComposerWindow.Open(ComposerMode.Stitch, []);
                 break;
             case TrayCommand.OpenSettings:
                 SettingsWindow.ShowSingle(services);
@@ -167,6 +249,15 @@ internal sealed class AppController : IQuickAccessActions
                     break;
                 case ShortcutAction.Ocr:
                     await CaptureTextAsync();
+                    break;
+                case ShortcutAction.ScrollingCapture:
+                    await ScrollingCaptureAsync();
+                    break;
+                case ShortcutAction.Record:
+                    await Recording.ToggleAsync();
+                    break;
+                case ShortcutAction.Translate:
+                    await TranslateCaptureAsync();
                     break;
                 case ShortcutAction.PickColor:
                     if (await Capture.PickColorAsync() is { } color)
@@ -241,6 +332,43 @@ internal sealed class AppController : IQuickAccessActions
 
     private static Action? OpenIfLink(string text) =>
         ClipClassifier.IsLink(text.Trim()) ? () => Process.Start(new ProcessStartInfo(text.Trim()) { UseShellExecute = true }) : null;
+
+    /// <summary>先框选区域，再自动滚动拼长图，最后走与普通截图相同的保存、复制、快速访问流程。</summary>
+    private async Task ScrollingCaptureAsync()
+    {
+        var selection = await Capture.AreaAsync();
+        if (selection is null) return;
+        var image = await Capture.ScrollingAsync(selection.ScreenRect);
+        if (image is null) return;
+        Handle(selection with { Image = image });
+    }
+
+    /// <summary>框选文字 → OCR → 自动选目标语言 → 选区旁弹卡片，结果到了填入。</summary>
+    private async Task TranslateCaptureAsync()
+    {
+        var shot = await Capture.SelectTextAsync();
+        if (shot is null) return;
+        var text = await OcrService.RecognizeAsync(shot.Image);
+        if (text.Length == 0)
+        {
+            tray?.Notify(L10n.T("notify.noText"), OcrService.IsAvailable ? L10n.T("notify.noTextBody") : L10n.T("notify.ocrUnavailable"));
+            return;
+        }
+        var options = services.Config.Translate;
+        var target = TranslationText.ResolveTarget(options.TargetLanguage, text, L10n.IsChinese);
+        var targetName = TranslationLanguage.Find(target).NativeName;
+        var card = new TranslationCard(text, targetName, s => services.Library.CopyText(s));
+        card.ShowNear(shot.ScreenRect);
+        try
+        {
+            card.ShowResult(await TranslationService.TranslateAsync(text, target, options), targetName);
+        }
+        catch (Exception e)
+        {
+            Log.Warn($"Translate failed: {e.Message}");
+            card.ShowError(e.Message);
+        }
+    }
 
     private void OpenAnnotateFromClipboardOrFile()
     {

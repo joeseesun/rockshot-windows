@@ -113,6 +113,18 @@ internal static class SettingsControls
         return Row(title, hint, box, below);
     }
 
+    /// <summary>密钥输入：不回显已存的值，只显示「已保存」；输入后回车或失焦即保存，清空即删除。</summary>
+    public static Grid Secret(string title, string? hint, bool hasValue, Action<string> onChange)
+    {
+        var box = new PasswordBox { Width = 280 };
+        if (hasValue) box.Password = "********";
+        var original = box.Password;
+        void Commit() { if (box.Password != original) { original = box.Password; onChange(box.Password); } }
+        box.LostKeyboardFocus += (_, _) => Commit();
+        box.KeyDown += (_, e) => { if (e.Key == Key.Enter) Commit(); };
+        return Row(title, hint, box);
+    }
+
     public static Grid Folder(string title, string value, Action<string> onChange)
     {
         var label = new TextBlock { Text = AppPaths.ExpandHome(value), FontSize = 12, Foreground = Palette.Brush("Rs.TextMuted"), TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 3, 0, 0) };
