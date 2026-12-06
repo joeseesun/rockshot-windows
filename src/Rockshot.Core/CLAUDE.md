@@ -8,6 +8,7 @@
 Clips/ClipKind.cs: 剪贴条目类型枚举，ToStorage/FromStorage 用 camelCase 与 mac 库一致，SearchAliases 给 type: 搜索用
 Clips/ClipRecord.cs: clipRecord 行模型与 ClipTags 规范化/编解码
 Clips/ClipboardSnapshot.cs: 一次剪贴板读取的多种表示，32/64 MB 上限，ContentHash 按语义（文本、文件、图片像素）去重
+Clips/ClipboardCapturePolicy.cs: 入库前准入与瘦身守卫（收录模式、内容三开关、伴生位图剥离、最小像素、单条上限、应用黑白名单与仅屏蔽图片）
 Clips/ClipClassifier.cs: 分类顺序 文件→颜色→链接→代码→富文本→文本；IDE 进程名集合；颜色解析与标题生成
 Clips/ClipFileFamily.cs: 扩展名 → 文件子分类（PDF、文档、表格、演示、网页、压缩包、视频、音频）
 Clips/ClipFeed.cs: 面板条目抽象 FeedItem（剪贴/截图两种）、FeedCategory 与 FeedGroup、分类归属
@@ -16,8 +17,8 @@ Clips/ClipTextTransform.cs: 12 种文本转换（大小写、命名风格、JSON
 Clips/FeedBuilder.cs: 合并剪贴与截图、按分类与查询过滤、按天分组
 Clips/CfHtml.cs: HTML 片段包成 CF_HTML，偏移按 UTF-8 字节；表格粘到 Excel、WPS、飞书靠它
 Storage/AppPaths.cs: 数据目录与配置路径，支持 ROCKSHOT_DATA_DIR / ROCKSHOT_CONFIG 覆盖
-Storage/LibraryStore.cs: SQLite 资料库（clipRecord、captureHistory、captureFavorite、captureText），写后发 Changed
-Storage/PayloadStore.cs: 剪贴载荷目录 <uuid>/manifest.json + N.bin + image.png + thumb.png，清理孤儿
+Storage/LibraryStore.cs: SQLite 资料库（clipRecord、captureHistory、captureFavorite、captureText），支持条数/天数/磁盘配额修剪与仅清理图片，写后发 Changed
+Storage/PayloadStore.cs: 剪贴载荷目录 <uuid>/manifest.json + N.bin / image.png + thumb.png（PNG 表示与原图共用同一文件消除双份落盘），统计占用与清理孤儿
 Capture/CaptureNaming.cs: 文件名模板渲染与重名追加 _2
 Input/HotkeyGesture.cs: 快捷键文本 "Ctrl+Alt+Shift+4" 的解析与输出
 Config/RockshotConfig.cs: config.toml 的强类型模型与默认快捷键

@@ -146,8 +146,26 @@ public sealed class LibraryStore : IDisposable
         }
     }
 
-    /// <summary>按条数与天数清理，收藏永不清理。返回被删的 id。</summary>
-    public IReadOnlyList<Guid> PruneClips(int maxCount, int retentionDays, DateTimeOffset now)
+    /// <summary>仅清理未收藏的外部图片记录，保留全部文本、链接、代码、收藏与截图历史。</summary>
+    public IReadOnlyList<Guid> ClearImageClips(bool keepFavorites = true)
+    {
+        lock (gate)
+        {
+            var where = keepFavorites ? "WHERE kind = 'image' AND isFavorite = 0" : "WHERE kind = 'image'";
+            var ids = QueryClips(where).Select(r => r.Id).ToList();
+            if (ids.Count == 0) return ids;
+            Exec($"DELETE FROM clipRecord {where}");
+            Notify();
+            return ids;
+        }
+    }
+
+    /// <summary>按条数、天数与磁盘总配额清理，收藏永不清理。返回被删的 id。</summary>
+    public IReadOnlyList<Guid> PruneClips(int maxCount, int retentionDays, DateTimeOffset now) =>
+        PruneClips(maxCount, retentionDays, maxStorageBytes: 0, now);
+
+    /// <summary>按条数、天数与磁盘总配额（字节，0 表示不限）清理，收藏永不清理。返回被删的 id。</summary>
+    public IReadOnlyList<Guid> PruneClips(int maxCount, int retentionDays, long maxStorageBytes, DateTimeOffset now)
     {
         lock (gate)
         {
@@ -160,6 +178,16 @@ public sealed class LibraryStore : IDisposable
             }
             if (maxCount > 0)
                 foreach (var r in candidates.Skip(maxCount)) victims.Add(r.Id);
+            if (maxStorageBytes > 0)
+            {
+                long accumulated = 0;
+                foreach (var r in candidates.Where(r => !victims.Contains(r.Id)))
+                {
+                    var size = Math.Max(0L, r.ByteSize);
+                    if (accumulated + size > maxStorageBytes) victims.Add(r.Id);
+                    else accumulated += size;
+                }
+            }
             foreach (var id in victims) Exec("DELETE FROM clipRecord WHERE id=$id", ("$id", id.ToString()));
             if (victims.Count > 0) Notify();
             return victims.ToList();

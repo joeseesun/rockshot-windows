@@ -23,11 +23,11 @@ Capture/CountdownWindow.cs: 延时截图倒计时，Esc 取消
 Capture/CaptureService.cs: 区域、全屏、窗口、重复区域、延时、选文字、取色；选区期间隐藏自家浮层
 Capture/ImageCodec.cs: PNG/JPEG 用 WPF 编码，WebP 用 SkiaSharp；解码、缩略图、像素格式规范化
 Capture/PostCaptureHandler.cs: 截图后续：快门声、按模板命名保存或放临时目录、复制、入历史、请求快速访问或标注
-Clipboard/ClipboardIO.cs: 读取剪贴板为 ClipboardSnapshot（尊重排除格式与排除进程）；写入（含表格 TSV+CF_HTML）并用序号抑制自写入库
-Clipboard/ClipboardMonitor.cs: AddClipboardFormatListener + 120 ms 去抖；暂停、忽略下一次
-Clipboard/ClipLibrary.cs: 资料库的应用侧门面：入库、载荷、截图历史、复制、粘贴（Paster 恢复焦点后 SendInput Ctrl+V）、图片 OCR 补全
+Clipboard/ClipboardIO.cs: 读取剪贴板为 ClipboardSnapshot（尊重排除格式与来源过滤规则）；写入（含表格 TSV+CF_HTML）并用序号区分抑制回写与主动入库
+Clipboard/ClipboardMonitor.cs: AddClipboardFormatListener + 120 ms 去抖；支持暂停、30 分钟定时自动恢复、忽略下一次与 ClipboardCapturePolicy 准入过滤
+Clipboard/ClipLibrary.cs: 资料库的应用侧门面：入库、按条数/天数/磁盘配额修剪、仅清理复制图片、截图历史、复制、粘贴（Paster 恢复焦点后 SendInput Ctrl+V）、图片 OCR 补全
 Clipboard/ClipboardPanelViewModel.cs: 面板状态：侧栏分类与标签计数、搜索、按天分组、缩略图懒加载、预览
-Clipboard/ClipboardPanel.xaml(.cs): 三栏面板（侧栏、条目、详情），键盘操作，Ctrl+1..9 快速粘贴，右键菜单与文本转换
+Clipboard/ClipboardPanel.xaml(.cs): 三栏面板（侧栏、条目、详情），键盘操作，Ctrl+1..9 快速粘贴，右键菜单（含来源应用就地拉黑与仅屏蔽图片）与文本转换
 QuickAccess/QuickAccessManager.cs: 截图后右下角卡片栈，位置与自动关闭由配置决定；IQuickAccessActions 由控制器实现
 QuickAccess/QuickAccessCard.cs: 单张卡片：缩略图、悬停按钮、拖出文件、悬停暂停计时
 Pin/PinWindow.cs: 置顶贴图，滚轮缩放、右键菜单、双击关闭

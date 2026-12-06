@@ -68,6 +68,8 @@ internal sealed class AppController : IQuickAccessActions
     {
         tray = new TrayIcon(() => services.Config);
         tray.Command += cmd => _ = RunAsync(cmd);
+        services.ClipboardMonitor.PauseStateChanged += () =>
+            tray.SetClipboardPaused(services.ClipboardMonitor.Paused, services.ClipboardMonitor.RemainingPauseMinutes);
         var conflicts = services.Hotkeys.Apply(services.Config.Shortcuts);
         services.ClipboardMonitor.Start();
         services.Library.Prune();
@@ -123,7 +125,9 @@ internal sealed class AppController : IQuickAccessActions
         {
             case TrayCommand.TogglePauseClipboard:
                 services.ClipboardMonitor.Paused = !services.ClipboardMonitor.Paused;
-                tray?.SetClipboardPaused(services.ClipboardMonitor.Paused);
+                break;
+            case TrayCommand.PauseClipboard30m:
+                services.ClipboardMonitor.PauseFor(ClipboardMonitor.TimedPauseDuration);
                 break;
             case TrayCommand.IgnoreNextCopy:
                 services.ClipboardMonitor.IgnoreNext();

@@ -15,7 +15,7 @@ internal enum TrayCommand
 {
     CaptureArea, CaptureFullscreen, CaptureWindow, RepeatArea, DelayedCapture, CaptureText, PickColor,
     OpenClipboard, OpenAnnotate, TogglePauseClipboard, IgnoreNextCopy,
-    OpenSettings, CheckForUpdates, OpenDataFolder, Quit,
+    OpenSettings, CheckForUpdates, OpenDataFolder, Quit, PauseClipboard30m,
 }
 
 internal sealed class TrayIcon : IDisposable
@@ -61,6 +61,7 @@ internal sealed class TrayIcon : IDisposable
         menu.Items.Add(Item("tray.openClipboard", TrayCommand.OpenClipboard, ShortcutAction.Clipboard));
         pauseItem = Item("tray.pauseClipboard", TrayCommand.TogglePauseClipboard);
         menu.Items.Add(pauseItem);
+        menu.Items.Add(Item("tray.pauseClipboard30m", TrayCommand.PauseClipboard30m));
         menu.Items.Add(Item("tray.ignoreNext", TrayCommand.IgnoreNextCopy));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(Item("tray.settings", TrayCommand.OpenSettings));
@@ -82,7 +83,13 @@ internal sealed class TrayIcon : IDisposable
         };
     }
 
-    public void SetClipboardPaused(bool paused) => pauseItem.Checked = paused;
+    public void SetClipboardPaused(bool paused, int? remainingMinutes = null)
+    {
+        pauseItem.Checked = paused;
+        pauseItem.Text = paused && remainingMinutes is { } m
+            ? string.Format(L10n.T("tray.pausedMinutes"), m)
+            : L10n.T("tray.pauseClipboard");
+    }
 
     /// <summary>系统通知。onClick 在用户点击通知时执行。</summary>
     public void Notify(string title, string text, Action? onClick = null)

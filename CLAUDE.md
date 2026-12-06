@@ -7,7 +7,7 @@ docs/spec/CROSS_PLATFORM.md；功能对齐表在 docs/spec/WINDOWS_PARITY.md。�
 <directory>
 src/Rockshot.Core/ - 纯 .NET 逻辑层，无 UI，跨平台可测 (8 子目录: Clips, Storage, Config, Capture, Input, Text, Ocr, Privacy)
 src/Rockshot.App/ - WPF 应用层：截图、剪贴板监听与面板、标注、贴图、设置、更新、自检 (13 子目录: Shell, Capture, Clipboard, Annotate, Pin, QuickAccess, Settings, Ocr, Updates, Onboarding, Theme, Infrastructure, Diagnostics)
-tests/Rockshot.Core.Tests/ - Core 单测与界面文案覆盖扫描 (5 个测试文件)
+tests/Rockshot.Core.Tests/ - Core 单测与界面文案覆盖扫描 (6 个测试文件)
 assets/brand/ - 1024 图标原图
 .github/workflows/ - ci.yml 真机自检；release.yml 打 v* 标签后用 Velopack 发布；install-check.yml 静默安装、运行、卸载验收
 </directory>

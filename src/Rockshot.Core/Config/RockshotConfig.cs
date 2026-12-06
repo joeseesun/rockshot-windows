@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 Capture/CaptureNaming 的默认模板
- * [OUTPUT]: RockshotConfig 及其分段（General、Capture、AfterCapture、QuickAccess、History、Clipboard、Shortcuts）、ImageFormat、QuickAccessPosition、ShortcutAction
+ * [OUTPUT]: RockshotConfig 及其分段（General、Capture、AfterCapture、QuickAccess、History、Clipboard、Shortcuts）、ImageFormat、QuickAccessPosition、ClipboardCaptureMode、ClipboardAppFilterMode、ShortcutAction
  * [POS]: 全部用户设置的内存模型，带默认值。ConfigStore 负责与 config.toml 互转；
  *        App 层只读写这个对象，再调用 ConfigStore.Save。键名与默认值见 CROSS_PLATFORM.md 第 5 节。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -12,6 +12,10 @@ namespace Rockshot.Core.Config;
 public enum ImageFormat { Png, Jpeg, Webp }
 
 public enum QuickAccessPosition { TopLeading, TopTrailing, BottomLeading, BottomTrailing }
+
+public enum ClipboardCaptureMode { All, Light, CollectOnly }
+
+public enum ClipboardAppFilterMode { Exclude, Include }
 
 /// <summary>可绑定全局快捷键的动作。存储名见 ShortcutActions.Key。</summary>
 public enum ShortcutAction { Area, Fullscreen, RepeatArea, ActiveWindow, Ocr, Clipboard, Annotate, DelayedCapture, PickColor }
@@ -102,6 +106,15 @@ public sealed class RockshotConfig
     public sealed class ClipboardSection
     {
         public bool Enabled { get; set; } = true;
+        public ClipboardCaptureMode CaptureMode { get; set; } = ClipboardCaptureMode.All;
+        public bool CaptureText { get; set; } = true;
+        public bool CaptureImages { get; set; } = true;
+        public bool CaptureFiles { get; set; } = true;
+        public int MaxItemMb { get; set; } = 15;
+        public int MaxStorageMb { get; set; } = 500;
+        public bool IgnoreSmallImages { get; set; }
+        public bool StripCompanionImages { get; set; } = true;
+        public ClipboardAppFilterMode AppFilterMode { get; set; } = ClipboardAppFilterMode.Exclude;
         public int MaxCount { get; set; } = 1000;
         public int RetentionDays { get; set; } = 30;
         public bool PasteOnSelect { get; set; } = true;
@@ -109,5 +122,7 @@ public sealed class RockshotConfig
         public bool IncludeCaptures { get; set; } = true;
         public List<string> ExcludedApps { get; set; } =
             ["1password.exe", "keepass.exe", "keepassxc.exe", "bitwarden.exe", "dashlane.exe", "enpass.exe", "lastpass.exe"];
+        public List<string> AllowedApps { get; set; } = [];
+        public List<string> ImageExcludedApps { get; set; } = [];
     }
 }

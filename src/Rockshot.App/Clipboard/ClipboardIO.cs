@@ -14,6 +14,7 @@ using System.Windows.Media.Imaging;
 using Rockshot.App.Capture;
 using Rockshot.App.Infrastructure;
 using Rockshot.Core.Clips;
+using Rockshot.Core.Config;
 
 namespace Rockshot.App.Clipboard;
 
@@ -32,14 +33,14 @@ internal static class ClipboardReader
     private static readonly uint ViewerIgnoreFormat = Native.RegisterClipboardFormat("Clipboard Viewer Ignore");
     private const string CanIncludeInHistory = "CanIncludeInClipboardHistory";
 
-    /// <summary>读当前剪贴板。应跳过（隐私声明、排除应用、空内容）时返回 null。</summary>
-    public static ClipboardSnapshot? Read(IReadOnlyCollection<string> excludedApps)
+    /// <summary>读当前剪贴板。应跳过（隐私声明、来源规则过滤、空内容）时返回 null。</summary>
+    public static ClipboardSnapshot? Read(RockshotConfig.ClipboardSection cfg, bool isOwnWrite = false)
     {
         if (Native.IsClipboardFormatAvailable(ExcludeFormat) || Native.IsClipboardFormatAvailable(ViewerIgnoreFormat))
             return null;
 
         var (appId, appName) = SourceApp();
-        if (appId is not null && excludedApps.Contains(appId)) return null;
+        if (!ClipboardCapturePolicy.ShouldReadSourceApp(appId, cfg, isOwnWrite)) return null;
 
         var data = Retry(System.Windows.Clipboard.GetDataObject);
         if (data is null) return null;
@@ -141,6 +142,9 @@ internal static class ClipboardWriter
     /// <summary>自写且不应入库的剪贴板序号。ClipboardMonitor 读到相同序号即跳过。</summary>
     public static uint SuppressedSequence { get; private set; }
 
+    /// <summary>本应用主动复制且需要入库的剪贴板序号（如 OCR 复制、标注复制），免受外部应用过滤限制。</summary>
+    public static uint OwnedIngestSequence { get; private set; }
+
     /// <summary>写入数据对象。ingest=false 时资料库不收录这次写入。</summary>
     public static bool Write(DataObject data, bool ingest)
     {
@@ -149,7 +153,9 @@ internal static class ClipboardWriter
             try
             {
                 System.Windows.Clipboard.SetDataObject(data, copy: true);
-                if (!ingest) SuppressedSequence = Native.GetClipboardSequenceNumber();
+                var seq = Native.GetClipboardSequenceNumber();
+                if (!ingest) SuppressedSequence = seq;
+                else OwnedIngestSequence = seq;
                 return true;
             }
             catch (COMException) { Thread.Sleep(30); }
