@@ -108,9 +108,18 @@ internal sealed class ClipLibrary
     {
         var c = config();
         var now = DateTimeOffset.Now;
-        foreach (var id in store.PruneClips(c.Clipboard.MaxCount, c.Clipboard.RetentionDays, now)) Payloads.Delete(id);
+        var maxStorageBytes = c.Clipboard.MaxStorageMb > 0 ? (long)c.Clipboard.MaxStorageMb * 1024L * 1024L : 0L;
+        foreach (var id in store.PruneClips(c.Clipboard.MaxCount, c.Clipboard.RetentionDays, maxStorageBytes, now)) Payloads.Delete(id);
         foreach (var cap in store.PruneCaptures(c.History.MaxCount, c.History.RetentionDays, now))
             if (cap.IsTemporary) TryDelete(cap.FilePath);
+    }
+
+    /// <summary>仅清理未收藏的外部复制图片及磁盘载荷，保留文本、收藏与截图历史。</summary>
+    public int ClearImages()
+    {
+        var removed = store.ClearImageClips(keepFavorites: true);
+        foreach (var id in removed) Payloads.Delete(id);
+        return removed.Count;
     }
 
     // ============================================================

@@ -25,12 +25,12 @@ Capture/ImageCodec.cs: PNG/JPEG 用 WPF 编码，WebP 用 SkiaSharp；解码、�
 Capture/ScrollingCapture.cs: 滚动长截图会话：光标移到区域中心发滚轮，等画面静止抓帧交给 ScrollStitcher；到底、连续失配、Esc、点完成即结束
 Capture/FloatingBar.cs: 滚动截图、录屏与粘贴栈共用的深色胶囊控制条（状态、电平表、按钮、可点的提醒行），不抢焦点、排除截屏，摆在区域外侧或屏幕底部
 Capture/PostCaptureHandler.cs: 截图后续：快门声、按模板命名保存或放临时目录、复制、入历史、请求快速访问或标注
-Clipboard/ClipboardIO.cs: 读取剪贴板为 ClipboardSnapshot（尊重排除格式与排除进程）；写入（含表格 TSV+CF_HTML）并用序号抑制自写入库
-Clipboard/ClipboardMonitor.cs: AddClipboardFormatListener + 120 ms 去抖；暂停、忽略下一次
-Clipboard/ClipLibrary.cs: 资料库的应用侧门面：入库、载荷、截图历史、复制、粘贴（Paster 恢复焦点后 SendInput Ctrl+V）、图片 OCR 补全
+Clipboard/ClipboardIO.cs: 读取剪贴板为 ClipboardSnapshot（尊重排除格式与来源过滤规则）；写入（含表格 TSV+CF_HTML）并用序号区分抑制回写与主动入库
+Clipboard/ClipboardMonitor.cs: AddClipboardFormatListener + 120 ms 去抖；支持暂停、30 分钟定时自动恢复、忽略下一次与 ClipboardCapturePolicy 准入过滤
+Clipboard/ClipLibrary.cs: 资料库的应用侧门面：入库、按条数/天数/磁盘配额修剪、仅清理复制图片、截图历史、复制、粘贴（Paster 恢复焦点后 SendInput Ctrl+V）、图片 OCR 补全
 Clipboard/ClipboardPanelViewModel.cs: 面板状态：侧栏分类与标签计数、智能搜索与斜杠建议、按天分组、缩略图懒加载、预览
 Clipboard/PasteQueueService.cs: 连续粘贴栈的应用层：Core 状态机接真实剪贴板、低级键盘钩子（只认用户手按的 Ctrl+V）与屏幕底部胶囊
-Clipboard/ClipboardPanel.xaml(.cs): 三栏面板（侧栏、条目、详情），键盘操作，Ctrl+1..9 快速粘贴，右键菜单与文本转换
+Clipboard/ClipboardPanel.xaml(.cs): 三栏面板（侧栏、条目、详情），键盘操作，Ctrl+1..9 快速粘贴，右键菜单（含来源应用就地拉黑与仅屏蔽图片）与文本转换
 QuickAccess/QuickAccessManager.cs: 截图后右下角卡片栈，位置与自动关闭由配置决定；IQuickAccessActions 由控制器实现
 QuickAccess/QuickAccessCard.cs: 单张卡片：缩略图、悬停按钮、拖出文件、悬停暂停计时
 Recording/RecordingController.cs: 录屏界面流程：框选 → 录前浮条（MP4/GIF、系统声音、麦克风实时电平）→ 可关的倒数 → 计时、暂停、重录、删除（长片段两次确认）、停止，5 秒静音提醒 → 保存并复制文件、通知；DesktopIcons 录制期间隐藏桌面图标

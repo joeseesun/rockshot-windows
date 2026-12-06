@@ -12,6 +12,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using Rockshot.App.Infrastructure;
+using Rockshot.App.Shell;
 using Rockshot.Core.Clips;
 
 namespace Rockshot.App.Clipboard;
@@ -313,8 +314,54 @@ internal partial class ClipboardPanel : Window
             }
             RowMenu.Items.Add(transforms);
         }
+        if (row.Item is ClipFeedItem { Record: { SourceAppId: { Length: > 0 } appId } rec }
+            && !string.Equals(appId, "rockshot.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            var appLabel = !string.IsNullOrWhiteSpace(rec.SourceAppName) ? rec.SourceAppName : appId;
+            var appRules = new MenuItem { Header = string.Format(L10n.T("panel.appRules"), appLabel) };
+            var cfg = AppServices.Current.Config.Clipboard;
+            var normalizedId = appId.Trim().ToLowerInvariant();
+            var imgBlocked = cfg.ImageExcludedApps.Any(x => string.Equals(x, normalizedId, StringComparison.OrdinalIgnoreCase));
+            var allBlocked = cfg.ExcludedApps.Any(x => string.Equals(x, normalizedId, StringComparison.OrdinalIgnoreCase));
+
+            var imgItem = new MenuItem
+            {
+                Header = imgBlocked
+                    ? string.Format(L10n.T("panel.allowAppImages"), appLabel)
+                    : string.Format(L10n.T("panel.ignoreAppImages"), appLabel),
+            };
+            imgItem.Click += (_, _) =>
+            {
+                ToggleAppInList(cfg.ImageExcludedApps, normalizedId);
+                AppServices.Current.SaveConfig();
+            };
+            appRules.Items.Add(imgItem);
+
+            var allItem = new MenuItem
+            {
+                Header = allBlocked
+                    ? string.Format(L10n.T("panel.allowAppAll"), appLabel)
+                    : string.Format(L10n.T("panel.ignoreAppAll"), appLabel),
+            };
+            allItem.Click += (_, _) =>
+            {
+                ToggleAppInList(cfg.ExcludedApps, normalizedId);
+                AppServices.Current.SaveConfig();
+            };
+            appRules.Items.Add(allItem);
+
+            RowMenu.Items.Add(new Separator());
+            RowMenu.Items.Add(appRules);
+        }
         RowMenu.Items.Add(new Separator());
         Add("panel.delete", DeleteSelected);
+    }
+
+    private static void ToggleAppInList(List<string> list, string normalizedId)
+    {
+        var idx = list.FindIndex(x => string.Equals(x, normalizedId, StringComparison.OrdinalIgnoreCase));
+        if (idx >= 0) list.RemoveAt(idx);
+        else list.Add(normalizedId);
     }
 }
 

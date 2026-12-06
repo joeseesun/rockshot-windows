@@ -17,5 +17,6 @@ OcrStructureAndPrivacyTests.cs: 合成单词框模拟 Windows OCR，覆盖表格
 PasteQueueAndSmartSearchTests.cs: 斜杠令牌与补全、app: 与尺寸令牌、连续粘贴栈上膛与消费、FIFO/LIFO、连续收集、AI 优化图尺寸与 Markdown（Windows 路径）、paste_queue_order 读写
 PinAndRecordingGuardTests.cs: 超级钉图透明度、穿透账本、像素网格、滚轮缩放、贴边折叠几何、单键命令；麦克风电平、静音提醒、重录/删除确认
 TextAndLocalizationTests.cs: OCR 拼行；静态扫描 App 源码，断言每个界面文案 key 都在 Strings 表里，带 {0} 的文案都经过 string.Format
+ClipboardCapturePolicyTests.cs: 收录模式、内容开关、伴生图剥离、最小像素、单条上限、应用仅屏蔽图片、PNG 单份落盘、总配额淘汰、清理图片与 TOML 往返
 
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
