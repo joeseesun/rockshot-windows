@@ -72,7 +72,7 @@ public static class ClipAiExport
             case ClipKind.File:
                 var files = record.FileList;
                 return files.Count == 0 ? null
-                    : string.Join("\n", files.Select(f => $"- [{EscapeAlt(Path.GetFileName(f))}]({FileUri(f)})"));
+                    : string.Join("\n", files.Select(f => $"- [{EscapeAlt(WinPath.FileName(f))}]({FileUri(f)})"));
             default:
                 return null;
         }

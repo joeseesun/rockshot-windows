@@ -14,6 +14,8 @@ RecordingTests.cs: GIF 往返（内置最小解码器）、静止帧合并、量
 TranslationTests.cs: 自动目标语言、Google 语言码规范、gtx 与 chat 响应解析、提示词与请求体、按行分块不超长、mac 引擎键映射
 StorageAndConfigTests.cs: SQLite 去重与修剪、载荷读写、命名模板、TOML 读写与非法值回退、快捷键解析
 OcrStructureAndPrivacyTests.cs: 合成单词框模拟 Windows OCR，覆盖表格、代码、结构判定、敏感信息、打码区域与 CF_HTML 偏移
+PasteQueueAndSmartSearchTests.cs: 斜杠令牌与补全、app: 与尺寸令牌、连续粘贴栈上膛与消费、FIFO/LIFO、连续收集、AI 优化图尺寸与 Markdown（Windows 路径）、paste_queue_order 读写
+PinAndRecordingGuardTests.cs: 超级钉图透明度、穿透账本、像素网格、滚轮缩放、贴边折叠几何、单键命令；麦克风电平、静音提醒、重录/删除确认
 TextAndLocalizationTests.cs: OCR 拼行；静态扫描 App 源码，断言每个界面文案 key 都在 Strings 表里，带 {0} 的文案都经过 string.Format
 
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md

@@ -22,7 +22,7 @@ public class PasteQueueAndSmartSearchTests
         });
 
     private static CaptureFeedItem Shot(int w, int h, DateTimeOffset? at = null) =>
-        new(new CaptureRecord { FilePath = "/tmp/shot one.png", Width = w, Height = h, CapturedAt = at ?? Now }, "hello", false);
+        new(new CaptureRecord { FilePath = @"C:\Shots\shot one.png", Width = w, Height = h, CapturedAt = at ?? Now }, "hello", false);
 
     private static List<FeedItem> Search(string query, params FeedItem[] items) =>
         FeedBuilder.Filter(items, new FeedFilter(Search: query), FeedCategories.Memberships, Now);
@@ -267,9 +267,9 @@ public class PasteQueueAndSmartSearchTests
         Assert.Equal("<https://a.dev>", ClipAiExport.Markdown(Clip(ClipKind.Link, "https://a.dev")));
         var titled = new ClipFeedItem(new ClipRecord { Kind = ClipKind.Link, Title = "Docs [v2]", PlainText = "https://a.dev" });
         Assert.Equal("[Docs (v2)](https://a.dev)", ClipAiExport.Markdown(titled));
-        Assert.Equal("![shot one.png](file:///tmp/shot%20one.png)\n\n> hello", ClipAiExport.Markdown(Shot(10, 10)));
-        var files = new ClipFeedItem(new ClipRecord { Kind = ClipKind.File, FilePaths = "/tmp/a.pdf\n/tmp/b c.zip" });
-        Assert.Equal("- [a.pdf](file:///tmp/a.pdf)\n- [b c.zip](file:///tmp/b%20c.zip)", ClipAiExport.Markdown(files));
+        Assert.Equal("![shot one.png](file:///C:/Shots/shot%20one.png)\n\n> hello", ClipAiExport.Markdown(Shot(10, 10)));
+        var files = new ClipFeedItem(new ClipRecord { Kind = ClipKind.File, FilePaths = "C:\\Docs\\a.pdf\nC:\\Docs\\b c.zip" });
+        Assert.Equal("- [a.pdf](file:///C:/Docs/a.pdf)\n- [b c.zip](file:///C:/Docs/b%20c.zip)", ClipAiExport.Markdown(files));
         Assert.Null(ClipAiExport.Markdown(Clip(ClipKind.Text, "   ")));
     }
 }

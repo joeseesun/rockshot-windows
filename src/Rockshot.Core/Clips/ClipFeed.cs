@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 Clips/ClipRecord、Clips/ClipFileFamily、Text/TextFold
- * [OUTPUT]: CaptureRecord（截图历史行）、FeedItem（统一条目）、FeedCategory 与 FeedCategories（分组、归属）
+ * [OUTPUT]: CaptureRecord（截图历史行）、FeedItem（统一条目）、FeedCategory 与 FeedCategories（分组、归属）、WinPath（跨平台取 Windows 文件名）
  * [POS]: “截图只是一种 Clip”的落点。两张表各自存储、各自保留，在这里合成一条按时间排序的流。
  *        截图同时归入「截图」与「图片」或「视频」。分类规则与 macOS ClipFeedItem.swift 一致。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -15,7 +15,7 @@ public sealed record CaptureRecord
 {
     public Guid Id { get; init; } = Guid.NewGuid();
     public string FilePath { get; init; } = "";
-    public string FileName => Path.GetFileName(FilePath);
+    public string FileName => WinPath.FileName(FilePath);
     public CaptureType CaptureType { get; init; } = CaptureType.Screenshot;
     public DateTimeOffset CapturedAt { get; init; } = DateTimeOffset.Now;
     public int Width { get; init; }
@@ -175,4 +175,11 @@ public static class FeedCategories
         }
         return result;
     }
+}
+
+/// <summary>Windows 路径的文件名，同时认 \\ 与 /：Core 在 macOS 上跑单测时也要按 Windows 规则拆。</summary>
+public static class WinPath
+{
+    public static string FileName(string? path) =>
+        string.IsNullOrEmpty(path) ? "" : path[(path.LastIndexOfAny(['\\', '/']) + 1)..];
 }
