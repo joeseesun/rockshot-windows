@@ -1,9 +1,10 @@
 /**
  * [INPUT]: 依赖 Capture/ScreenGrabber 的 ScreenImage 与 Monitors、Capture/WindowFinder、Infrastructure/Native、Infrastructure/L10n
- * [OUTPUT]: SelectionMode、SelectionResult、SelectionSession.RunAsync（每个显示器一个覆盖窗）
+ * [OUTPUT]: SelectionMode、SelectionResult、SelectionSession（RunAsync / ShowForInspection / Overlays）
  * [POS]: 区域截图、识别文字、取色共用的选区界面。显示冻结画面，拖动框选，单击吸附窗口，
  *        单击桌面取整个显示器。每个显示器一个窗口，避开混合 DPI 下单窗口跨屏的坐标错位；
- *        选区限制在按下鼠标的那个显示器内。全部坐标换算成虚拟屏物理像素再返回。
+ *        选区限制在按下鼠标的那个显示器内。十字虚线与放大镜均采用深浅双层对比绘制，保证纯白与纯黑背景皆清晰。
+ *        全部坐标换算成虚拟屏物理像素再返回。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 using System.Windows;
@@ -34,6 +35,8 @@ internal sealed class SelectionSession
 
     /// <summary>正在拖动的显示器；其他显示器的覆盖窗不再响应悬停。</summary>
     internal SelectionOverlayWindow? DragOwner { get; set; }
+
+    internal IReadOnlyList<SelectionOverlayWindow> Overlays => overlays;
 
     private SelectionSession(ScreenImage screen, IReadOnlyList<WindowCandidate> windows, SelectionMode mode, bool showMagnifier)
     {
@@ -100,10 +103,13 @@ internal sealed class SelectionOverlayWindow : Window
     private readonly Path dim = new() { Fill = new SolidColorBrush(Color.FromArgb(0x70, 0, 0, 0)), IsHitTestVisible = false };
     private readonly Rectangle frame = new() { Stroke = new SolidColorBrush(Color.FromRgb(0x3B, 0x82, 0xF6)), StrokeThickness = 1.5, IsHitTestVisible = false, Visibility = Visibility.Collapsed };
     private readonly Border sizeLabel = MakeLabel(out _);
-    private readonly Line crossH = MakeCrossLine();
-    private readonly Line crossV = MakeCrossLine();
+    private readonly Line crossHShadow = MakeCrossShadowLine();
+    private readonly Line crossVShadow = MakeCrossShadowLine();
+    private readonly Line crossH = MakeCrossLightLine();
+    private readonly Line crossV = MakeCrossLightLine();
     private readonly Magnifier magnifier;
     private readonly Border hint;
+    private readonly bool wantsMagnifier;
     private IntPtr hwnd;
 
     public MonitorInfo Monitor { get; }
@@ -112,6 +118,8 @@ internal sealed class SelectionOverlayWindow : Window
     private Int32Rect? selection;  // 物理像素，虚拟屏坐标
     private WindowCandidate? hovered;
     private bool dragging;
+    private bool pointerActive;
+    private bool seededCursor;
 
     public SelectionOverlayWindow(SelectionSession session, MonitorInfo monitor, BitmapSource slice, ScreenImage screen,
         IReadOnlyList<WindowCandidate> windows, SelectionMode mode, bool showMagnifier)
@@ -120,6 +128,7 @@ internal sealed class SelectionOverlayWindow : Window
         this.screen = screen;
         this.windows = windows;
         this.mode = mode;
+        wantsMagnifier = showMagnifier || mode == SelectionMode.PickColor;
         Monitor = monitor;
 
         WindowStyle = WindowStyle.None;
@@ -139,11 +148,13 @@ internal sealed class SelectionOverlayWindow : Window
         RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.NearestNeighbor);
         root.Children.Add(image);
         root.Children.Add(dim);
+        root.Children.Add(crossHShadow);
+        root.Children.Add(crossVShadow);
         root.Children.Add(crossH);
         root.Children.Add(crossV);
         root.Children.Add(frame);
         root.Children.Add(sizeLabel);
-        magnifier = new Magnifier(screen) { Visibility = showMagnifier || mode == SelectionMode.PickColor ? Visibility.Visible : Visibility.Collapsed };
+        magnifier = new Magnifier(screen) { Visibility = Visibility.Collapsed };
         root.Children.Add(magnifier);
         hint = MakeHint(mode);
         root.Children.Add(hint);
@@ -156,6 +167,7 @@ internal sealed class SelectionOverlayWindow : Window
             Canvas.SetLeft(hint, (root.ActualWidth - hint.ActualWidth) / 2);
             Canvas.SetTop(hint, 24);
             UpdateDim();
+            SeedCursorIfNeeded();
         };
         hint.SizeChanged += (_, _) => Canvas.SetLeft(hint, (root.ActualWidth - hint.ActualWidth) / 2);
 
@@ -166,7 +178,11 @@ internal sealed class SelectionOverlayWindow : Window
             Place();
         };
         DpiChanged += (_, _) => Dispatcher.BeginInvoke(Place);
-        Loaded += (_, _) => Place();
+        Loaded += (_, _) =>
+        {
+            Place();
+            SeedCursorIfNeeded();
+        };
         MouseLeftButtonDown += OnDown;
         MouseMove += OnMove;
         MouseLeftButtonUp += OnUp;
@@ -209,10 +225,20 @@ internal sealed class SelectionOverlayWindow : Window
 
     private void OnMove(object sender, MouseEventArgs e)
     {
+        if (session.DragOwner is not null && session.DragOwner != this) return;
+        session.RefreshOthers(this);
+
         var dip = e.GetPosition(root);
         var p = ToScreen(dip);
-        UpdateCrosshair(dip);
-        magnifier.Update((int)p.X, (int)p.Y, dip, root.RenderSize);
+        var clampedX = Math.Clamp(p.X, Monitor.Bounds.X, Monitor.Bounds.X + Monitor.Bounds.Width - 1);
+        var clampedY = Math.Clamp(p.Y, Monitor.Bounds.Y, Monitor.Bounds.Y + Monitor.Bounds.Height - 1);
+        var clampedDip = new Point(
+            Math.Clamp(dip.X, 0, Math.Max(0, root.ActualWidth - 1)),
+            Math.Clamp(dip.Y, 0, Math.Max(0, root.ActualHeight - 1)));
+
+        pointerActive = true;
+        UpdateCrosshair(clampedDip);
+        UpdateMagnifier((int)clampedX, (int)clampedY, clampedDip);
 
         if (dragStart is { } start && e.LeftButton == MouseButtonState.Pressed && mode != SelectionMode.PickColor)
         {
@@ -230,12 +256,40 @@ internal sealed class SelectionOverlayWindow : Window
             }
         }
 
-        if (session.DragOwner is not null && session.DragOwner != this) return;
         if (mode == SelectionMode.PickColor) return;
         // 悬停：吸附鼠标下最上层的窗口；没有窗口时为整个显示器
-        hovered = windows.FirstOrDefault(w => Monitors.Contains(w.Bounds, (int)p.X, (int)p.Y));
+        hovered = windows.FirstOrDefault(w => Monitors.Contains(w.Bounds, (int)clampedX, (int)clampedY));
         selection = hovered is not null ? Monitors.Intersect(hovered.Bounds, Monitor.Bounds) : null;
         UpdateDim();
+    }
+
+    private void SeedCursorIfNeeded()
+    {
+        if (seededCursor || root.ActualWidth <= 0 || root.ActualHeight <= 0) return;
+        Native.GetCursorPos(out var pt);
+        if (!Monitors.Contains(Monitor.Bounds, pt.X, pt.Y)) return;
+        seededCursor = true;
+        InspectAtScreenPoint(pt.X, pt.Y);
+    }
+
+    /// <summary>按虚拟屏物理像素位置刷新本窗口的十字虚线、放大镜与悬停窗口（用于初始光标预热与自检）。</summary>
+    internal void InspectAtScreenPoint(int screenX, int screenY)
+    {
+        if (root.ActualWidth <= 0 || root.ActualHeight <= 0) return;
+        var clampedX = Math.Clamp(screenX, Monitor.Bounds.X, Monitor.Bounds.X + Monitor.Bounds.Width - 1);
+        var clampedY = Math.Clamp(screenY, Monitor.Bounds.Y, Monitor.Bounds.Y + Monitor.Bounds.Height - 1);
+        var dip = new Point((clampedX - Monitor.Bounds.X) / Scale, (clampedY - Monitor.Bounds.Y) / Scale);
+
+        pointerActive = true;
+        UpdateCrosshair(dip);
+        UpdateMagnifier(clampedX, clampedY, dip);
+
+        if (mode != SelectionMode.PickColor && !dragging)
+        {
+            hovered = windows.FirstOrDefault(w => Monitors.Contains(w.Bounds, clampedX, clampedY));
+            selection = hovered is not null ? Monitors.Intersect(hovered.Bounds, Monitor.Bounds) : null;
+            UpdateDim();
+        }
     }
 
     private void OnUp(object sender, MouseButtonEventArgs e)
@@ -264,8 +318,12 @@ internal sealed class SelectionOverlayWindow : Window
 
     internal void ClearHover()
     {
+        if (!pointerActive && hovered is null && selection is null) return;
+        pointerActive = false;
         hovered = null;
         selection = null;
+        SetCrosshairVisible(false);
+        magnifier.Visibility = Visibility.Collapsed;
         UpdateDim();
     }
 
@@ -306,18 +364,49 @@ internal sealed class SelectionOverlayWindow : Window
 
     private void UpdateCrosshair(Point dip)
     {
-        var show = !dragging;
-        crossH.Visibility = crossV.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        crossH.X1 = 0; crossH.X2 = root.ActualWidth; crossH.Y1 = crossH.Y2 = Math.Round(dip.Y) + 0.5;
-        crossV.Y1 = 0; crossV.Y2 = root.ActualHeight; crossV.X1 = crossV.X2 = Math.Round(dip.X) + 0.5;
+        SetCrosshairVisible(true);
+        var x = Math.Round(dip.X);
+        var y = Math.Round(dip.Y);
+
+        // 2 DIP 深色细衬底覆盖 [pos, pos+2]，1 DIP 亮白虚线覆盖 [pos, pos+1]：
+        // 纯白背景下露出 1 DIP 深色虚线，纯黑背景下露出 1 DIP 亮白虚线，分屏与任意缩放比均无缝对齐。
+        crossHShadow.X1 = 0; crossHShadow.X2 = root.ActualWidth; crossHShadow.Y1 = crossHShadow.Y2 = y + 1.0;
+        crossVShadow.Y1 = 0; crossVShadow.Y2 = root.ActualHeight; crossVShadow.X1 = crossVShadow.X2 = x + 1.0;
+        crossH.X1 = 0; crossH.X2 = root.ActualWidth; crossH.Y1 = crossH.Y2 = y + 0.5;
+        crossV.Y1 = 0; crossV.Y2 = root.ActualHeight; crossV.X1 = crossV.X2 = x + 0.5;
     }
 
-    private static Line MakeCrossLine() => new()
+    private void SetCrosshairVisible(bool visible)
     {
-        Stroke = new SolidColorBrush(Color.FromArgb(0x90, 0xFF, 0xFF, 0xFF)),
+        var v = visible ? Visibility.Visible : Visibility.Collapsed;
+        crossHShadow.Visibility = crossVShadow.Visibility = v;
+        crossH.Visibility = crossV.Visibility = v;
+    }
+
+    private void UpdateMagnifier(int screenX, int screenY, Point dip)
+    {
+        if (!wantsMagnifier) return;
+        magnifier.Visibility = Visibility.Visible;
+        magnifier.Update(screenX, screenY, dip, new Size(root.ActualWidth, root.ActualHeight));
+    }
+
+    // WPF 的 StrokeDashArray 以 StrokeThickness 为单位：2 * [2, 2] 与 1 * [4, 4] 同为 4 DIP 实线段 + 4 DIP 间隔
+    private static Line MakeCrossShadowLine() => new()
+    {
+        Stroke = new SolidColorBrush(Color.FromArgb(0x8C, 0x11, 0x18, 0x27)),
+        StrokeThickness = 2,
+        StrokeDashArray = [2, 2],
+        IsHitTestVisible = false,
+        Visibility = Visibility.Collapsed,
+    };
+
+    private static Line MakeCrossLightLine() => new()
+    {
+        Stroke = new SolidColorBrush(Color.FromArgb(0xEB, 0xFF, 0xFF, 0xFF)),
         StrokeThickness = 1,
         StrokeDashArray = [4, 4],
         IsHitTestVisible = false,
+        Visibility = Visibility.Collapsed,
     };
 
     private static Border MakeLabel(out TextBlock text)
@@ -353,33 +442,103 @@ internal sealed class SelectionOverlayWindow : Window
     }
 }
 
-/// <summary>放大镜：15×15 物理像素放大 8 倍，中心像素描边，下方显示坐标与 HEX。</summary>
+/// <summary>放大镜：17×17 物理像素放大 8 倍，含淡像素网格、双层准星与中心像素框，下方显示坐标、色块与 HEX。</summary>
 internal sealed class Magnifier : Border
 {
-    private const int Span = 15;
+    private const int Span = 17;
     private const int Zoom = 8;
+    private const int PreviewSize = Span * Zoom;
+
     private readonly ScreenImage screen;
-    private readonly Image image = new() { Width = Span * Zoom, Height = Span * Zoom, Stretch = Stretch.Fill };
-    private readonly TextBlock info = new() { Foreground = Brushes.White, FontSize = 11, FontFamily = new FontFamily("Consolas"), Margin = new Thickness(0, 4, 0, 0), HorizontalAlignment = HorizontalAlignment.Center };
+    private readonly Image image = new() { Width = PreviewSize, Height = PreviewSize, Stretch = Stretch.Fill };
+    private readonly SolidColorBrush swatchBrush = new(Colors.Black);
+    private readonly TextBlock coordText = new()
+    {
+        Foreground = new SolidColorBrush(Color.FromArgb(0xCC, 0xFF, 0xFF, 0xFF)),
+        FontSize = 11,
+        FontFamily = new FontFamily("Consolas"),
+        VerticalAlignment = VerticalAlignment.Center,
+    };
+    private readonly TextBlock hexText = new()
+    {
+        Foreground = Brushes.White,
+        FontSize = 11,
+        FontFamily = new FontFamily("Consolas"),
+        VerticalAlignment = VerticalAlignment.Center,
+    };
 
     public Magnifier(ScreenImage screen)
     {
         this.screen = screen;
         IsHitTestVisible = false;
-        Background = new SolidColorBrush(Color.FromArgb(0xE6, 0x11, 0x18, 0x27));
+        Background = new SolidColorBrush(Color.FromArgb(0xEC, 0x11, 0x18, 0x27));
+        BorderBrush = new SolidColorBrush(Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF));
+        BorderThickness = new Thickness(1);
         CornerRadius = new CornerRadius(8);
         Padding = new Thickness(6);
         RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.NearestNeighbor);
-        var grid = new Grid();
+
+        var grid = new Grid { Width = PreviewSize, Height = PreviewSize };
         grid.Children.Add(image);
+        grid.Children.Add(MakePixelGrid());
+        grid.Children.Add(MakeReticle(shadow: true));
+        grid.Children.Add(MakeReticle(shadow: false));
+        // 外黑内白双层中心框：纯白、纯黑与高饱和纯色上都能一眼锁定目标像素，内部 6×6 保留原始色值不遮挡
         grid.Children.Add(new Rectangle
         {
-            Width = Zoom, Height = Zoom, Stroke = Brushes.White, StrokeThickness = 1,
-            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+            Width = Zoom + 2,
+            Height = Zoom + 2,
+            Stroke = new SolidColorBrush(Color.FromArgb(0xDD, 0x11, 0x18, 0x27)),
+            StrokeThickness = 1,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
         });
+        grid.Children.Add(new Rectangle
+        {
+            Width = Zoom,
+            Height = Zoom,
+            Stroke = Brushes.White,
+            StrokeThickness = 1,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+
+        var previewFrame = new Border
+        {
+            CornerRadius = new CornerRadius(4),
+            ClipToBounds = true,
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF)),
+            BorderThickness = new Thickness(1),
+            Background = new SolidColorBrush(Color.FromRgb(0x1F, 0x29, 0x37)),
+            Child = grid,
+        };
+
+        var colorGroup = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        colorGroup.Children.Add(new Border
+        {
+            Width = 11,
+            Height = 11,
+            CornerRadius = new CornerRadius(2.5),
+            Background = swatchBrush,
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF)),
+            BorderThickness = new Thickness(1),
+            Margin = new Thickness(0, 0, 5, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        colorGroup.Children.Add(hexText);
+
+        var infoRow = new Grid { Width = PreviewSize, Margin = new Thickness(0, 5, 0, 0) };
+        infoRow.Children.Add(coordText);
+        infoRow.Children.Add(colorGroup);
+
         var stack = new StackPanel();
-        stack.Children.Add(new Border { CornerRadius = new CornerRadius(4), ClipToBounds = true, Child = grid });
-        stack.Children.Add(info);
+        stack.Children.Add(previewFrame);
+        stack.Children.Add(infoRow);
         Child = stack;
     }
 
@@ -387,18 +546,112 @@ internal sealed class Magnifier : Border
     {
         if (Visibility != Visibility.Visible) return;
         var half = Span / 2;
-        var src = new Int32Rect(x - half, y - half, Span, Span);
-        image.Source = screen.Crop(src) is { } crop && crop.PixelWidth == Span && crop.PixelHeight == Span ? crop : null;
+        image.Source = SamplePatch(x - half, y - half);
         var c = screen.PixelAt(x, y);
-        info.Text = $"{x}, {y}  #{c.R:X2}{c.G:X2}{c.B:X2}";
+        swatchBrush.Color = c;
+        coordText.Text = $"{x}, {y}";
+        hexText.Text = $"#{c.R:X2}{c.G:X2}{c.B:X2}";
 
-        // 默认放在光标右下；靠边时翻到另一侧
+        // 默认放在光标右下；靠边时翻到另一侧，并钳在显示器内
         Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         var w = DesiredSize.Width;
         var h = DesiredSize.Height;
         var left = dip.X + 24 + w > area.Width ? dip.X - 24 - w : dip.X + 24;
         var top = dip.Y + 24 + h > area.Height ? dip.Y - 24 - h : dip.Y + 24;
-        Canvas.SetLeft(this, left);
-        Canvas.SetTop(this, top);
+        Canvas.SetLeft(this, Math.Clamp(left, 0, Math.Max(0, area.Width - w)));
+        Canvas.SetTop(this, Math.Clamp(top, 0, Math.Max(0, area.Height - h)));
+    }
+
+    /// <summary>采样 Span×Span 像素块；光标贴近屏幕边缘时补齐暗色底，避免预览整个变空。</summary>
+    private BitmapSource? SamplePatch(int srcX, int srcY)
+    {
+        var req = new Int32Rect(srcX, srcY, Span, Span);
+        if (screen.Crop(req) is not { } crop) return null;
+        if (crop.PixelWidth == Span && crop.PixelHeight == Span) return crop;
+
+        var clipped = Monitors.Intersect(req, screen.Bounds);
+        var stride = Span * 4;
+        var canvas = new byte[stride * Span];
+        for (var i = 0; i < canvas.Length; i += 4)
+        {
+            canvas[i] = 0x37;     // B (#1F2937)
+            canvas[i + 1] = 0x29; // G
+            canvas[i + 2] = 0x1F; // R
+            canvas[i + 3] = 0xFF; // A
+        }
+
+        var cropStride = crop.PixelWidth * 4;
+        var cropPixels = new byte[cropStride * crop.PixelHeight];
+        crop.CopyPixels(cropPixels, cropStride, 0);
+
+        var offsetX = clipped.X - req.X;
+        var offsetY = clipped.Y - req.Y;
+        for (var row = 0; row < crop.PixelHeight; row++)
+        {
+            Buffer.BlockCopy(
+                cropPixels, row * cropStride,
+                canvas, (offsetY + row) * stride + offsetX * 4,
+                cropStride);
+        }
+
+        var padded = BitmapSource.Create(Span, Span, 96, 96, PixelFormats.Bgra32, null, canvas, stride);
+        padded.Freeze();
+        return padded;
+    }
+
+    /// <summary>中性灰淡像素网格：纯白底呈浅灰、纯黑底呈暗灰，纯色区域不再是一片空白。</summary>
+    private static Path MakePixelGrid()
+    {
+        var geom = new StreamGeometry();
+        using (var ctx = geom.Open())
+        {
+            for (var i = 1; i < Span; i++)
+            {
+                var pos = i * Zoom + 0.5;
+                ctx.BeginFigure(new Point(pos, 0), false, false);
+                ctx.LineTo(new Point(pos, PreviewSize), true, false);
+                ctx.BeginFigure(new Point(0, pos), false, false);
+                ctx.LineTo(new Point(PreviewSize, pos), true, false);
+            }
+        }
+        geom.Freeze();
+        return new Path
+        {
+            Data = geom,
+            Stroke = new SolidColorBrush(Color.FromArgb(0x28, 0x80, 0x80, 0x80)),
+            StrokeThickness = 1,
+            IsHitTestVisible = false,
+        };
+    }
+
+    /// <summary>围绕外层中心像素框留出 1 DIP 呼吸间隙的十字准星（深色衬底 + 亮白细线）。</summary>
+    private static Path MakeReticle(bool shadow)
+    {
+        const double halfStart = (Span / 2) * Zoom - 2;
+        const double halfEnd = (Span / 2 + 1) * Zoom + 2;
+        var axis = (Span / 2) * Zoom + (shadow ? 4.0 : 3.5);
+
+        var geom = new StreamGeometry();
+        using (var ctx = geom.Open())
+        {
+            ctx.BeginFigure(new Point(0, axis), false, false);
+            ctx.LineTo(new Point(halfStart, axis), true, false);
+            ctx.BeginFigure(new Point(halfEnd, axis), false, false);
+            ctx.LineTo(new Point(PreviewSize, axis), true, false);
+            ctx.BeginFigure(new Point(axis, 0), false, false);
+            ctx.LineTo(new Point(axis, halfStart), true, false);
+            ctx.BeginFigure(new Point(axis, halfEnd), false, false);
+            ctx.LineTo(new Point(axis, PreviewSize), true, false);
+        }
+        geom.Freeze();
+        return new Path
+        {
+            Data = geom,
+            Stroke = shadow
+                ? new SolidColorBrush(Color.FromArgb(0x88, 0x11, 0x18, 0x27))
+                : new SolidColorBrush(Color.FromArgb(0xE6, 0xFF, 0xFF, 0xFF)),
+            StrokeThickness = shadow ? 2 : 1,
+            IsHitTestVisible = false,
+        };
     }
 }

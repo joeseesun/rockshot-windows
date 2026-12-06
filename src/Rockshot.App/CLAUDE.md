@@ -18,7 +18,7 @@ Shell/TrayIcon.cs: WinForms NotifyIcon 托盘菜单（含滚动截图、录屏�
 Shell/SystemIntegration.cs: 开机启动与 rockshot:// 协议的注册表项（都指向 Velopack 启动器）、系统深浅色读取
 Capture/ScreenGrabber.cs: 一次 BitBlt 冻结全部显示器，可画入光标；GrabRegion 逐帧抓一块（滚动截图与录屏）；显示器枚举与矩形工具
 Capture/WindowFinder.cs: 按 Z 序列出可截窗口（DWM 真实边界，跳过隐身与系统窗口），前台窗口
-Capture/SelectionOverlay.cs: 每显示器一个覆盖窗的选区会话，悬停吸附窗口，放大镜，区域/文字/取色三种模式
+Capture/SelectionOverlay.cs: 每显示器一个覆盖窗的选区会话，悬停吸附窗口，双层高对比十字虚线（拖拽期保留对齐），带像素网格/双层准星/色块的放大镜，区域/文字/取色三种模式
 Capture/CountdownWindow.cs: 延时截图倒计时，Esc 取消
 Capture/CaptureService.cs: 区域、全屏、窗口、重复区域、延时、选文字、取色；选区期间隐藏自家浮层
 Capture/ImageCodec.cs: PNG/JPEG 用 WPF 编码，WebP 用 SkiaSharp；解码、缩略图、像素格式规范化
@@ -67,7 +67,7 @@ Infrastructure/L10n.cs: 取文案、切换语言、XAML 的 {l:Loc key} 标记�
 Infrastructure/Strings.cs: 中英文案表，一行一个 key
 Diagnostics/SelfTest.Batch4.cs: 自检分部：超级钉图（像素网格、穿透、折叠展开）、静音提醒、丢弃录制、桌面图标、连续粘贴栈、斜杠搜索
 Diagnostics/SelfTest.Composer.cs: 自检分部：拼接、Bento、长图切片（切线须落在空白行）、Mockup、图片调整与撤销
-Diagnostics/SelfTest.cs: --selftest 真机自检：剪贴板入库、全屏截图、各窗口截图、超级钉图、OCR、表格还原、自动打码、第二批标注、二维码、滚动长截图、MP4 与 GIF 录屏与录制护栏、翻译卡片、rockshot:// 注册与分派、粘贴、快捷键，写 results.json
+Diagnostics/SelfTest.cs: --selftest 真机自检：剪贴板入库、全屏截图、各窗口与纯白背景选区覆盖层对比度截图、超级钉图、OCR、表格还原、自动打码、第二批标注、二维码、滚动长截图、MP4 与 GIF 录屏与录制护栏、翻译卡片、rockshot:// 注册与分派、粘贴、快捷键，写 results.json
 Assets/: Rockshot.ico、Rockshot-256.png、shutter.wav（CC0）
 
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
