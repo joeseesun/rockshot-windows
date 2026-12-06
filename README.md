@@ -9,8 +9,12 @@ A screenshot tool and clipboard history in one small Windows app. It is the Wind
 | 功能 | 说明 |
 |---|---|
 | 区域 / 全屏 / 窗口截图 | 多显示器、混合 DPI；悬停自动吸附窗口；放大镜像素级对齐；可重复上次区域、延时截图 |
+| 滚动长截图 | 框选区域后自动滚动并拼接，吸顶栏只留一份 |
+| 录屏 | MP4（可录系统声音与麦克风）或 GIF；可暂停，录完自动复制文件 |
 | 快速访问卡片 | 截图后在角落出现：复制、保存、编辑、贴图、删除，可直接拖进聊天软件 |
-| 标注编辑器 | 矩形、椭圆、箭头、直线、画笔、荧光笔、文字、序号、模糊、聚光、裁剪、渐变背景；撤销重做 |
+| 标注编辑器 | 矩形、椭圆、箭头、直线、画笔、荧光笔、文字、序号、模糊、聚光、裁剪、渐变背景；放大镜、测量、印章贴纸、水印；亮度对比度与滤镜；Mockup 3D 倾斜；撤销重做 |
+| 拼图工作室 | 多图拼接、前后对比、Bento 拼图、步骤流程；长图智能切片（切线落在行间空白，适合发小红书、朋友圈） |
+| 截图翻译 | 框选文字即翻译，免费引擎无需密钥，也可接任意 OpenAI 兼容接口 |
 | 自动打码 | 一键找出邮箱、手机号、银行卡、身份证、IP、密码与 API 令牌，以及人脸，全部模糊，一步撤销 |
 | 贴图 | 置顶浮窗，滚轮缩放，调整透明度 |
 | 文字识别 OCR | 框选即识别并复制，中英文都支持；自动识别二维码；表格截图粘到 Excel、WPS、飞书即为表格（也可复制 Markdown）；代码截图去行号、保留缩进 |
@@ -22,8 +26,12 @@ A screenshot tool and clipboard history in one small Windows app. It is the Wind
 | Feature | Notes |
 |---|---|
 | Area / fullscreen / window capture | Multi-monitor and mixed DPI, window snapping, pixel magnifier, repeat last area, delayed capture |
+| Scrolling capture | Select an area; Rockshot scrolls and stitches it, keeping sticky headers once |
+| Screen recording | MP4 with system audio and microphone, or GIF; pause and resume; the file is copied when done |
 | Quick Access card | Copy, save, edit, pin, delete, or drag the shot straight into another app |
-| Annotation editor | Shapes, arrows, pen, highlighter, text, counters, blur, spotlight, crop, gradient background, undo/redo |
+| Annotation editor | Shapes, arrows, pen, highlighter, text, counters, blur, spotlight, crop, gradient background; magnifier, measure, stamps, watermark; adjustments and filters; 3D mockup; undo/redo |
+| Composer | Stitch images, before/after, bento layouts, step flows; smart long-image slicing that cuts between lines |
+| Screenshot translation | Select text to translate it; free engines need no key, or use any OpenAI-compatible endpoint |
 | Auto redact | Finds emails, phone numbers, card numbers, national IDs, IPs, passwords, API tokens and faces, and blurs them in one undoable step |
 | Pin | Always-on-top image with zoom and opacity |
 | OCR | Select an area to copy its text; QR codes are decoded too; tables paste into Excel as cells (or copy as Markdown); code keeps its indentation without line numbers |
@@ -43,6 +51,9 @@ A screenshot tool and clipboard history in one small Windows app. It is the Wind
 | 识别文字 Capture text | `Ctrl+Shift+2` |
 | 剪贴板历史 Clipboard history | `Ctrl+Shift+V` |
 | 标注剪贴板图片 Annotate | `Ctrl+Shift+A` |
+| 滚动长截图 Scrolling capture | `Ctrl+Shift+6` |
+| 录屏（再按一次停止）Record (press again to stop) | `Ctrl+Shift+5` |
+| 截图翻译 Translate | `Alt+Shift+2` |
 
 都可以在设置里改。快捷键被其他程序占用时，Rockshot 会提示。
 All shortcuts can be changed in Settings. Rockshot tells you when another app already uses one.
@@ -65,6 +76,30 @@ Download `ai.qiaomu.rockshot-win-Setup.exe` from [Releases](https://github.com/j
 | 截图默认保存位置 | `图片\Rockshot` |
 
 卸载不会删除这些数据。Uninstalling keeps this data.
+
+## 命令行与链接 · Command line and links
+
+`rockshot://` 链接与 Mac 版通用，可以放进快捷方式、脚本或网页。The same `rockshot://` links work on both platforms.
+
+```bash
+Rockshot.exe capture area
+```
+
+```bash
+Rockshot.exe open combine --file a.png --file b.png
+```
+
+```bash
+Rockshot.exe capture fullscreen -o shot.png
+```
+
+| 链接 Link | 动作 Action |
+|---|---|
+| `rockshot://capture/area` · `fullscreen` · `window` · `scrolling` · `ocr` · `translate` | 截图 Capture |
+| `rockshot://record/screen` | 录屏 Record |
+| `rockshot://open/combine` · `bento` · `slicer`（可带 `?file=`） | 拼图工作室 Composer |
+| `rockshot://tools/measure` · `pick-color` | 屏幕标尺、取色 Ruler, color picker |
+| `rockshot://settings/capture` | 打开设置 Settings |
 
 ## 开发 · Development
 
