@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 Clips/ClipRecord、Clips/ClipFileFamily、Text/TextFold
- * [OUTPUT]: CaptureRecord（截图历史行）、FeedItem（统一条目）、FeedCategory 与 FeedCategories（分组、归属）
+ * [OUTPUT]: CaptureRecord（截图历史行）、FeedItem（统一条目）、FeedCategory 与 FeedCategories（分组、归属）、WinPath（跨平台取 Windows 文件名）
  * [POS]: “截图只是一种 Clip”的落点。两张表各自存储、各自保留，在这里合成一条按时间排序的流。
  *        截图同时归入「截图」与「图片」或「视频」。分类规则与 macOS ClipFeedItem.swift 一致。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -15,7 +15,7 @@ public sealed record CaptureRecord
 {
     public Guid Id { get; init; } = Guid.NewGuid();
     public string FilePath { get; init; } = "";
-    public string FileName => Path.GetFileName(FilePath);
+    public string FileName => WinPath.FileName(FilePath);
     public CaptureType CaptureType { get; init; } = CaptureType.Screenshot;
     public DateTimeOffset CapturedAt { get; init; } = DateTimeOffset.Now;
     public int Width { get; init; }
@@ -38,9 +38,13 @@ public abstract record FeedItem
     public virtual IReadOnlyList<string> Tags => [];
     public abstract string? SourceAppName { get; }
     public abstract string? SourceAppId { get; }
-    /// <summary>`type:` 搜索使用的名字集合。</summary>
-    public abstract IReadOnlySet<string> TypeNames { get; }
+    private IReadOnlySet<string>? cachedTypeNames;
+    /// <summary>`type:` 搜索使用的名字集合（按需计算一次并缓存）。</summary>
+    public IReadOnlySet<string> TypeNames => cachedTypeNames ??= ComputeTypeNames();
+    protected abstract IReadOnlySet<string> ComputeTypeNames();
     public abstract string SearchableText { get; }
+    /// <summary>图片、截图、视频的像素尺寸；文本与文件为 null。智能搜索的尺寸与横竖图令牌用它。</summary>
+    public virtual (int Width, int Height)? PixelSize => null;
 
     private string? folded;
     /// <summary>预折叠全文，搜索时只做子串查找。</summary>
@@ -60,19 +64,19 @@ public sealed record ClipFeedItem(ClipRecord Record) : FeedItem
     public ClipFileFamily? FileFamily =>
         Record.Kind == ClipKind.File ? ClipFileFamilies.Of(Record.FileList) : null;
 
-    public override IReadOnlySet<string> TypeNames
+    protected override IReadOnlySet<string> ComputeTypeNames()
     {
-        get
-        {
-            var names = new HashSet<string>(Record.Kind.SearchAliases());
-            foreach (var p in Record.FileList) names.Add(ClipClassifier.Extension(p));
-            if (FileFamily is { } f) names.UnionWith(f.SearchAliases());
-            return names;
-        }
+        var names = new HashSet<string>(Record.Kind.SearchAliases());
+        foreach (var p in Record.FileList) names.Add(ClipClassifier.Extension(p));
+        if (FileFamily is { } f) names.UnionWith(f.SearchAliases());
+        return names;
     }
 
     public override string SearchableText =>
         string.Join("\n", Record.Title, Record.SearchableText, Record.SourceAppName ?? "");
+
+    public override (int Width, int Height)? PixelSize =>
+        Record.ImageWidth is { } w && Record.ImageHeight is { } h ? (w, h) : null;
 }
 
 public sealed record CaptureFeedItem(CaptureRecord Record, string? RecognizedText, bool Favorite) : FeedItem
@@ -84,13 +88,15 @@ public sealed record CaptureFeedItem(CaptureRecord Record, string? RecognizedTex
     public override string? SourceAppName => "Rockshot";
     public override string? SourceAppId => "rockshot.exe";
 
-    public override IReadOnlySet<string> TypeNames => new HashSet<string>
+    protected override IReadOnlySet<string> ComputeTypeNames() => new HashSet<string>
     {
         "capture", "screenshot", Record.CaptureType == CaptureType.Video ? "video" : "screenshot",
         ClipClassifier.Extension(Record.FilePath),
     };
 
     public override string SearchableText => string.Join("\n", Record.FileName, RecognizedText ?? "");
+
+    public override (int Width, int Height)? PixelSize => Record.Width > 0 && Record.Height > 0 ? (Record.Width, Record.Height) : null;
 }
 
 // ============================================================
@@ -168,4 +174,11 @@ public static class FeedCategories
         }
         return result;
     }
+}
+
+/// <summary>Windows 路径的文件名，同时认 \\ 与 /：Core 在 macOS 上跑单测时也要按 Windows 规则拆。</summary>
+public static class WinPath
+{
+    public static string FileName(string? path) =>
+        string.IsNullOrEmpty(path) ? "" : path[(path.LastIndexOfAny(['\\', '/']) + 1)..];
 }

@@ -169,7 +169,11 @@ internal sealed class SettingsWindow : Window
                 v => { C.Recording.Fps = int.Parse(v); Save(); }),
             SettingsControls.Toggle(L10n.T("settings.rec.systemAudio"), null, C.Recording.SystemAudio, v => { C.Recording.SystemAudio = v; Save(); }),
             SettingsControls.Toggle(L10n.T("settings.rec.microphone"), null, C.Recording.Microphone, v => { C.Recording.Microphone = v; Save(); }),
-            SettingsControls.Toggle(L10n.T("settings.rec.showCursor"), null, C.Recording.ShowCursor, v => { C.Recording.ShowCursor = v; Save(); })));
+            SettingsControls.Toggle(L10n.T("settings.rec.showCursor"), null, C.Recording.ShowCursor, v => { C.Recording.ShowCursor = v; Save(); }),
+            SettingsControls.Choice(L10n.T("settings.rec.countdown"), L10n.T("settings.rec.countdownHint"),
+                [("0", "0s"), ("3", "3s")], C.Recording.CountdownSeconds > 0 ? "3" : "0",
+                v => { C.Recording.CountdownSeconds = int.Parse(v); Save(); }),
+            SettingsControls.Toggle(L10n.T("settings.rec.hideIcons"), L10n.T("settings.rec.hideIconsHint"), C.Recording.HideDesktopIcons, v => { C.Recording.HideDesktopIcons = v; Save(); })));
 
         p.Children.Add(SettingsControls.SectionLabel(L10n.T("settings.translate")));
         (string, string)[] targets = [("", L10n.T("settings.tr.auto")), .. TranslationLanguage.All.Select(l => (l.Code, l.NativeName))];
@@ -215,27 +219,124 @@ internal sealed class SettingsWindow : Window
     {
         var p = new StackPanel();
         p.Children.Add(SettingsControls.PageTitle(L10n.T("settings.page.clipboard")));
+
+        var modeHint = C.Clipboard.CaptureMode switch
+        {
+            ClipboardCaptureMode.Light => L10n.T("settings.clip.modeLightHint"),
+            ClipboardCaptureMode.CollectOnly => L10n.T("settings.clip.modeCollectOnlyHint"),
+            _ => L10n.T("settings.clip.modeAllHint"),
+        };
+
         p.Children.Add(SettingsControls.Card(
             SettingsControls.Toggle(L10n.T("settings.clip.enabled"), L10n.T("settings.clip.enabledHint"), C.Clipboard.Enabled, v => { C.Clipboard.Enabled = v; Save(); }),
+            SettingsControls.Choice(L10n.T("settings.clip.mode"), modeHint,
+                [("All", L10n.T("settings.clip.modeAll")),
+                 ("Light", L10n.T("settings.clip.modeLight")),
+                 ("CollectOnly", L10n.T("settings.clip.modeCollectOnly"))],
+                C.Clipboard.CaptureMode.ToString(),
+                v =>
+                {
+                    C.Clipboard.CaptureMode = Enum.Parse<ClipboardCaptureMode>(v);
+                    Save();
+                    Navigate("general");
+                    Navigate("clipboard");
+                }),
             SettingsControls.Toggle(L10n.T("settings.clip.pasteOnSelect"), L10n.T("settings.clip.pasteOnSelectHint"), C.Clipboard.PasteOnSelect, v => { C.Clipboard.PasteOnSelect = v; Save(); }),
             SettingsControls.Toggle(L10n.T("settings.clip.includeCaptures"), null, C.Clipboard.IncludeCaptures, v => { C.Clipboard.IncludeCaptures = v; Save(); }),
             SettingsControls.Toggle(L10n.T("settings.clip.ocr"), L10n.T("settings.clip.ocrHint"), C.Clipboard.RecognizeImageText, v => { C.Clipboard.RecognizeImageText = v; Save(); })));
+
+        p.Children.Add(SettingsControls.SectionLabel(L10n.T("settings.clip.guardSection")));
+        var maxItemOptions = new[] { 2, 5, 10, 15, 25, 50, 0 }
+            .Select(v => (v.ToString(), v == 0 ? L10n.T("settings.clip.unlimited") : FormatMegabytes(v)))
+            .ToArray();
         p.Children.Add(SettingsControls.Card(
-            SettingsControls.Number(L10n.T("settings.retentionDays"), L10n.T("settings.zeroForever"), C.Clipboard.RetentionDays, 0, 3650, v => { C.Clipboard.RetentionDays = v; Save(); }),
-            SettingsControls.Number(L10n.T("settings.maxCount"), L10n.T("settings.zeroForever"), C.Clipboard.MaxCount, 0, 100000, v => { C.Clipboard.MaxCount = v; Save(); })));
+            SettingsControls.Toggle(L10n.T("settings.clip.captureText"), null, C.Clipboard.CaptureText, v => { C.Clipboard.CaptureText = v; Save(); }),
+            SettingsControls.Toggle(L10n.T("settings.clip.captureImages"), L10n.T("settings.clip.captureImagesHint"), C.Clipboard.CaptureImages, v => { C.Clipboard.CaptureImages = v; Save(); }),
+            SettingsControls.Toggle(L10n.T("settings.clip.captureFiles"), L10n.T("settings.clip.captureFilesHint"), C.Clipboard.CaptureFiles, v => { C.Clipboard.CaptureFiles = v; Save(); }),
+            SettingsControls.Toggle(L10n.T("settings.clip.stripCompanion"), L10n.T("settings.clip.stripCompanionHint"), C.Clipboard.StripCompanionImages, v => { C.Clipboard.StripCompanionImages = v; Save(); }),
+            SettingsControls.Toggle(L10n.T("settings.clip.ignoreSmallImages"), L10n.T("settings.clip.ignoreSmallImagesHint"), C.Clipboard.IgnoreSmallImages, v => { C.Clipboard.IgnoreSmallImages = v; Save(); }),
+            SettingsControls.Choice(L10n.T("settings.clip.maxItemSize"), null, maxItemOptions,
+                C.Clipboard.MaxItemMb.ToString(), v => { C.Clipboard.MaxItemMb = int.Parse(v); Save(); })));
+
+        var storageInfo = new TextBlock
+        {
+            Text = FormatStorageBytes(services.Library.Payloads.DiskUsageBytes()),
+            FontSize = 12,
+            Foreground = Palette.Brush("Rs.TextMuted"),
+            Margin = new Thickness(0, 3, 0, 0),
+        };
+        var maxStorageOptions = new[] { 100, 250, 500, 1024, 2048, 0 }
+            .Select(v => (v.ToString(), v == 0 ? L10n.T("settings.clip.unlimited") : FormatMegabytes(v)))
+            .ToArray();
+        p.Children.Add(SettingsControls.Card(
+            SettingsControls.Number(L10n.T("settings.retentionDays"), L10n.T("settings.zeroForever"), C.Clipboard.RetentionDays, 0, 3650,
+                v => { C.Clipboard.RetentionDays = v; Save(); services.Library.Prune(); storageInfo.Text = FormatStorageBytes(services.Library.Payloads.DiskUsageBytes()); }),
+            SettingsControls.Number(L10n.T("settings.maxCount"), L10n.T("settings.zeroForever"), C.Clipboard.MaxCount, 0, 100000,
+                v => { C.Clipboard.MaxCount = v; Save(); services.Library.Prune(); storageInfo.Text = FormatStorageBytes(services.Library.Payloads.DiskUsageBytes()); }),
+            SettingsControls.Choice(L10n.T("settings.clip.maxStorage"), L10n.T("settings.clip.maxStorageHint"), maxStorageOptions,
+                C.Clipboard.MaxStorageMb.ToString(),
+                v => { C.Clipboard.MaxStorageMb = int.Parse(v); Save(); services.Library.Prune(); storageInfo.Text = FormatStorageBytes(services.Library.Payloads.DiskUsageBytes()); }),
+            SettingsControls.Action(L10n.T("settings.clip.storageUsed"), null, L10n.T("settings.clip.clearImages"), () =>
+            {
+                if (MessageBox.Show(this, L10n.T("settings.clip.clearImagesConfirm"), "Rockshot", MessageBoxButton.OKCancel, MessageBoxImage.Warning) == MessageBoxResult.OK)
+                {
+                    services.Library.ClearImages();
+                    storageInfo.Text = FormatStorageBytes(services.Library.Payloads.DiskUsageBytes());
+                }
+            }, storageInfo)));
+
         p.Children.Add(SettingsControls.SectionLabel(L10n.T("settings.clip.excluded")));
+        var isExclude = C.Clipboard.AppFilterMode == ClipboardAppFilterMode.Exclude;
         p.Children.Add(SettingsControls.Card(
-            SettingsControls.Text(L10n.T("settings.clip.excludedApps"), L10n.T("settings.clip.excludedHint"), string.Join(", ", C.Clipboard.ExcludedApps),
-                v => { C.Clipboard.ExcludedApps = v.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(s => s.ToLowerInvariant()).ToList(); Save(); })));
+            SettingsControls.Choice(L10n.T("settings.clip.appFilterMode"), null,
+                [("Exclude", L10n.T("settings.clip.appFilterExclude")), ("Include", L10n.T("settings.clip.appFilterInclude"))],
+                C.Clipboard.AppFilterMode.ToString(),
+                v =>
+                {
+                    C.Clipboard.AppFilterMode = Enum.Parse<ClipboardAppFilterMode>(v);
+                    Save();
+                    Navigate("general");
+                    Navigate("clipboard");
+                }),
+            isExclude
+                ? SettingsControls.Text(L10n.T("settings.clip.excludedApps"), L10n.T("settings.clip.excludedHint"), string.Join(", ", C.Clipboard.ExcludedApps),
+                    v => { C.Clipboard.ExcludedApps = ParseAppList(v); Save(); })
+                : SettingsControls.Text(L10n.T("settings.clip.allowedApps"), L10n.T("settings.clip.allowedHint"), string.Join(", ", C.Clipboard.AllowedApps),
+                    v => { C.Clipboard.AllowedApps = ParseAppList(v); Save(); }),
+            SettingsControls.Text(L10n.T("settings.clip.imageExcludedApps"), L10n.T("settings.clip.imageExcludedHint"), string.Join(", ", C.Clipboard.ImageExcludedApps),
+                v => { C.Clipboard.ImageExcludedApps = ParseAppList(v); Save(); })));
+
         var clear = new Button { Content = L10n.T("settings.clip.clear"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 0), Padding = new Thickness(14, 5, 14, 5) };
         clear.Click += (_, _) =>
         {
             if (MessageBox.Show(this, L10n.T("settings.clip.clearConfirm"), "Rockshot", MessageBoxButton.OKCancel, MessageBoxImage.Warning) == MessageBoxResult.OK)
+            {
                 services.Library.ClearAll();
+                storageInfo.Text = FormatStorageBytes(services.Library.Payloads.DiskUsageBytes());
+            }
         };
         p.Children.Add(clear);
         return p;
     }
+
+    private static List<string> ParseAppList(string raw) =>
+        raw.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Select(s => s.ToLowerInvariant())
+            .Distinct()
+            .ToList();
+
+    private static string FormatMegabytes(int mb) =>
+        mb >= 1024 && mb % 1024 == 0
+            ? string.Format(L10n.T("settings.clip.gb"), mb / 1024)
+            : string.Format(L10n.T("settings.clip.mb"), mb);
+
+    private static string FormatStorageBytes(long bytes) => bytes switch
+    {
+        < 1024 => $"{bytes} B",
+        < 1024 * 1024 => $"{bytes / 1024.0:F1} KB",
+        < 1024L * 1024 * 1024 => $"{bytes / (1024.0 * 1024.0):F1} MB",
+        _ => $"{bytes / (1024.0 * 1024.0 * 1024.0):F2} GB",
+    };
 
     private FrameworkElement BuildShortcuts()
     {

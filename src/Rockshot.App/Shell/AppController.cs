@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 依赖 Shell/AppServices、Shell/TrayIcon、Capture/*、QuickAccess/*、Pin/PinWindow、Annotate/AnnotateWindow、Clipboard/ClipboardPanel、Ocr/OcrService、Settings/SettingsWindow、Updates/UpdateService
+ * [INPUT]: 依赖 Shell/AppServices、Shell/TrayIcon、Capture/*、QuickAccess/*、Pin/PinWindow、Annotate/AnnotateWindow、Clipboard/ClipboardPanel、Clipboard/PasteQueueService、Ocr/OcrService、Settings/SettingsWindow、Updates/UpdateService
  * [OUTPUT]: AppController（Start、Run 快捷键与托盘命令、Open 执行 rockshot:// 链接、识别文字（表格/代码/文字分流）、翻译、IQuickAccessActions 实现、HandleExternalArgs）
  * [POS]: 应用的总调度。快捷键、托盘、第二实例传来的参数都汇到这里，再分派给截图、面板、标注、设置。
  *        这里只编排，不画界面、不读写数据库。
@@ -37,6 +37,7 @@ internal sealed class AppController : IQuickAccessActions
     public QuickAccessManager QuickAccess { get; }
     public ClipboardPanel Panel { get; }
     public RecordingController Recording { get; }
+    public PasteQueueService PasteQueue { get; }
 
     public AppController(AppServices services)
     {
@@ -46,9 +47,12 @@ internal sealed class AppController : IQuickAccessActions
         PostCapture = new PostCaptureHandler(config, services.Paths, services.Library);
         QuickAccess = new QuickAccessManager(config, this);
         Recording = new RecordingController(services, Capture, (title, body, click) => tray?.Notify(title, body, click));
+        PasteQueue = new PasteQueueService(services.Library, services);
         Panel = new ClipboardPanel(services.Library)
         {
             OpenSettings = () => SettingsWindow.ShowSingle(services),
+            EnqueuePaste = PasteQueue.Enqueue,
+            Toast = text => tray?.Notify("Rockshot", text),
             // 剪贴图片的载荷不能被覆盖：以无路径方式打开，保存走另存为
             OpenEditor = (path, item) =>
             {
@@ -82,6 +86,8 @@ internal sealed class AppController : IQuickAccessActions
     {
         tray = new TrayIcon(() => services.Config);
         tray.Command += cmd => _ = RunAsync(cmd);
+        services.ClipboardMonitor.PauseStateChanged += () =>
+            tray.SetClipboardPaused(services.ClipboardMonitor.Paused, services.ClipboardMonitor.RemainingPauseMinutes);
         var conflicts = services.Hotkeys.Apply(services.Config.Shortcuts);
         services.ClipboardMonitor.Start();
         services.Library.Prune();
@@ -202,10 +208,15 @@ internal sealed class AppController : IQuickAccessActions
         {
             case TrayCommand.TogglePauseClipboard:
                 services.ClipboardMonitor.Paused = !services.ClipboardMonitor.Paused;
-                tray?.SetClipboardPaused(services.ClipboardMonitor.Paused);
+                break;
+            case TrayCommand.PauseClipboard30m:
+                services.ClipboardMonitor.PauseFor(ClipboardMonitor.TimedPauseDuration);
                 break;
             case TrayCommand.IgnoreNextCopy:
                 services.ClipboardMonitor.IgnoreNext();
+                break;
+            case TrayCommand.CollectPasteStack:
+                PasteQueue.StartCollecting();
                 break;
             case TrayCommand.OpenComposer:
                 ComposerWindow.Open(ComposerMode.Stitch, []);

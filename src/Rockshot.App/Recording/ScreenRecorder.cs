@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 依赖 Capture/ScreenGrabber.GrabRegion、Recording/Mp4Writer、Recording/AudioMixer、
  *          Rockshot.Core.Media（GifEncoder、FrameScaler、RecordingMath）、Rockshot.Core.Config.RecordingSection
- * [OUTPUT]: RecordingClock（可暂停计时）、ScreenRecorder（Start、Pause、Resume、StopAsync → 输出文件）
+ * [OUTPUT]: RecordingClock（可暂停计时）、ScreenRecorder（Start、Pause、Resume、StopAsync → 输出文件、MicLevel 麦克风电平回调）
  * [POS]: 录屏引擎，不含界面。后台线程按帧率抓区域画面，送给 MP4 编码器或 GIF 编码器。
  *        暂停时时钟停走、不抓帧、音频丢弃，成片里没有暂停的那段。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -40,6 +40,8 @@ internal sealed class ScreenRecorder
 
     public TimeSpan Elapsed => clock.Elapsed;
     public bool IsPaused { get; private set; }
+    /// <summary>麦克风电平（dBFS），音频线程回调；Start 之前设置。</summary>
+    public Action<float>? MicLevel { get; set; }
     public string OutputPath => path;
 
     /// <param name="region">物理像素；MP4 时宽高会向下取偶数。</param>
@@ -55,7 +57,7 @@ internal sealed class ScreenRecorder
     {
         if (options.Output == RecordingOutput.Video)
         {
-            audio = new AudioMixer(options.SystemAudio, options.Microphone);
+            audio = new AudioMixer(options.SystemAudio, options.Microphone) { MicLevel = MicLevel };
             mp4 = new Mp4Writer(path, region.Width, region.Height, options.Fps, options.Quality, audio, clock);
             encodeTask = Task.Run(mp4.RunAsync);
             audio.Start();

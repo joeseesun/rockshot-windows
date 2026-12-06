@@ -24,7 +24,7 @@ public sealed class LibraryStore : IDisposable
     {
         db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = databaseFile, Pooling = false }.ToString());
         db.Open();
-        Exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;");
+        Exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY; PRAGMA busy_timeout=3000;");
         Migrate();
     }
 
@@ -129,7 +129,9 @@ public sealed class LibraryStore : IDisposable
     {
         lock (gate)
         {
+            using var tx = db.BeginTransaction();
             foreach (var id in ids) Exec("DELETE FROM clipRecord WHERE id=$id", ("$id", id.ToString()));
+            tx.Commit();
             Notify();
         }
     }
@@ -146,8 +148,26 @@ public sealed class LibraryStore : IDisposable
         }
     }
 
-    /// <summary>按条数与天数清理，收藏永不清理。返回被删的 id。</summary>
-    public IReadOnlyList<Guid> PruneClips(int maxCount, int retentionDays, DateTimeOffset now)
+    /// <summary>仅清理未收藏的外部图片记录，保留全部文本、链接、代码、收藏与截图历史。</summary>
+    public IReadOnlyList<Guid> ClearImageClips(bool keepFavorites = true)
+    {
+        lock (gate)
+        {
+            var where = keepFavorites ? "WHERE kind = 'image' AND isFavorite = 0" : "WHERE kind = 'image'";
+            var ids = QueryClips(where).Select(r => r.Id).ToList();
+            if (ids.Count == 0) return ids;
+            Exec($"DELETE FROM clipRecord {where}");
+            Notify();
+            return ids;
+        }
+    }
+
+    /// <summary>按条数、天数与磁盘总配额清理，收藏永不清理。返回被删的 id。</summary>
+    public IReadOnlyList<Guid> PruneClips(int maxCount, int retentionDays, DateTimeOffset now) =>
+        PruneClips(maxCount, retentionDays, maxStorageBytes: 0, now);
+
+    /// <summary>按条数、天数与磁盘总配额（字节，0 表示不限）清理，收藏永不清理。返回被删的 id。</summary>
+    public IReadOnlyList<Guid> PruneClips(int maxCount, int retentionDays, long maxStorageBytes, DateTimeOffset now)
     {
         lock (gate)
         {
@@ -160,8 +180,23 @@ public sealed class LibraryStore : IDisposable
             }
             if (maxCount > 0)
                 foreach (var r in candidates.Skip(maxCount)) victims.Add(r.Id);
-            foreach (var id in victims) Exec("DELETE FROM clipRecord WHERE id=$id", ("$id", id.ToString()));
-            if (victims.Count > 0) Notify();
+            if (maxStorageBytes > 0)
+            {
+                long accumulated = 0;
+                foreach (var r in candidates.Where(r => !victims.Contains(r.Id)))
+                {
+                    var size = Math.Max(0L, r.ByteSize);
+                    if (accumulated + size > maxStorageBytes) victims.Add(r.Id);
+                    else accumulated += size;
+                }
+            }
+            if (victims.Count > 0)
+            {
+                using var tx = db.BeginTransaction();
+                foreach (var id in victims) Exec("DELETE FROM clipRecord WHERE id=$id", ("$id", id.ToString()));
+                tx.Commit();
+                Notify();
+            }
             return victims.ToList();
         }
     }
@@ -198,12 +233,14 @@ public sealed class LibraryStore : IDisposable
     {
         lock (gate)
         {
+            using var tx = db.BeginTransaction();
             foreach (var id in ids)
             {
                 Exec("DELETE FROM captureHistory WHERE id=$id", ("$id", id.ToString()));
                 Exec("DELETE FROM captureFavorite WHERE captureID=$id", ("$id", id.ToString()));
                 Exec("DELETE FROM captureText WHERE captureID=$id", ("$id", id.ToString()));
             }
+            tx.Commit();
             Notify();
         }
     }
@@ -251,12 +288,17 @@ public sealed class LibraryStore : IDisposable
                 foreach (var c in candidates.Where(c => c.CapturedAt < now.AddDays(-retentionDays))) victims[c.Id] = c;
             if (maxCount > 0)
                 foreach (var c in candidates.Skip(maxCount)) victims[c.Id] = c;
-            foreach (var id in victims.Keys)
+            if (victims.Count > 0)
             {
-                Exec("DELETE FROM captureHistory WHERE id=$id", ("$id", id.ToString()));
-                Exec("DELETE FROM captureText WHERE captureID=$id", ("$id", id.ToString()));
+                using var tx = db.BeginTransaction();
+                foreach (var id in victims.Keys)
+                {
+                    Exec("DELETE FROM captureHistory WHERE id=$id", ("$id", id.ToString()));
+                    Exec("DELETE FROM captureText WHERE captureID=$id", ("$id", id.ToString()));
+                }
+                tx.Commit();
+                Notify();
             }
-            if (victims.Count > 0) Notify();
             return victims.Values.ToList();
         }
     }

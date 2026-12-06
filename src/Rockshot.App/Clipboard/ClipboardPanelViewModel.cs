@@ -1,8 +1,8 @@
 /**
  * [INPUT]: 依赖 Clipboard/ClipLibrary、Rockshot.Core.Clips（FeedBuilder、FeedCategories、ClipColorParser）、Capture/ImageCodec、Theme/Glyphs、Infrastructure/L10n
- * [OUTPUT]: ClipboardPanelViewModel（侧栏分类与计数、按天分组的条目、搜索、选中项详情）、FeedRow、SidebarRow
+ * [OUTPUT]: ClipboardPanelViewModel（侧栏分类与计数、按天分组的条目、智能搜索与斜杠建议、选中项详情）、FeedRow、SidebarRow
  * [POS]: 剪贴板面板的状态层。数据变化时为每条缓存分类集合（FeedCategories.Memberships），
- *        计数与过滤只做集合查找；搜索 120ms 防抖。缩略图在后台解码，不阻塞界面线程。
+ *        计数与过滤只做集合查找；搜索 120ms 防抖，斜杠建议即时更新（规则在 Core ClipSmartQuery）。缩略图在后台解码，不阻塞界面线程。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 using System.Collections.ObjectModel;
@@ -166,10 +166,32 @@ internal sealed class ClipboardPanelViewModel : Observable
         set
         {
             if (!Set(ref search, value)) return;
+            Suggestions = ClipSmartQuery.SlashSuggestions(value);
             searchDebounce.Stop();
             searchDebounce.Start();
         }
     }
+
+    private IReadOnlyList<string> suggestions = [];
+
+    /// <summary>搜索框最后一个词以 / 开头时的斜杠令牌建议（/shot /code …），点一下或按 Tab 补全。</summary>
+    public IReadOnlyList<string> Suggestions
+    {
+        get => suggestions;
+        private set
+        {
+            if (suggestions.SequenceEqual(value)) return;
+            suggestions = value;
+            Raise();
+            Raise(nameof(HasSuggestions));
+        }
+    }
+
+    public bool HasSuggestions => suggestions.Count > 0;
+
+    public void ApplySuggestion(string token) => Search = ClipSmartQuery.ApplySuggestion(token, search);
+
+    public void DismissSuggestions() => Suggestions = [];
 
     public SidebarRow? SelectedSidebar
     {
@@ -264,6 +286,7 @@ internal sealed class ClipboardPanelViewModel : Observable
     {
         search = "";
         Raise(nameof(Search));
+        Suggestions = [];
         selectedSidebar = Sidebar.First(r => r.Category == FeedCategory.All);
         Raise(nameof(SelectedSidebar));
     }
@@ -325,9 +348,16 @@ internal sealed class ClipboardPanelViewModel : Observable
         {
             row.Index = index++;
             Rows.Add(row);
-            LoadThumbnail(row);
+            if (row.Index <= 48) LoadThumbnail(row);
         }
         Selected = Rows.FirstOrDefault(r => r.Item.Id == keep) ?? Rows.FirstOrDefault();
+    }
+
+    public void TrimIdleCache()
+    {
+        if (thumbnailCache.Count <= 32) return;
+        thumbnailCache.Clear();
+        foreach (var row in allRows) row.Thumbnail = null;
     }
 
     private void LoadThumbnail(FeedRow row)
@@ -340,7 +370,8 @@ internal sealed class ClipboardPanelViewModel : Observable
         }
         Task.Run(() => ImageCodec.LoadThumbnail(path, 160)).ContinueWith(t =>
         {
-            if (t.Result is not { } bmp) return;
+            if (!t.IsCompletedSuccessfully || t.Result is not { } bmp) return;
+            if (thumbnailCache.Count >= 128) thumbnailCache.Clear();
             thumbnailCache[path] = bmp;
             row.Thumbnail = bmp;
         }, TaskScheduler.FromCurrentSynchronizationContext());

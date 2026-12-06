@@ -1,8 +1,11 @@
 /**
- * [INPUT]: 依赖 Capture/ImageCodec、Clipboard/ClipboardWriter、Infrastructure/L10n 与 Native
- * [OUTPUT]: PinWindow（Open 把图片钉在屏幕上）
- * [POS]: 钉图：置顶、无边框，可拖动、滚轮缩放、Ctrl+滚轮调透明度、双击或 Esc 关闭。
- *        截图后钉图时放回原来的屏幕位置，按物理像素 1:1 显示。
+ * [INPUT]: 依赖 Rockshot.Core.Pin（PinOpacity、PinGhostSession、PinGhostMetrics、PinLoupe、PinScrollZoom、PinEdgeLayout、PinKeys、PinHud）、
+ *          Pin/PinChrome（网格、HUD、解锁药丸）、Pin/PinEdgeTab、Capture/ScreenGrabber 的 Monitors、Ocr/OcrService、Clipboard/ClipboardWriter、Infrastructure/L10n 与 Native
+ * [OUTPUT]: PinWindow（Open 把图片钉在屏幕上；超级钉图命令 Perform）
+ * [POS]: 钉图：置顶、无边框，左键拖动窗口、双击或 Esc 关闭。截图后钉图时放回原位，按物理像素 1:1 显示。
+ *        滚轮缩放：窗口先随之变大，顶到工作区 90% 后改为窗口内放大（锚在光标处），中键拖动平移；≥300% 最近邻并叠像素网格。
+ *        T 穿透临摹（半透明、点击落到下层，右上角热区或按住 Alt 可解锁）、[ ] 与 Ctrl+滚轮调透明度、
+ *        E 或拖到屏幕边缘折叠成细条、O 识别文字并复制。数值全部来自 Core PinRules，与 macOS 超级钉图一致。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 using System.Windows;
@@ -12,21 +15,45 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using Rockshot.App.Capture;
 using Rockshot.App.Clipboard;
 using Rockshot.App.Infrastructure;
+using Rockshot.App.Ocr;
+using Rockshot.Core.Pin;
 
 namespace Rockshot.App.Pin;
 
 internal sealed class PinWindow : Window
 {
+    private const double Inset = 10;
+    /// <summary>拖动位移不到这个距离不算移动，贴边单击不会误触发折叠。</summary>
+    private const double DragThreshold = 4;
+
     private readonly BitmapSource image;
     private readonly Int32Rect? screenRect;
+    private readonly Canvas viewport = new() { ClipToBounds = true };
+    private readonly Image img;
+    private readonly PixelGridLayer grid = new();
+    private readonly PinHudPill hud = new();
+    private readonly PinUnlockPill unlock;
+    private readonly DispatcherTimer ghostTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
+    private PinGhostSession ghost;
     private double zoom = 1;
     private double baseWidth;
     private double baseHeight;
+    private Point offset;
+    private Point? panFrom;
+    private IntPtr hwnd;
 
     /// <summary>需要用标注打开时回调（由 AppController 注入）。</summary>
     public static Action<BitmapSource>? OpenInEditor { get; set; }
+
+    public double Zoom => zoom;
+    public bool IsGhost => ghost.IsActive;
+    public bool IsGridVisible => grid.IsGridVisible;
+    public PinEdgeTab? EdgeTab { get; private set; }
+    public string HudText => hud.Text;
 
     private PinWindow(BitmapSource image, Int32Rect? screenRect)
     {
@@ -40,29 +67,58 @@ internal sealed class PinWindow : Window
         ResizeMode = ResizeMode.NoResize;
         Title = "Rockshot Pin";
 
-        var img = new Image { Source = image, Stretch = Stretch.Fill };
+        img = new Image { Source = image, Stretch = Stretch.Fill };
         RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+        viewport.Children.Add(img);
+        unlock = new PinUnlockPill(() => Perform(PinKey.ToggleGhost));
+        var stage = new Grid();
+        stage.Children.Add(viewport);
+        stage.Children.Add(grid);
+        stage.Children.Add(hud);
+        stage.Children.Add(unlock);
         Content = new Border
         {
-            Margin = new Thickness(10),
+            Margin = new Thickness(Inset),
             BorderBrush = new SolidColorBrush(Color.FromArgb(0x50, 0x80, 0x80, 0x80)),
             BorderThickness = new Thickness(1),
             Effect = new DropShadowEffect { BlurRadius = 14, ShadowDepth = 2, Opacity = 0.35, Direction = 270 },
-            Child = img,
+            Child = stage,
         };
 
-        SourceInitialized += (_, _) => Native.SetToolWindow(new WindowInteropHelper(this).Handle, noActivate: false);
-        Loaded += (_, _) => PlaceInitially();
-        MouseLeftButtonDown += (_, e) =>
+        SourceInitialized += (_, _) =>
         {
-            if (e.ClickCount == 2) Close();
-            else DragMove();
+            hwnd = new WindowInteropHelper(this).Handle;
+            Native.SetToolWindow(hwnd, noActivate: false);
+        };
+        Loaded += (_, _) => PlaceInitially();
+        MouseLeftButtonDown += OnLeftDown;
+        MouseDown += (_, e) =>
+        {
+            if (e.ChangedButton != MouseButton.Middle) return;
+            panFrom = e.GetPosition(viewport);
+            CaptureMouse();
+        };
+        MouseMove += (_, e) =>
+        {
+            if (panFrom is not { } from) return;
+            var p = e.GetPosition(viewport);
+            offset = new Point(offset.X + p.X - from.X, offset.Y + p.Y - from.Y);
+            panFrom = p;
+            Layout();
+        };
+        MouseUp += (_, e) =>
+        {
+            if (e.ChangedButton != MouseButton.Middle) return;
+            panFrom = null;
+            ReleaseMouseCapture();
         };
         MouseWheel += OnWheel;
-        KeyDown += (_, e) =>
+        KeyDown += OnKey;
+        ghostTimer.Tick += (_, _) => UpdateGhostHitTest();
+        Closed += (_, _) =>
         {
-            if (e.Key == Key.Escape) Close();
-            if (e.Key == Key.C && Keyboard.Modifiers == ModifierKeys.Control) ClipboardWriter.WriteImage(image, null, ingest: true);
+            ghostTimer.Stop();
+            EdgeTab?.Close();
         };
         ContextMenu = BuildMenu();
     }
@@ -75,48 +131,243 @@ internal sealed class PinWindow : Window
         return w;
     }
 
+    // ============================================================
+    // MARK: - Geometry
+    // ============================================================
+
+    private double Scale => VisualTreeHelper.GetDpi(this).DpiScaleX;
+
     private void PlaceInitially()
     {
         var dpi = VisualTreeHelper.GetDpi(this);
         baseWidth = image.PixelWidth / dpi.DpiScaleX;
         baseHeight = image.PixelHeight / dpi.DpiScaleY;
+        var area = WorkArea();
         // 太大的图先缩到工作区的 80%
-        var area = SystemParameters.WorkArea;
-        var fit = Math.Min(1, Math.Min(area.Width * 0.8 / baseWidth, area.Height * 0.8 / baseHeight));
-        zoom = fit;
+        zoom = Math.Min(1, Math.Min(area.Width * 0.8 / baseWidth, area.Height * 0.8 / baseHeight));
         ApplySize();
-        if (screenRect is { } r && fit >= 1)
+        if (screenRect is { } r && zoom >= 1)
         {
-            Left = r.X / dpi.DpiScaleX - 10;
-            Top = r.Y / dpi.DpiScaleY - 10;
+            Left = r.X / dpi.DpiScaleX - Inset;
+            Top = r.Y / dpi.DpiScaleY - Inset;
         }
         else
         {
-            Left = area.Left + (area.Width - Width) / 2;
-            Top = area.Top + (area.Height - Height) / 2;
+            Left = area.X + (area.Width - Width) / 2;
+            Top = area.Y + (area.Height - Height) / 2;
         }
     }
 
+    /// <summary>窗口所在显示器（没有句柄时取光标所在）的可见区，设备无关像素。</summary>
+    private PinRect WorkArea() => Dips(MonitorHere().WorkArea);
+
+    private MonitorInfo MonitorHere()
+    {
+        if (hwnd == IntPtr.Zero || !IsVisible) return Monitors.AtCursor();
+        var s = Scale;
+        int cx = (int)((Left + Width / 2) * s), cy = (int)((Top + Height / 2) * s);
+        return Monitors.All().FirstOrDefault(m => Monitors.Contains(m.Bounds, cx, cy)) ?? Monitors.AtCursor();
+    }
+
+    private PinRect Dips(Int32Rect r)
+    {
+        var s = Scale;
+        return new PinRect(r.X / s, r.Y / s, r.Width / s, r.Height / s);
+    }
+
+    /// <summary>窗口随缩放变大，最多占工作区 90%；更大的倍率在窗口内放大。</summary>
     private void ApplySize()
     {
-        Width = baseWidth * zoom + 20;
-        Height = baseHeight * zoom + 20;
+        var area = WorkArea();
+        var w = Math.Max(48, Math.Min(baseWidth * zoom, area.Width * 0.9));
+        var h = Math.Max(32, Math.Min(baseHeight * zoom, area.Height * 0.9));
+        Width = w + 2 * Inset;
+        Height = h + 2 * Inset;
+        Layout();
+    }
+
+    private Size ViewportSize => new(Width - 2 * Inset - 2, Height - 2 * Inset - 2);
+
+    /// <summary>放图像、夹住平移量、切换插值与网格。</summary>
+    private void Layout()
+    {
+        var view = ViewportSize;
+        double cw = baseWidth * zoom, ch = baseHeight * zoom;
+        offset = new Point(
+            cw <= view.Width ? (view.Width - cw) / 2 : Math.Clamp(offset.X, view.Width - cw, 0),
+            ch <= view.Height ? (view.Height - ch) / 2 : Math.Clamp(offset.Y, view.Height - ch, 0));
+        img.Width = cw;
+        img.Height = ch;
+        Canvas.SetLeft(img, offset.X);
+        Canvas.SetTop(img, offset.Y);
+        RenderOptions.SetBitmapScalingMode(img, PinLoupe.IsPixelMode(zoom) ? BitmapScalingMode.NearestNeighbor : BitmapScalingMode.HighQuality);
+        // 网格按屏幕点数判断：一个图像像素至少占 5 个设备无关像素才画
+        var cell = PinLoupe.CellSize(cw, image.PixelWidth);
+        grid.Update(new Rect(offset.X, offset.Y, cw, ch), image.PixelWidth, image.PixelHeight, PinLoupe.ShowsGrid(zoom, cell));
     }
 
     private void OnWheel(object sender, MouseWheelEventArgs e)
     {
         if (Keyboard.Modifiers == ModifierKeys.Control)
         {
-            Opacity = Math.Clamp(Opacity + (e.Delta > 0 ? 0.1 : -0.1), 0.2, 1);
+            SetOpacity(PinOpacity.Adjust(Opacity, e.Delta > 0 ? PinOpacity.Step : -PinOpacity.Step));
             return;
         }
-        var oldW = Width;
-        var oldH = Height;
-        zoom = Math.Clamp(zoom * (e.Delta > 0 ? 1.1 : 1 / 1.1), 0.1, 5);
-        ApplySize();
-        // 以窗口中心缩放
+        ZoomAt(PinScrollZoom.Apply(zoom, e.Delta), e.GetPosition(viewport));
+    }
+
+    /// <summary>以视口内 anchor 点为锚缩放：锚点下的图像像素缩放后仍在光标下。</summary>
+    public void ZoomAt(double next, Point? anchor = null)
+    {
+        if (baseWidth <= 0 || next == zoom) return;
+        var view = ViewportSize;
+        var a = anchor ?? new Point(view.Width / 2, view.Height / 2);
+        var u = new Point((a.X - offset.X) / zoom, (a.Y - offset.Y) / zoom);
+        var screenAnchor = new Point(Left + Inset + 1 + a.X, Top + Inset + 1 + a.Y);
+        double oldW = Width, oldH = Height;
+        zoom = next;
+        Width = Math.Max(48, Math.Min(baseWidth * zoom, WorkArea().Width * 0.9)) + 2 * Inset;
+        Height = Math.Max(32, Math.Min(baseHeight * zoom, WorkArea().Height * 0.9)) + 2 * Inset;
         Left -= (Width - oldW) / 2;
         Top -= (Height - oldH) / 2;
+        var local = new Point(screenAnchor.X - Left - Inset - 1, screenAnchor.Y - Top - Inset - 1);
+        offset = new Point(local.X - u.X * zoom, local.Y - u.Y * zoom);
+        Layout();
+        hud.Show(new PinHud(PinHudKind.Zoom, (int)Math.Round(zoom * 100), PinLoupe.IsPixelMode(zoom)));
+    }
+
+    // ============================================================
+    // MARK: - Commands
+    // ============================================================
+
+    private void OnKey(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape) { Close(); return; }
+        if (e.Key == Key.C && Keyboard.Modifiers == ModifierKeys.Control) { ClipboardWriter.WriteImage(image, null, ingest: true); return; }
+        var mods = Keyboard.Modifiers;
+        if (PinKeys.Resolve(e.Key.ToString(), mods.HasFlag(ModifierKeys.Control), mods.HasFlag(ModifierKeys.Alt)) is { } key)
+        {
+            Perform(key);
+            e.Handled = true;
+        }
+    }
+
+    public void Perform(PinKey key)
+    {
+        switch (key)
+        {
+            case PinKey.ToggleGhost: SetGhost(!ghost.IsActive); break;
+            case PinKey.OpacityDown: SetOpacity(PinOpacity.Adjust(Opacity, -PinOpacity.Step)); break;
+            case PinKey.OpacityUp: SetOpacity(PinOpacity.Adjust(Opacity, PinOpacity.Step)); break;
+            case PinKey.Collapse: Collapse(PinEdgeLayout.NearestEdge(ImageFrame(), WorkArea())); break;
+            case PinKey.RecognizeText: _ = RecognizeTextAsync(); break;
+        }
+    }
+
+    private void SetOpacity(double value)
+    {
+        Opacity = PinOpacity.Clamp(value);
+        hud.Show(new PinHud(PinHudKind.Opacity, PinOpacity.Percent(Opacity), ghost.IsActive));
+    }
+
+    private void SetGhost(bool on)
+    {
+        if (on == ghost.IsActive) return;
+        if (on)
+        {
+            Opacity = ghost.Enter(Opacity);
+            unlock.Visibility = Visibility.Visible;
+            ghostTimer.Start();
+            UpdateGhostHitTest();
+        }
+        else
+        {
+            Opacity = ghost.Exit(Opacity);
+            unlock.Visibility = Visibility.Collapsed;
+            ghostTimer.Stop();
+            if (hwnd != IntPtr.Zero) Native.SetInputTransparent(hwnd, false);
+        }
+        hud.Show(new PinHud(PinHudKind.Opacity, PinOpacity.Percent(Opacity), ghost.IsActive));
+    }
+
+    /// <summary>穿透时窗口收不到鼠标，所以轮询指针：在右上角热区里或按住 Alt 时临时不穿透，药丸才点得到。</summary>
+    private void UpdateGhostHitTest()
+    {
+        if (!ghost.IsActive || hwnd == IntPtr.Zero || !Native.GetCursorPos(out var pt)) return;
+        var local = PointFromScreen(new Point(pt.X, pt.Y));
+        var zone = PinGhostMetrics.HotZone(new PinRect(Inset, Inset, Width - 2 * Inset, Height - 2 * Inset));
+        var interactive = zone.Contains(local.X, local.Y) || (Native.GetAsyncKeyState(Native.VK_MENU) & 0x8000) != 0;
+        Native.SetInputTransparent(hwnd, !interactive);
+    }
+
+    private async Task RecognizeTextAsync()
+    {
+        hud.Show(new PinHud(PinHudKind.Recognizing));
+        var text = "";
+        try
+        {
+            if (OcrService.IsAvailable) text = (await OcrService.RecognizeAsync(image)).Trim();
+        }
+        catch (Exception e)
+        {
+            Log.Warn($"Pin OCR failed: {e.Message}");
+        }
+        if (text.Length == 0)
+        {
+            hud.Show(new PinHud(PinHudKind.NoText));
+            return;
+        }
+        ClipboardWriter.WriteText(text, ingest: true);
+        hud.Show(new PinHud(PinHudKind.CopiedText, text.Split('\n').Length));
+    }
+
+    // ============================================================
+    // MARK: - Edge collapse
+    // ============================================================
+
+    /// <summary>图像（不含阴影边距）在屏幕上的框，设备无关像素。</summary>
+    private PinRect ImageFrame() => new(Left + Inset, Top + Inset, Width - 2 * Inset, Height - 2 * Inset);
+
+    private void OnLeftDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ClickCount == 2) { Close(); return; }
+        double x = Left, y = Top;
+        DragMove();
+        if (Math.Abs(Left - x) + Math.Abs(Top - y) < DragThreshold) return;
+        var monitor = MonitorHere();
+        var others = Monitors.All().Where(m => m.Handle != monitor.Handle).Select(m => Dips(m.Bounds)).ToList();
+        (double X, double Y)? pointer = Native.GetCursorPos(out var pt) ? (pt.X / Scale, pt.Y / Scale) : null;
+        if (PinEdgeLayout.CollapseEdge(ImageFrame(), Dips(monitor.Bounds), Dips(monitor.WorkArea), others, pointer) is { } edge)
+            Collapse(edge);
+    }
+
+    public void Collapse(PinEdge edge)
+    {
+        if (EdgeTab is not null) return;
+        SetGhost(false);
+        var monitor = MonitorHere();
+        var pin = ImageFrame();
+        var visible = Dips(monitor.WorkArea);
+        EdgeTab = new PinEdgeTab(edge, image, pin, Dips(monitor.Bounds), visible, () => RestoreFromEdge(pin, edge, visible));
+        Hide();
+        EdgeTab.Show();
+    }
+
+    private void RestoreFromEdge(PinRect pin, PinEdge edge, PinRect visible)
+    {
+        EdgeTab = null;
+        var frame = PinEdgeLayout.RestoredFrame(pin, edge, visible);
+        Left = frame.X - Inset;
+        Top = frame.Y - Inset;
+        Show();
+        Activate();
+    }
+
+    /// <summary>自检用：模拟点击折叠条。</summary>
+    public void RestoreForTest()
+    {
+        if (EdgeTab is not { } tab) return;
+        tab.RaiseRestore();
     }
 
     private ContextMenu BuildMenu()
@@ -129,10 +380,14 @@ internal sealed class PinWindow : Window
             menu.Items.Add(item);
         }
         Add("pin.copy", () => ClipboardWriter.WriteImage(image, null, ingest: true));
+        Add("pin.ocr", () => Perform(PinKey.RecognizeText));
         Add("pin.edit", () => { OpenInEditor?.Invoke(image); Close(); });
-        Add("pin.resetZoom", () => { zoom = 1; ApplySize(); });
-        Add("pin.opacity100", () => Opacity = 1);
-        Add("pin.opacity50", () => Opacity = 0.5);
+        menu.Items.Add(new Separator());
+        Add("pin.ghost", () => Perform(PinKey.ToggleGhost));
+        Add("pin.collapse", () => Perform(PinKey.Collapse));
+        Add("pin.resetZoom", () => ZoomAt(1));
+        Add("pin.opacity100", () => SetOpacity(1));
+        Add("pin.opacity50", () => SetOpacity(0.5));
         menu.Items.Add(new Separator());
         Add("pin.close", Close);
         return menu;

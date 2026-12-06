@@ -6,6 +6,7 @@
  *        保存时只改写已知键，用户手写的其他段（如 macOS 专有键）不丢。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
+using Rockshot.Core.Clips;
 using Rockshot.Core.Input;
 using Tomlyn;
 using Tomlyn.Model;
@@ -114,6 +115,8 @@ public sealed class ConfigStore
         r.Bool("recording", "capture_system_audio", v => c.Recording.SystemAudio = v);
         r.Bool("recording", "capture_microphone", v => c.Recording.Microphone = v);
         r.Bool("recording", "show_cursor", v => c.Recording.ShowCursor = v);
+        r.Int("recording", "countdown_seconds", v => c.Recording.CountdownSeconds = v, 0, 10);
+        r.Bool("recording", "hide_desktop_icons", v => c.Recording.HideDesktopIcons = v);
 
         r.String("capture.translate", "target_language", v => c.Translate.TargetLanguage = v);
         r.String("capture.translate", "selected_engine", v => c.Translate.SelectedEngine = v);
@@ -138,12 +141,30 @@ public sealed class ConfigStore
         r.Int("history", "max_count", v => c.History.MaxCount = v, 0, 100000);
 
         r.Bool("clipboard", "enabled", v => c.Clipboard.Enabled = v);
+        r.String("clipboard", "capture_mode", v => c.Clipboard.CaptureMode = v switch
+        {
+            "light" => ClipboardCaptureMode.Light,
+            "collectOnly" => ClipboardCaptureMode.CollectOnly,
+            _ => ClipboardCaptureMode.All,
+        }, "all", "light", "collectOnly");
+        r.Bool("clipboard", "capture_text", v => c.Clipboard.CaptureText = v);
+        r.Bool("clipboard", "capture_images", v => c.Clipboard.CaptureImages = v);
+        r.Bool("clipboard", "capture_files", v => c.Clipboard.CaptureFiles = v);
+        r.Int("clipboard", "max_item_mb", v => c.Clipboard.MaxItemMb = v, 0, 1024);
+        r.Int("clipboard", "max_storage_mb", v => c.Clipboard.MaxStorageMb = v, 0, 102400);
+        r.Bool("clipboard", "ignore_small_images", v => c.Clipboard.IgnoreSmallImages = v);
+        r.Bool("clipboard", "strip_companion_images", v => c.Clipboard.StripCompanionImages = v);
+        r.String("clipboard", "app_filter_mode", v => c.Clipboard.AppFilterMode =
+            v == "include" ? ClipboardAppFilterMode.Include : ClipboardAppFilterMode.Exclude, "exclude", "include");
         r.Int("clipboard", "max_count", v => c.Clipboard.MaxCount = v, 0, 100000);
         r.Int("clipboard", "retention_days", v => c.Clipboard.RetentionDays = v, 0, 3650);
         r.Bool("clipboard", "paste_on_select", v => c.Clipboard.PasteOnSelect = v);
         r.Bool("clipboard", "recognize_image_text", v => c.Clipboard.RecognizeImageText = v);
         r.Bool("clipboard", "include_captures", v => c.Clipboard.IncludeCaptures = v);
-        r.StringList("clipboard", "excluded_apps", v => c.Clipboard.ExcludedApps = v.Select(s => s.ToLowerInvariant()).ToList());
+        r.String("clipboard", "paste_queue_order", v => c.Clipboard.PasteQueueOrder = v == "lifo" ? PasteQueueOrder.Lifo : PasteQueueOrder.Fifo, "fifo", "lifo");
+        r.StringList("clipboard", "excluded_apps", v => c.Clipboard.ExcludedApps = v.Select(s => s.ToLowerInvariant()).Distinct().ToList());
+        r.StringList("clipboard", "allowed_apps", v => c.Clipboard.AllowedApps = v.Select(s => s.ToLowerInvariant()).Distinct().ToList());
+        r.StringList("clipboard", "image_excluded_apps", v => c.Clipboard.ImageExcludedApps = v.Select(s => s.ToLowerInvariant()).Distinct().ToList());
 
         foreach (var action in Enum.GetValues<ShortcutAction>())
         {
@@ -182,6 +203,8 @@ public sealed class ConfigStore
         Set(doc, "recording", "capture_system_audio", c.Recording.SystemAudio);
         Set(doc, "recording", "capture_microphone", c.Recording.Microphone);
         Set(doc, "recording", "show_cursor", c.Recording.ShowCursor);
+        Set(doc, "recording", "countdown_seconds", (long)c.Recording.CountdownSeconds);
+        Set(doc, "recording", "hide_desktop_icons", c.Recording.HideDesktopIcons);
 
         Set(doc, "capture.translate", "target_language", c.Translate.TargetLanguage);
         Set(doc, "capture.translate", "selected_engine", c.Translate.SelectedEngine);
@@ -206,17 +229,39 @@ public sealed class ConfigStore
         Set(doc, "history", "max_count", (long)c.History.MaxCount);
 
         Set(doc, "clipboard", "enabled", c.Clipboard.Enabled);
+        Set(doc, "clipboard", "capture_mode", c.Clipboard.CaptureMode switch
+        {
+            ClipboardCaptureMode.Light => "light",
+            ClipboardCaptureMode.CollectOnly => "collectOnly",
+            _ => "all",
+        });
+        Set(doc, "clipboard", "capture_text", c.Clipboard.CaptureText);
+        Set(doc, "clipboard", "capture_images", c.Clipboard.CaptureImages);
+        Set(doc, "clipboard", "capture_files", c.Clipboard.CaptureFiles);
+        Set(doc, "clipboard", "max_item_mb", (long)c.Clipboard.MaxItemMb);
+        Set(doc, "clipboard", "max_storage_mb", (long)c.Clipboard.MaxStorageMb);
+        Set(doc, "clipboard", "ignore_small_images", c.Clipboard.IgnoreSmallImages);
+        Set(doc, "clipboard", "strip_companion_images", c.Clipboard.StripCompanionImages);
+        Set(doc, "clipboard", "app_filter_mode", c.Clipboard.AppFilterMode == ClipboardAppFilterMode.Include ? "include" : "exclude");
         Set(doc, "clipboard", "max_count", (long)c.Clipboard.MaxCount);
         Set(doc, "clipboard", "retention_days", (long)c.Clipboard.RetentionDays);
         Set(doc, "clipboard", "paste_on_select", c.Clipboard.PasteOnSelect);
         Set(doc, "clipboard", "recognize_image_text", c.Clipboard.RecognizeImageText);
         Set(doc, "clipboard", "include_captures", c.Clipboard.IncludeCaptures);
-        var apps = new TomlArray();
-        foreach (var app in c.Clipboard.ExcludedApps) apps.Add(app);
-        Set(doc, "clipboard", "excluded_apps", apps);
+        Set(doc, "clipboard", "paste_queue_order", c.Clipboard.PasteQueueOrder == PasteQueueOrder.Lifo ? "lifo" : "fifo");
+        Set(doc, "clipboard", "excluded_apps", ToTomlArray(c.Clipboard.ExcludedApps));
+        Set(doc, "clipboard", "allowed_apps", ToTomlArray(c.Clipboard.AllowedApps));
+        Set(doc, "clipboard", "image_excluded_apps", ToTomlArray(c.Clipboard.ImageExcludedApps));
 
         foreach (var (action, gesture) in c.Shortcuts.OrderBy(kv => kv.Key))
             Set(doc, "shortcuts", action.Key(), gesture);
+    }
+
+    private static TomlArray ToTomlArray(IEnumerable<string> values)
+    {
+        var arr = new TomlArray();
+        foreach (var v in values) arr.Add(v);
+        return arr;
     }
 
     private static void Set(TomlTable doc, string section, string key, object value) =>

@@ -1,9 +1,10 @@
 /**
  * [INPUT]: 依赖 Clipboard/ClipboardPanelViewModel、Clipboard/ClipLibrary、Rockshot.Core.Clips.ClipTextTransform、Infrastructure/Native 与 L10n
- * [OUTPUT]: ClipboardPanel（ShowPanel 记住前台窗口后唤出、键盘导航、粘贴回原窗口、右键菜单）
+ * [OUTPUT]: ClipboardPanel（ShowPanel 记住前台窗口后唤出、键盘导航、粘贴回原窗口、右键菜单、斜杠建议补全）
  * [POS]: 剪贴板面板窗口（默认 Ctrl+Shift+V）。唤出时记下原前台窗口，回车把条目粘贴回去；
  *        失去焦点即隐藏，进程常驻不退出。打开时重置为「全部」并清空搜索，与 macOS 一致。
  *        中文输入法组字时（IME 处理中）放行按键，不当作面板快捷键。
+ *        Ctrl+Shift+S 或右键把多选条目加入连续粘贴栈；右键还有「复制为 AI 优化图」「复制为 Markdown」。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 using System.Windows;
@@ -11,6 +12,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using Rockshot.App.Infrastructure;
+using Rockshot.App.Shell;
 using Rockshot.Core.Clips;
 
 namespace Rockshot.App.Clipboard;
@@ -26,6 +28,9 @@ internal partial class ClipboardPanel : Window
     /// <summary>打开设置与标注由 AppController 注入。</summary>
     public Action? OpenSettings { get; set; }
     public Action<string, FeedItem>? OpenEditor { get; set; }
+    /// <summary>加入连续粘贴栈与短提示由 AppController 注入。</summary>
+    public Func<IEnumerable<FeedItem>, int>? EnqueuePaste { get; set; }
+    public Action<string>? Toast { get; set; }
 
     public ClipboardPanel(ClipLibrary library)
     {
@@ -37,6 +42,11 @@ internal partial class ClipboardPanel : Window
         Deactivated += (_, _) =>
         {
             if (!modal && IsVisible) Hide();
+        };
+        // 建议是独立的 Popup 窗口，不随面板隐藏，要手动收起
+        IsVisibleChanged += (_, _) =>
+        {
+            if (!IsVisible) vm.DismissSuggestions();
         };
         library.Changed += () => Dispatcher.BeginInvoke(() =>
         {
@@ -83,7 +93,25 @@ internal partial class ClipboardPanel : Window
     private void OnSearchKey(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.ImeProcessed) return;
+        if (e.Key == Key.Tab && vm.HasSuggestions)
+        {
+            ApplySuggestion(vm.Suggestions[0]);
+            e.Handled = true;
+            return;
+        }
         HandleNavigation(e);
+    }
+
+    private void OnSuggestion(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Content: string token }) ApplySuggestion(token);
+    }
+
+    private void ApplySuggestion(string token)
+    {
+        vm.ApplySuggestion(token);
+        SearchBox.Focus();
+        SearchBox.CaretIndex = SearchBox.Text.Length;
     }
 
     private void OnListKey(object sender, KeyEventArgs e)
@@ -116,6 +144,9 @@ internal partial class ClipboardPanel : Window
                 break;
             case Key.C when ctrl && SearchBox.SelectionLength == 0:
                 CopySelected();
+                break;
+            case Key.S when Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift):
+                EnqueueSelected();
                 break;
             case Key.D when ctrl:
                 OnFavorite(this, new RoutedEventArgs());
@@ -165,6 +196,23 @@ internal partial class ClipboardPanel : Window
     private void CopySelected()
     {
         if (vm.Selected is { } row) library.Copy(row.Item);
+    }
+
+    /// <summary>把多选的条目按列表顺序加入连续粘贴栈，面板收起，胶囊出现在屏幕底部。</summary>
+    private void EnqueueSelected()
+    {
+        var items = FeedList.SelectedItems.OfType<FeedRow>().OrderBy(r => r.Index).Select(r => r.Item).ToList();
+        if (items.Count == 0 && vm.Selected is { } one) items.Add(one.Item);
+        if (items.Count == 0 || EnqueuePaste is null) return;
+        Hide();
+        EnqueuePaste(items);
+    }
+
+    private async Task CopyAiImageAsync(FeedItem item)
+    {
+        Hide();
+        if (await library.CopyAiImageAsync(item) is { } size)
+            Toast?.Invoke(string.Format(L10n.T("panel.aiImageCopied"), size.Width, size.Height));
     }
 
     private void DeleteSelected()
@@ -245,6 +293,9 @@ internal partial class ClipboardPanel : Window
         }
         Add("panel.paste", () => _ = PasteSelectedAsync());
         Add("panel.copy", CopySelected);
+        Add("panel.enqueue", EnqueueSelected, EnqueuePaste is not null);
+        Add("panel.copyAiImage", () => _ = CopyAiImageAsync(row.Item), ClipAiExport.CanCopyAsAiImage(row.Item));
+        Add("panel.copyMarkdown", () => { if (library.CopyMarkdown(row.Item)) Hide(); });
         Add("panel.edit", () => OnEdit(this, new RoutedEventArgs()), library.ImagePathOf(row.Item) is not null);
         Add(row.IsFavorite ? "panel.unfavorite" : "panel.favorite", () => library.ToggleFavorite(row.Item));
         if (row.Item is CaptureFeedItem cap)
@@ -263,8 +314,54 @@ internal partial class ClipboardPanel : Window
             }
             RowMenu.Items.Add(transforms);
         }
+        if (row.Item is ClipFeedItem { Record: { SourceAppId: { Length: > 0 } appId } rec }
+            && !string.Equals(appId, "rockshot.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            var appLabel = !string.IsNullOrWhiteSpace(rec.SourceAppName) ? rec.SourceAppName : appId;
+            var appRules = new MenuItem { Header = string.Format(L10n.T("panel.appRules"), appLabel) };
+            var cfg = AppServices.Current.Config.Clipboard;
+            var normalizedId = appId.Trim().ToLowerInvariant();
+            var imgBlocked = cfg.ImageExcludedApps.Any(x => string.Equals(x, normalizedId, StringComparison.OrdinalIgnoreCase));
+            var allBlocked = cfg.ExcludedApps.Any(x => string.Equals(x, normalizedId, StringComparison.OrdinalIgnoreCase));
+
+            var imgItem = new MenuItem
+            {
+                Header = imgBlocked
+                    ? string.Format(L10n.T("panel.allowAppImages"), appLabel)
+                    : string.Format(L10n.T("panel.ignoreAppImages"), appLabel),
+            };
+            imgItem.Click += (_, _) =>
+            {
+                ToggleAppInList(cfg.ImageExcludedApps, normalizedId);
+                AppServices.Current.SaveConfig();
+            };
+            appRules.Items.Add(imgItem);
+
+            var allItem = new MenuItem
+            {
+                Header = allBlocked
+                    ? string.Format(L10n.T("panel.allowAppAll"), appLabel)
+                    : string.Format(L10n.T("panel.ignoreAppAll"), appLabel),
+            };
+            allItem.Click += (_, _) =>
+            {
+                ToggleAppInList(cfg.ExcludedApps, normalizedId);
+                AppServices.Current.SaveConfig();
+            };
+            appRules.Items.Add(allItem);
+
+            RowMenu.Items.Add(new Separator());
+            RowMenu.Items.Add(appRules);
+        }
         RowMenu.Items.Add(new Separator());
         Add("panel.delete", DeleteSelected);
+    }
+
+    private static void ToggleAppInList(List<string> list, string normalizedId)
+    {
+        var idx = list.FindIndex(x => string.Equals(x, normalizedId, StringComparison.OrdinalIgnoreCase));
+        if (idx >= 0) list.RemoveAt(idx);
+        else list.Add(normalizedId);
     }
 }
 

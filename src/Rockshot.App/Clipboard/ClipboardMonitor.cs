@@ -1,31 +1,56 @@
 /**
- * [INPUT]: 依赖 Shell/MessageWindow 的 ClipboardUpdated、Clipboard/ClipboardIO、Clipboard/ClipLibrary、Infrastructure/Native
- * [OUTPUT]: ClipboardMonitor（Start / Stop、Paused、IgnoreNext）
+ * [INPUT]: 依赖 Shell/MessageWindow 的 ClipboardUpdated、Clipboard/ClipboardIO、Clipboard/ClipLibrary、Infrastructure/Native、Rockshot.Core.Clips.ClipboardCapturePolicy
+ * [OUTPUT]: ClipboardMonitor（Start / Stop、Paused / PauseFor / Resume、RemainingPauseMinutes、IgnoreNext）
  * [POS]: 剪贴板到资料库的入口。事件驱动（AddClipboardFormatListener），不轮询。
  *        连续变化合并为一次读取（120ms 防抖），因为很多程序一次复制会多次写剪贴板。
- *        跳过：暂停中、忽略下一次、ClipboardWriter 标记的自写序号、隐私声明、排除名单应用。
+ *        跳过：暂停中（支持定时自动恢复）、忽略下一次、自写抑制序号、隐私声明、来源与内容体积守卫。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 using System.Windows.Threading;
 using Rockshot.App.Infrastructure;
 using Rockshot.App.Shell;
+using Rockshot.Core.Clips;
 using Rockshot.Core.Config;
 
 namespace Rockshot.App.Clipboard;
 
 internal sealed class ClipboardMonitor
 {
+    public static readonly TimeSpan TimedPauseDuration = TimeSpan.FromMinutes(30);
+
     private readonly MessageWindow window;
     private readonly ClipLibrary library;
     private readonly Func<RockshotConfig> config;
     private readonly DispatcherTimer debounce;
+    private readonly DispatcherTimer pauseTimer;
     private bool listening;
     private bool ignoreNext;
+    private bool paused;
 
-    public bool Paused { get; set; }
+    public bool Paused
+    {
+        get => paused;
+        set
+        {
+            if (!value) ClearPauseTimer();
+            if (paused == value) return;
+            paused = value;
+            PauseStateChanged?.Invoke();
+        }
+    }
+
+    public DateTimeOffset? PausedUntil { get; private set; }
+
+    public int? RemainingPauseMinutes =>
+        paused && PausedUntil is { } until && until > DateTimeOffset.Now
+            ? Math.Max(1, (int)Math.Ceiling((until - DateTimeOffset.Now).TotalMinutes))
+            : null;
 
     /// <summary>每次成功入库后触发；自检用它等待结果。</summary>
     public event Action? Ingested;
+
+    /// <summary>暂停或定时恢复状态变更时触发，托盘菜单据此刷新勾选态。</summary>
+    public event Action? PauseStateChanged;
 
     public ClipboardMonitor(MessageWindow window, ClipLibrary library, Func<RockshotConfig> config)
     {
@@ -38,6 +63,8 @@ internal sealed class ClipboardMonitor
             debounce.Stop();
             Capture();
         };
+        pauseTimer = new DispatcherTimer(DispatcherPriority.Background);
+        pauseTimer.Tick += (_, _) => Resume();
         window.ClipboardUpdated += () =>
         {
             debounce.Stop();
@@ -59,20 +86,50 @@ internal sealed class ClipboardMonitor
         listening = false;
     }
 
+    public void PauseFor(TimeSpan duration)
+    {
+        pauseTimer.Stop();
+        PausedUntil = DateTimeOffset.Now.Add(duration);
+        pauseTimer.Interval = duration;
+        pauseTimer.Start();
+        paused = true;
+        PauseStateChanged?.Invoke();
+    }
+
+    public void Resume()
+    {
+        ClearPauseTimer();
+        if (!paused) return;
+        paused = false;
+        PauseStateChanged?.Invoke();
+    }
+
+    private void ClearPauseTimer()
+    {
+        pauseTimer.Stop();
+        PausedUntil = null;
+    }
+
     public void IgnoreNext() => ignoreNext = true;
 
     private void Capture()
     {
-        if (!config().Clipboard.Enabled || Paused) return;
+        if (paused && PausedUntil is { } until && until <= DateTimeOffset.Now) Resume();
+        var cfg = config().Clipboard;
+        if (!cfg.Enabled || Paused) return;
         if (ignoreNext)
         {
             ignoreNext = false;
             return;
         }
-        if (Native.GetClipboardSequenceNumber() == ClipboardWriter.SuppressedSequence) return;
+        var seq = Native.GetClipboardSequenceNumber();
+        if (seq == ClipboardWriter.SuppressedSequence) return;
+        var isOwnWrite = seq != 0 && seq == ClipboardWriter.OwnedIngestSequence;
 
         var started = Environment.TickCount64;
-        var snapshot = ClipboardReader.Read(config().Clipboard.ExcludedApps);
+        var raw = ClipboardReader.Read(cfg, isOwnWrite);
+        if (raw is null) return;
+        var snapshot = ClipboardCapturePolicy.Apply(raw, cfg, isOwnWrite);
         if (snapshot is null) return;
         try
         {
