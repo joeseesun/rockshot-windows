@@ -228,6 +228,18 @@ internal static class Strings
         ("scroll.starting", "Scrolling…", "正在滚动…"),
         ("scroll.progress", "Stitched {0} px · Esc to stop", "已拼接 {0} px · Esc 结束"),
         ("scroll.done", "Done", "完成"),
+        ("record.start", "Record", "开始录制"),
+        ("record.cancel", "Cancel", "取消"),
+        ("record.pause", "Pause", "暂停"),
+        ("record.resume", "Resume", "继续"),
+        ("record.stop", "Stop", "停止"),
+        ("record.saving", "Saving…", "正在保存…"),
+        ("record.saved", "Recording saved and copied", "录屏已保存并复制"),
+        ("record.failed", "Recording failed", "录屏失败"),
+        ("record.systemAudioOn", "System audio: on", "系统声音：开"),
+        ("record.systemAudioOff", "System audio: off", "系统声音：关"),
+        ("record.micOn", "Microphone: on", "麦克风：开"),
+        ("record.micOff", "Microphone: off", "麦克风：关"),
 
         // ---------- 通知 ----------
         ("notify.colorCopied", "Color copied", "已复制颜色"),

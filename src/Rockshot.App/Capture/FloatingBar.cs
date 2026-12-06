@@ -1,8 +1,8 @@
 /**
  * [INPUT]: 依赖 Infrastructure/Native（工具窗口样式、SetWindowPos）、Theme/Glyphs
  * [OUTPUT]: FloatingBar（深色胶囊浮条：一段状态文字 + 若干按钮；PlaceOutside 放到选区外侧）
- * [POS]: 滚动截图与录屏共用的控制条。不抢焦点（WS_EX_NOACTIVATE），永远放在被截区域之外，
- *        所以逐帧截图不会把它拍进去。按物理像素摆放，与选区坐标同一套。
+ * [POS]: 滚动截图与录屏共用的控制条。不抢焦点（WS_EX_NOACTIVATE），设了 WDA_EXCLUDEFROMCAPTURE 不会被拍进去；
+ *        旧系统没有这个能力，所以仍尽量放在区域之外。按物理像素摆放，与选区坐标同一套。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 using System.Windows;
@@ -48,7 +48,12 @@ internal sealed class FloatingBar : Window
             CornerRadius = new CornerRadius(20),
             Child = row,
         };
-        SourceInitialized += (_, _) => Native.SetToolWindow(new WindowInteropHelper(this).Handle, noActivate: true);
+        SourceInitialized += (_, _) =>
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            Native.SetToolWindow(hwnd, noActivate: true);
+            Native.ExcludeFromCapture(hwnd);
+        };
     }
 
     public string Status

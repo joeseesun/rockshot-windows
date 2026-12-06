@@ -1,0 +1,149 @@
+/**
+ * [INPUT]: 依赖 Capture/ScreenGrabber.GrabRegion、Recording/Mp4Writer、Recording/AudioMixer、
+ *          Rockshot.Core.Media（GifEncoder、FrameScaler、RecordingMath）、Rockshot.Core.Config.RecordingSection
+ * [OUTPUT]: RecordingClock（可暂停计时）、ScreenRecorder（Start、Pause、Resume、StopAsync → 输出文件）
+ * [POS]: 录屏引擎，不含界面。后台线程按帧率抓区域画面，送给 MP4 编码器或 GIF 编码器。
+ *        暂停时时钟停走、不抓帧、音频丢弃，成片里没有暂停的那段。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+ */
+using System.Diagnostics;
+using System.Windows;
+using Rockshot.App.Capture;
+using Rockshot.App.Infrastructure;
+using Rockshot.Core.Capture;
+using Rockshot.Core.Config;
+using Rockshot.Core.Media;
+
+namespace Rockshot.App.Recording;
+
+/// <summary>录制时钟：暂停期间不走。</summary>
+internal sealed class RecordingClock
+{
+    private readonly Stopwatch watch = new();
+    public TimeSpan Elapsed => watch.Elapsed;
+    public bool Running => watch.IsRunning;
+    public void Start() => watch.Start();
+    public void Pause() => watch.Stop();
+}
+
+internal sealed class ScreenRecorder
+{
+    private readonly Int32Rect region;
+    private readonly RockshotConfig.RecordingSection options;
+    private readonly string path;
+    private readonly RecordingClock clock = new();
+    private readonly CancellationTokenSource stop = new();
+    private AudioMixer? audio;
+    private Mp4Writer? mp4;
+    private Task? encodeTask;
+    private Task? captureTask;
+
+    public TimeSpan Elapsed => clock.Elapsed;
+    public bool IsPaused { get; private set; }
+    public string OutputPath => path;
+
+    /// <param name="region">物理像素；MP4 时宽高会向下取偶数。</param>
+    public ScreenRecorder(Int32Rect region, RockshotConfig.RecordingSection options, string path)
+    {
+        var (w, h) = options.Output == RecordingOutput.Video ? RecordingMath.EvenSize(region.Width, region.Height) : (region.Width, region.Height);
+        this.region = new Int32Rect(region.X, region.Y, w, h);
+        this.options = options;
+        this.path = path;
+    }
+
+    public void Start()
+    {
+        if (options.Output == RecordingOutput.Video)
+        {
+            audio = new AudioMixer(options.SystemAudio, options.Microphone);
+            mp4 = new Mp4Writer(path, region.Width, region.Height, options.Fps, options.Quality, audio, clock);
+            encodeTask = Task.Run(mp4.RunAsync);
+            audio.Start();
+            clock.Start();
+            captureTask = Task.Run(() => CaptureLoop(options.Fps, frame => mp4.Push(frame, clock.Elapsed)));
+        }
+        else
+        {
+            var (gw, gh) = RecordingMath.GifSize(region.Width, region.Height);
+            var file = new FileStream(path, FileMode.Create, FileAccess.Write);
+            var gif = new GifEncoder(file, gw, gh);
+            var fps = RecordingMath.GifFps(options.Fps);
+            var last = TimeSpan.Zero;
+            PixelFrame? pending = null;
+            clock.Start();
+            captureTask = Task.Run(() =>
+            {
+                try
+                {
+                    // 每帧的显示时长要等下一帧到来才知道，所以晚一帧写
+                    CaptureLoop(fps, frame =>
+                    {
+                        var now = clock.Elapsed;
+                        if (pending is not null) gif.AddFrame(pending, (int)(now - last).TotalMilliseconds);
+                        pending = FrameScaler.Downscale(frame, gw, gh);
+                        last = now;
+                    });
+                    if (pending is not null) gif.AddFrame(pending, (int)(clock.Elapsed - last).TotalMilliseconds);
+                    gif.Finish();
+                    Log.Info($"GIF frames={gif.FramesWritten} bytes={file.Length}");
+                }
+                finally
+                {
+                    file.Dispose();
+                }
+            });
+        }
+        Log.Info($"Recording started {options.Output} {region.Width}x{region.Height} -> {path}");
+    }
+
+    public void Pause()
+    {
+        IsPaused = true;
+        clock.Pause();
+        if (audio is not null) audio.Paused = true;
+    }
+
+    public void Resume()
+    {
+        IsPaused = false;
+        if (audio is not null) audio.Paused = false;
+        clock.Start();
+    }
+
+    /// <summary>停止抓帧并等编码器写完文件。</summary>
+    public async Task<string> StopAsync()
+    {
+        stop.Cancel();
+        if (captureTask is not null) await captureTask;
+        mp4?.Complete();
+        if (encodeTask is not null) await encodeTask;
+        audio?.Dispose();
+        clock.Pause();
+        Log.Info($"Recording finished {path} duration={clock.Elapsed}");
+        return path;
+    }
+
+    /// <summary>按录制时钟节拍抓帧。暂停时只等待。</summary>
+    private void CaptureLoop(int fps, Action<PixelFrame> deliver)
+    {
+        var interval = TimeSpan.FromSeconds(1.0 / fps);
+        var next = TimeSpan.Zero;
+        while (!stop.IsCancellationRequested)
+        {
+            if (IsPaused)
+            {
+                Thread.Sleep(30);
+                continue;
+            }
+            var now = clock.Elapsed;
+            if (now < next)
+            {
+                Thread.Sleep(Math.Max(1, (int)(next - now).TotalMilliseconds));
+                continue;
+            }
+            deliver(ScreenGrabber.GrabRegion(region, options.ShowCursor));
+            next += interval;
+            if (next < now) next = now + interval; // 抓帧太慢时不追赶
+        }
+    }
+}

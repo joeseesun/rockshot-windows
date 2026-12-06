@@ -52,6 +52,8 @@ internal sealed class SelfTest(AppServices services, AppController controller, s
         await Step("redact", false, RedactAsync);
         await Step("qr", true, QrAsync);
         await Step("capture.scrolling", false, ScrollingAsync);
+        await Step("record.mp4", false, () => RecordAsync(Rockshot.Core.Config.RecordingOutput.Video));
+        await Step("record.gif", false, () => RecordAsync(Rockshot.Core.Config.RecordingOutput.Gif));
         await Step("paste", false, PasteAsync);
         await Step("hotkeys", false, HotkeysAsync);
         await Step("desktop", false, async () => { await Idle(400); SaveScreen("desktop"); return "ok"; });
@@ -292,6 +294,60 @@ internal sealed class SelfTest(AppServices services, AppController controller, s
         Save(image, "scrolling");
         if (image.PixelHeight < region.Height * 3) throw new InvalidOperationException($"only {image.PixelHeight}px from {region.Height}px viewport");
         return $"{region.Width}x{region.Height} → {image.PixelWidth}x{image.PixelHeight}";
+    }
+
+    /// <summary>
+    /// 录一个动画窗口：MP4 3 秒、GIF 2 秒。MP4 用系统 MediaClip 读回时长并抽一帧存图，
+    /// GIF 用 WPF 解码数帧并存第一帧，人工核对方向、颜色与内容。
+    /// </summary>
+    private async Task<string> RecordAsync(Rockshot.Core.Config.RecordingOutput output)
+    {
+        var box = new Border { Width = 80, Height = 80, Background = new SolidColorBrush(Color.FromRgb(0xEF, 0x44, 0x44)), HorizontalAlignment = HorizontalAlignment.Left };
+        var label = new TextBlock { FontSize = 28, Margin = new Thickness(16), Foreground = Brushes.Black };
+        var panel = new StackPanel { Background = new SolidColorBrush(Color.FromRgb(0xEF, 0xF6, 0xFF)) };
+        panel.Children.Add(label);
+        panel.Children.Add(box);
+        var w = new Window { Width = 480, Height = 300, Left = 80, Top = 80, Content = panel, Topmost = true, WindowStyle = WindowStyle.None };
+        var started = DateTime.Now;
+        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(33) };
+        timer.Tick += (_, _) =>
+        {
+            var t = (DateTime.Now - started).TotalSeconds;
+            label.Text = $"Rockshot REC {t:0.0}s";
+            box.Margin = new Thickness(16 + t * 100 % 360, 8, 0, 0);
+        };
+        w.Show();
+        timer.Start();
+        await Idle(400);
+        var dpi = VisualTreeHelper.GetDpi(w);
+        var origin = panel.PointToScreen(new Point(0, 0));
+        var region = new Int32Rect((int)origin.X, (int)origin.Y, (int)(panel.ActualWidth * dpi.DpiScaleX), (int)(panel.ActualHeight * dpi.DpiScaleY));
+        services.Config.Recording.Output = output;
+        services.Config.Recording.Microphone = false;
+        var seconds = output == Rockshot.Core.Config.RecordingOutput.Video ? 3 : 2;
+        var path = await controller.Recording.RecordForTestAsync(region, TimeSpan.FromSeconds(seconds));
+        timer.Stop();
+        w.Close();
+        var size = new FileInfo(path).Length;
+        File.Copy(path, Path.Combine(outDir, Path.GetFileName(path)), overwrite: true);
+        if (output == Rockshot.Core.Config.RecordingOutput.Gif)
+        {
+            await using var gifStream = File.OpenRead(path);
+            var decoder = new GifBitmapDecoder(gifStream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+            Save(decoder.Frames[0], "record-gif-frame");
+            if (decoder.Frames.Count < 5) throw new InvalidOperationException($"only {decoder.Frames.Count} GIF frames");
+            return $"{decoder.Frames.Count} frames, {size / 1024} KB";
+        }
+        var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(path);
+        var clip = await Windows.Media.Editing.MediaClip.CreateFromFileAsync(file);
+        var composition = new Windows.Media.Editing.MediaComposition();
+        composition.Clips.Add(clip);
+        using var thumb = await composition.GetThumbnailAsync(TimeSpan.FromSeconds(1.5), region.Width, region.Height, Windows.Media.Editing.VideoFramePrecision.NearestFrame);
+        using var thumbStream = System.IO.WindowsRuntimeStreamExtensions.AsStreamForRead(thumb);
+        Save(BitmapFrame.Create(thumbStream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad), "record-mp4-frame");
+        var duration = clip.OriginalDuration.TotalSeconds;
+        if (duration < seconds - 1) throw new InvalidOperationException($"duration {duration:0.0}s");
+        return $"{duration:0.0}s, {size / 1024} KB";
     }
 
     private Task<string> QrAsync()

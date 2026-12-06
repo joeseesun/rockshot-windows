@@ -10,6 +10,8 @@ using Rockshot.Core.Capture;
 namespace Rockshot.Core.Config;
 
 public enum ImageFormat { Png, Jpeg, Webp }
+public enum RecordingOutput { Video, Gif }
+public enum RecordingQuality { High, Medium, Low }
 
 public enum QuickAccessPosition { TopLeading, TopTrailing, BottomLeading, BottomTrailing }
 
@@ -57,6 +59,7 @@ public sealed class RockshotConfig
     public GeneralSection General { get; set; } = new();
     public CaptureSection Capture { get; set; } = new();
     public AfterCaptureSection AfterCapture { get; set; } = new();
+    public RecordingSection Recording { get; set; } = new();
     public QuickAccessSection QuickAccess { get; set; } = new();
     public HistorySection History { get; set; } = new();
     public ClipboardSection Clipboard { get; set; } = new();
@@ -79,6 +82,18 @@ public sealed class RockshotConfig
         public bool ShowCursor { get; set; }
         public int DelayedCaptureSeconds { get; set; } = 3;
         public bool ShowMagnifier { get; set; } = true;
+    }
+
+    /// <summary>[recording] 段，键与 macOS 同名。format 只认 mp4（mac 的 mov 读到时按 mp4 处理）。</summary>
+    public sealed class RecordingSection
+    {
+        public string Template { get; set; } = CaptureNaming.DefaultRecordingTemplate;
+        public RecordingOutput Output { get; set; } = RecordingOutput.Video;
+        public RecordingQuality Quality { get; set; } = RecordingQuality.High;
+        public int Fps { get; set; } = 30;
+        public bool SystemAudio { get; set; } = true;
+        public bool Microphone { get; set; } = true;
+        public bool ShowCursor { get; set; } = true;
     }
 
     public sealed class AfterCaptureSection

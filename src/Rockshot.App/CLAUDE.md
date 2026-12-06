@@ -16,12 +16,14 @@ Shell/MessageWindow.cs: 隐藏消息窗口，承接 WM_HOTKEY 与 WM_CLIPBOARDUP
 Shell/HotkeyManager.cs: RegisterHotKey 全局快捷键，返回冲突列表；录入时可暂停；VirtualKeys 键名映射
 Shell/TrayIcon.cs: WinForms NotifyIcon 托盘菜单与气泡通知（点击回调）
 Shell/SystemIntegration.cs: 开机启动注册表项（指向 Velopack 启动器）、系统深浅色读取
-Capture/ScreenGrabber.cs: 一次 BitBlt 冻结全部显示器，可画入光标；显示器枚举与矩形工具
+Capture/ScreenGrabber.cs: 一次 BitBlt 冻结全部显示器，可画入光标；GrabRegion 逐帧抓一块（滚动截图与录屏）；显示器枚举与矩形工具
 Capture/WindowFinder.cs: 按 Z 序列出可截窗口（DWM 真实边界，跳过隐身与系统窗口），前台窗口
 Capture/SelectionOverlay.cs: 每显示器一个覆盖窗的选区会话，悬停吸附窗口，放大镜，区域/文字/取色三种模式
 Capture/CountdownWindow.cs: 延时截图倒计时，Esc 取消
 Capture/CaptureService.cs: 区域、全屏、窗口、重复区域、延时、选文字、取色；选区期间隐藏自家浮层
 Capture/ImageCodec.cs: PNG/JPEG 用 WPF 编码，WebP 用 SkiaSharp；解码、缩略图、像素格式规范化
+Capture/ScrollingCapture.cs: 滚动长截图会话：光标移到区域中心发滚轮，等画面静止抓帧交给 ScrollStitcher；到底、连续失配、Esc、点完成即结束
+Capture/FloatingBar.cs: 滚动截图与录屏共用的深色胶囊控制条，不抢焦点、排除截屏，摆在区域外侧
 Capture/PostCaptureHandler.cs: 截图后续：快门声、按模板命名保存或放临时目录、复制、入历史、请求快速访问或标注
 Clipboard/ClipboardIO.cs: 读取剪贴板为 ClipboardSnapshot（尊重排除格式与排除进程）；写入（含表格 TSV+CF_HTML）并用序号抑制自写入库
 Clipboard/ClipboardMonitor.cs: AddClipboardFormatListener + 120 ms 去抖；暂停、忽略下一次
@@ -30,6 +32,11 @@ Clipboard/ClipboardPanelViewModel.cs: 面板状态：侧栏分类与标签计数
 Clipboard/ClipboardPanel.xaml(.cs): 三栏面板（侧栏、条目、详情），键盘操作，Ctrl+1..9 快速粘贴，右键菜单与文本转换
 QuickAccess/QuickAccessManager.cs: 截图后右下角卡片栈，位置与自动关闭由配置决定；IQuickAccessActions 由控制器实现
 QuickAccess/QuickAccessCard.cs: 单张卡片：缩略图、悬停按钮、拖出文件、悬停暂停计时
+Recording/RecordingController.cs: 录屏界面流程：框选 → 录前浮条（MP4/GIF、系统声音、麦克风）→ 倒数 → 计时、暂停、停止 → 保存并复制文件、通知
+Recording/ScreenRecorder.cs: 录屏引擎：可暂停的录制时钟，按帧率抓帧送 MP4 或 GIF 编码器
+Recording/Mp4Writer.cs: MediaStreamSource + MediaTranscoder 编 H.264/AAC；编码器按需拉样本，音频按录制时钟节拍取
+Recording/AudioMixer.cs: NAudio WASAPI 系统声音（loopback）与麦克风，各自重采样到 48 kHz 立体声后相加，缺数据补静音
+Recording/RegionFrame.cs: 录制区域外圈虚线框，鼠标穿透、排除截屏
 Pin/PinWindow.cs: 置顶贴图，滚轮缩放、右键菜单、双击关闭
 Annotate/AnnotateDocument.cs: 标注模型：框、线与箭头、画笔与荧光笔、文字、序号、模糊、聚光、裁剪、背景
 Annotate/AnnotateRenderer.cs: 把文档渲染为位图（导出与预览同一条路径），背景渐变预设；马赛克块取短边三分之一（8–48 px），保证文字不可辨认
@@ -43,11 +50,11 @@ Settings/SettingsControls.cs: 设置行组件工厂（开关、选项、数字�
 Updates/UpdateService.cs: Velopack 从 GitHub Releases 后台检查并下载，通知点击后重启安装
 Onboarding/WelcomeWindow.cs: 首次启动引导，只出现一次
 Theme/Palette.cs: Rs.* 配色（浅/深）并跟随系统切换；Glyphs 图标码位
-Infrastructure/Native.cs: 全部 P/Invoke 与小工具（窗口边界、隐身判断、进程路径）
+Infrastructure/Native.cs: 全部 P/Invoke 与小工具（窗口边界、隐身判断、进程路径、滚轮、鼠标穿透、排除截屏 WDA_EXCLUDEFROMCAPTURE）
 Infrastructure/Log.cs: 按天滚动的文本日志
 Infrastructure/L10n.cs: 取文案、切换语言、XAML 的 {l:Loc key} 标记扩展
 Infrastructure/Strings.cs: 中英文案表，一行一个 key
-Diagnostics/SelfTest.cs: --selftest 真机自检：剪贴板入库、全屏截图、各窗口截图、OCR、表格还原、自动打码、二维码、粘贴、快捷键，写 results.json
+Diagnostics/SelfTest.cs: --selftest 真机自检：剪贴板入库、全屏截图、各窗口截图、OCR、表格还原、自动打码、二维码、滚动长截图、MP4 与 GIF 录屏、粘贴、快捷键，写 results.json
 Assets/: Rockshot.ico、Rockshot-256.png、shutter.wav（CC0）
 
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md

@@ -14,6 +14,7 @@ using Rockshot.App.Infrastructure;
 using Rockshot.App.Ocr;
 using Rockshot.App.Pin;
 using Rockshot.App.QuickAccess;
+using Rockshot.App.Recording;
 using Rockshot.App.Settings;
 using Rockshot.App.Updates;
 using Rockshot.Core.Clips;
@@ -31,6 +32,7 @@ internal sealed class AppController : IQuickAccessActions
     public PostCaptureHandler PostCapture { get; }
     public QuickAccessManager QuickAccess { get; }
     public ClipboardPanel Panel { get; }
+    public RecordingController Recording { get; }
 
     public AppController(AppServices services)
     {
@@ -39,6 +41,7 @@ internal sealed class AppController : IQuickAccessActions
         Capture = new CaptureService(() => services.Config.Capture.ShowCursor, () => services.Config.Capture.ShowMagnifier);
         PostCapture = new PostCaptureHandler(config, services.Paths, services.Library);
         QuickAccess = new QuickAccessManager(config, this);
+        Recording = new RecordingController(services, Capture, (title, body, click) => tray?.Notify(title, body, click));
         Panel = new ClipboardPanel(services.Library)
         {
             OpenSettings = () => SettingsWindow.ShowSingle(services),
@@ -173,6 +176,9 @@ internal sealed class AppController : IQuickAccessActions
                     break;
                 case ShortcutAction.ScrollingCapture:
                     await ScrollingCaptureAsync();
+                    break;
+                case ShortcutAction.Record:
+                    await Recording.ToggleAsync();
                     break;
                 case ShortcutAction.PickColor:
                     if (await Capture.PickColorAsync() is { } color)

@@ -14,3 +14,4 @@
 | Velopack | MIT |
 | SkiaSharp | MIT |
 | ZXing.Net | Apache-2.0 |
+| NAudio.Wasapi, NAudio.Core | MIT |

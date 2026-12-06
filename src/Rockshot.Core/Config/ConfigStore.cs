@@ -107,6 +107,14 @@ public sealed class ConfigStore
         r.Int("capture.screenshot", "delayed_capture_seconds", v => c.Capture.DelayedCaptureSeconds = v, 1, 60);
         r.Bool("capture.screenshot", "show_magnifier_by_default", v => c.Capture.ShowMagnifier = v);
 
+        r.String("capture.naming", "recording_template", v => c.Recording.Template = v);
+        r.String("recording", "output_mode", v => c.Recording.Output = v == "gif" ? RecordingOutput.Gif : RecordingOutput.Video, "video", "gif");
+        r.String("recording", "quality", v => c.Recording.Quality = Enum.Parse<RecordingQuality>(v, ignoreCase: true), "high", "medium", "low");
+        r.Int("recording", "fps", v => c.Recording.Fps = v, 10, 60);
+        r.Bool("recording", "capture_system_audio", v => c.Recording.SystemAudio = v);
+        r.Bool("recording", "capture_microphone", v => c.Recording.Microphone = v);
+        r.Bool("recording", "show_cursor", v => c.Recording.ShowCursor = v);
+
         r.Bool("capture.after.screenshot", "save", v => c.AfterCapture.Save = v);
         r.Bool("capture.after.screenshot", "quick_access", v => c.AfterCapture.QuickAccess = v);
         r.Bool("capture.after.screenshot", "copy_file", v => c.AfterCapture.CopyFile = v);
@@ -160,6 +168,14 @@ public sealed class ConfigStore
         Set(doc, "capture.screenshot", "show_cursor", c.Capture.ShowCursor);
         Set(doc, "capture.screenshot", "delayed_capture_seconds", (long)c.Capture.DelayedCaptureSeconds);
         Set(doc, "capture.screenshot", "show_magnifier_by_default", c.Capture.ShowMagnifier);
+
+        Set(doc, "capture.naming", "recording_template", c.Recording.Template);
+        Set(doc, "recording", "output_mode", c.Recording.Output == RecordingOutput.Gif ? "gif" : "video");
+        Set(doc, "recording", "quality", c.Recording.Quality.ToString().ToLowerInvariant());
+        Set(doc, "recording", "fps", (long)c.Recording.Fps);
+        Set(doc, "recording", "capture_system_audio", c.Recording.SystemAudio);
+        Set(doc, "recording", "capture_microphone", c.Recording.Microphone);
+        Set(doc, "recording", "show_cursor", c.Recording.ShowCursor);
 
         Set(doc, "capture.after.screenshot", "save", c.AfterCapture.Save);
         Set(doc, "capture.after.screenshot", "quick_access", c.AfterCapture.QuickAccess);

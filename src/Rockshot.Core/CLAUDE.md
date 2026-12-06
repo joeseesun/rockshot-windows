@@ -19,8 +19,12 @@ Storage/AppPaths.cs: 数据目录与配置路径，支持 ROCKSHOT_DATA_DIR / RO
 Storage/LibraryStore.cs: SQLite 资料库（clipRecord、captureHistory、captureFavorite、captureText），写后发 Changed
 Storage/PayloadStore.cs: 剪贴载荷目录 <uuid>/manifest.json + N.bin + image.png + thumb.png，清理孤儿
 Capture/CaptureNaming.cs: 文件名模板渲染与重名追加 _2
+Capture/ScrollStitcher.cs: 滚动长截图拼接：行签名找位移、原像素复核、吸顶栏与底栏只留一份、高度上限；PixelFrame 是 BGRA 帧的通用载体
+Media/GifEncoder.cs: 流式 GIF 编码：只写变化的外接矩形、未变像素透明、静止帧并入上一帧；中位切分调色板与变长 LZW
+Media/FrameScaler.cs: 面积平均缩小 BGRA 帧（GIF 长边 960）
+Media/RecordingMath.cs: 录屏码率公式（与 mac 同）、偶数尺寸、GIF 尺寸与帧率上限、计时格式
 Input/HotkeyGesture.cs: 快捷键文本 "Ctrl+Alt+Shift+4" 的解析与输出
-Config/RockshotConfig.cs: config.toml 的强类型模型与默认快捷键
+Config/RockshotConfig.cs: config.toml 的强类型模型与默认快捷键；[recording] 段与 mac 同名键（output_mode、quality、fps、capture_system_audio、capture_microphone、show_cursor）
 Config/ConfigStore.cs: 读写 TOML；保留未知键；任一值非法则整份回退默认并报告问题
 Text/TextFold.cs: 搜索用的大小写与全半角折叠
 Text/OcrText.cs: OCR 结果拼行，删去中日韩字间空格

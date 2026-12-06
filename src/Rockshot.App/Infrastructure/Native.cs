@@ -104,6 +104,9 @@ internal static partial class Native
     public const int WS_EX_TOOLWINDOW = 0x00000080;
     public const int WS_EX_NOACTIVATE = 0x08000000;
     public const int WS_EX_TOPMOST = 0x00000008;
+    public const int WS_EX_TRANSPARENT = 0x00000020;
+    /// <summary>Windows 10 2004+：窗口不出现在任何截屏与录屏里（BitBlt 也看不到）。</summary>
+    public const uint WDA_EXCLUDEFROMCAPTURE = 0x11;
     public const int MOD_ALT = 0x1, MOD_CONTROL = 0x2, MOD_SHIFT = 0x4, MOD_WIN = 0x8, MOD_NOREPEAT = 0x4000;
     public const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10, SWP_SHOWWINDOW = 0x40;
     public static readonly IntPtr HWND_TOPMOST = new(-1);
@@ -164,6 +167,7 @@ internal static partial class Native
     [DllImport("user32.dll")] public static extern uint SendInput(uint count, INPUT[] inputs, int size);
     [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern bool SetWindowDisplayAffinity(IntPtr hWnd, uint affinity);
     [DllImport("gdi32.dll")] public static extern int GetDIBits(IntPtr hdc, IntPtr hbm, uint start, uint lines, byte[] bits, ref BITMAPINFOHEADER info, uint usage);
     [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr hIcon);
 
@@ -256,6 +260,16 @@ internal static partial class Native
 
     /// <summary>自上次调用以来按键是否被按下过（全局，无需焦点）。</summary>
     public static bool WasPressed(int vk) => (GetAsyncKeyState(vk) & 0x8001) != 0;
+
+    /// <summary>鼠标穿透：点击落到下面的窗口。</summary>
+    public static void SetClickThrough(IntPtr hWnd)
+    {
+        var ex = GetWindowLongPtr(hWnd, GWL_EXSTYLE).ToInt64();
+        SetWindowLongPtr(hWnd, GWL_EXSTYLE, new IntPtr(ex | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE));
+    }
+
+    /// <summary>让窗口不被截进画面。旧系统不支持时返回 false，调用方改为把窗口放到区域外。</summary>
+    public static bool ExcludeFromCapture(IntPtr hWnd) => SetWindowDisplayAffinity(hWnd, WDA_EXCLUDEFROMCAPTURE);
 
     public static INPUT Key(ushort vk, bool up) => new()
     {
