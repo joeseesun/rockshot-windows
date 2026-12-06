@@ -1,10 +1,10 @@
 /**
  * [INPUT]: 依赖 Shell/AppServices 与 AppController、Capture/*、Clipboard/*、Annotate/*、Pin/PinWindow、Settings/SettingsWindow、
- *          Onboarding/WelcomeWindow、Ocr/OcrService、Annotate/AutoRedactor、Rockshot.Core.Ocr、ZXing（生成二维码）
+ *          Onboarding/WelcomeWindow、Ocr/OcrService、Translate/*、Annotate/AutoRedactor、Rockshot.Core.Ocr、ZXing（生成二维码）
  * [OUTPUT]: SelfTest.RunAsync（逐项真机检查，写 results.json 与每个窗口的 PNG，返回进程退出码）
  * [POS]: 没有 Windows 开发机时的验收手段。CI 在 windows-latest 上运行 Rockshot.exe --selftest <dir>，
  *        再把目录作为 artifact 上传，人工查看截图。数据目录由 Program 指向 <dir>/data，不碰用户数据。
- *        关键项失败返回 1；OCR、表格还原、自动打码、滚动截图、录屏、粘贴、快捷键依赖运行环境，只记警告。
+ *        关键项失败返回 1；OCR、表格还原、自动打码、滚动截图、录屏、翻译、粘贴、快捷键依赖运行环境，只记警告。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 using System.Text.Json;
@@ -21,6 +21,7 @@ using Rockshot.App.Onboarding;
 using Rockshot.App.Pin;
 using Rockshot.App.Settings;
 using Rockshot.App.Shell;
+using Rockshot.App.Translate;
 using Rockshot.Core.Clips;
 using ZXing;
 using ZXing.QrCode;
@@ -54,6 +55,7 @@ internal sealed class SelfTest(AppServices services, AppController controller, s
         await Step("capture.scrolling", false, ScrollingAsync);
         await Step("record.mp4", false, () => RecordAsync(Rockshot.Core.Config.RecordingOutput.Video));
         await Step("record.gif", false, () => RecordAsync(Rockshot.Core.Config.RecordingOutput.Gif));
+        await Step("translate", false, TranslateAsync);
         await Step("paste", false, PasteAsync);
         await Step("hotkeys", false, HotkeysAsync);
         await Step("desktop", false, async () => { await Idle(400); SaveScreen("desktop"); return "ok"; });
@@ -169,6 +171,22 @@ internal sealed class SelfTest(AppServices services, AppController controller, s
         }
         w.Close();
         return "7 pages";
+    }
+
+    /// <summary>免费 Google 引擎（含中转回退）译一句英文为中文，结果卡片截图。依赖网络，只记警告。</summary>
+    private async Task<string> TranslateAsync()
+    {
+        const string source = "Screenshot translation works on Windows.";
+        var card = new TranslationCard(source, "简体中文", _ => { });
+        card.ShowNear(new Int32Rect(120, 120, 420, 80));
+        var options = new Rockshot.Core.Config.RockshotConfig.TranslateSection { SelectedEngine = "free:google" };
+        var text = await TranslationService.TranslateAsync(source, "zh-CN", options);
+        card.ShowResult(text, "简体中文");
+        await Idle(300);
+        SaveWindow(card, "translate");
+        card.Close();
+        if (!text.Any(c => c >= 0x4E00 && c <= 0x9FFF)) throw new InvalidOperationException($"no Chinese in result: {text}");
+        return text;
     }
 
     private async Task<string> PinAsync()

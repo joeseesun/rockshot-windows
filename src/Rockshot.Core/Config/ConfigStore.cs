@@ -115,6 +115,11 @@ public sealed class ConfigStore
         r.Bool("recording", "capture_microphone", v => c.Recording.Microphone = v);
         r.Bool("recording", "show_cursor", v => c.Recording.ShowCursor = v);
 
+        r.String("capture.translate", "target_language", v => c.Translate.TargetLanguage = v);
+        r.String("capture.translate", "selected_engine", v => c.Translate.SelectedEngine = v);
+        r.String("capture.translate", "endpoint_base_url", v => c.Translate.EndpointBaseUrl = v);
+        r.String("capture.translate", "endpoint_model", v => c.Translate.EndpointModel = v);
+
         r.Bool("capture.after.screenshot", "save", v => c.AfterCapture.Save = v);
         r.Bool("capture.after.screenshot", "quick_access", v => c.AfterCapture.QuickAccess = v);
         r.Bool("capture.after.screenshot", "copy_file", v => c.AfterCapture.CopyFile = v);
@@ -176,6 +181,11 @@ public sealed class ConfigStore
         Set(doc, "recording", "capture_system_audio", c.Recording.SystemAudio);
         Set(doc, "recording", "capture_microphone", c.Recording.Microphone);
         Set(doc, "recording", "show_cursor", c.Recording.ShowCursor);
+
+        Set(doc, "capture.translate", "target_language", c.Translate.TargetLanguage);
+        Set(doc, "capture.translate", "selected_engine", c.Translate.SelectedEngine);
+        Set(doc, "capture.translate", "endpoint_base_url", c.Translate.EndpointBaseUrl);
+        Set(doc, "capture.translate", "endpoint_model", c.Translate.EndpointModel);
 
         Set(doc, "capture.after.screenshot", "save", c.AfterCapture.Save);
         Set(doc, "capture.after.screenshot", "quick_access", c.AfterCapture.QuickAccess);

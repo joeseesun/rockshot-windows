@@ -60,6 +60,7 @@ public sealed class RockshotConfig
     public CaptureSection Capture { get; set; } = new();
     public AfterCaptureSection AfterCapture { get; set; } = new();
     public RecordingSection Recording { get; set; } = new();
+    public TranslateSection Translate { get; set; } = new();
     public QuickAccessSection QuickAccess { get; set; } = new();
     public HistorySection History { get; set; } = new();
     public ClipboardSection Clipboard { get; set; } = new();
@@ -94,6 +95,19 @@ public sealed class RockshotConfig
         public bool SystemAudio { get; set; } = true;
         public bool Microphone { get; set; } = true;
         public bool ShowCursor { get; set; } = true;
+    }
+
+    /// <summary>
+    /// [capture.translate] 段。target_language 与 selected_engine 与 mac 同名；
+    /// selected_engine 原样保存（mac 的 custom:UUID 等值不会被改写），Windows 只认 free:google、free:bilibili、endpoint。
+    /// endpoint_base_url、endpoint_model 为 Windows 独有，API Key 存在 Windows 凭据管理器里，不进配置文件。
+    /// </summary>
+    public sealed class TranslateSection
+    {
+        public string TargetLanguage { get; set; } = "";
+        public string SelectedEngine { get; set; } = "builtin";
+        public string EndpointBaseUrl { get; set; } = "";
+        public string EndpointModel { get; set; } = "";
     }
 
     public sealed class AfterCaptureSection

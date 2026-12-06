@@ -11,7 +11,7 @@ Program.cs: 进程入口；Velopack 钩子 → capture 无界面命令 → 单�
 App.xaml: 全局样式 Rs.*（按钮、开关、侧栏行、条目行），选中态用色块，不用侧边竖条
 App.xaml.cs: WPF 生命周期，装配 AppServices 与 AppController，自检模式下跑 SelfTest 后退出
 Shell/AppServices.cs: 组合根，唯一的配置、资料库、监听器、快捷键实例；SaveConfig 写盘并重新应用快捷键与开机启动；AppInfo 版本与仓库地址
-Shell/AppController.cs: 总调度，把快捷键、托盘命令、第二实例参数分派到截图、OCR、取色、面板、标注；识别文字按表格（TSV+CF_HTML，点通知换 Markdown）、代码、文字分流
+Shell/AppController.cs: 总调度，把快捷键、托盘命令、第二实例参数分派到截图、滚动截图、录屏、OCR、翻译、取色、面板、标注；识别文字按表格（TSV+CF_HTML，点通知换 Markdown）、代码、文字分流
 Shell/MessageWindow.cs: 隐藏消息窗口，承接 WM_HOTKEY 与 WM_CLIPBOARDUPDATE
 Shell/HotkeyManager.cs: RegisterHotKey 全局快捷键，返回冲突列表；录入时可暂停；VirtualKeys 键名映射
 Shell/TrayIcon.cs: WinForms NotifyIcon 托盘菜单与气泡通知（点击回调）
@@ -37,6 +37,8 @@ Recording/ScreenRecorder.cs: 录屏引擎：可暂停的录制时钟，按帧率
 Recording/Mp4Writer.cs: MediaStreamSource + MediaTranscoder 编 H.264/AAC；编码器按需拉样本，音频按录制时钟节拍取
 Recording/AudioMixer.cs: NAudio WASAPI 系统声音（loopback）与麦克风，各自重采样到 48 kHz 立体声后相加，缺数据补静音
 Recording/RegionFrame.cs: 录制区域外圈虚线框，鼠标穿透、排除截屏
+Translate/TranslationService.cs: 翻译网络层：Google gtx 直连失败走中转（280 字一段）、Bilibili Index 与自定义接口走 OpenAI 兼容 chat；接口密钥存凭据管理器
+Translate/TranslationCard.cs: 选区旁的翻译卡片：先显示「正在翻译」，结果到了填入；可展开原文，复制译文或原文
 Pin/PinWindow.cs: 置顶贴图，滚轮缩放、右键菜单、双击关闭
 Annotate/AnnotateDocument.cs: 标注模型：框、线与箭头、画笔与荧光笔、文字、序号、模糊、聚光、裁剪、背景
 Annotate/AnnotateRenderer.cs: 把文档渲染为位图（导出与预览同一条路径），背景渐变预设；马赛克块取短边三分之一（8–48 px），保证文字不可辨认
@@ -45,8 +47,8 @@ Annotate/AnnotateWindow.cs: 标注窗口：工具栏、颜色、线宽、背景�
 Annotate/AutoRedactor.cs: 自动打码执行者：OCR 与人脸 → Core 算区域 → 一次 Commit 加模糊框，跳过已盖住的区域
 Ocr/OcrService.cs: Windows.Media.Ocr 识别（按系统语言选引擎），RecognizeLinesAsync 输出原图像素的单词框；ZXing 二维码解码
 Ocr/FaceService.cs: Windows.Media.FaceAnalysis 人脸检测，Gray8 输入，大图缩小后换算回原图
-Settings/SettingsWindow.cs: 单例设置窗口，七个页面，修改即保存
-Settings/SettingsControls.cs: 设置行组件工厂（开关、选项、数字、文本、文件夹、快捷键录入、按钮）
+Settings/SettingsWindow.cs: 单例设置窗口，七个页面，修改即保存；截图页含录屏与翻译两段
+Settings/SettingsControls.cs: 设置行组件工厂（开关、选项、数字、文本、密钥、文件夹、快捷键录入、按钮）
 Updates/UpdateService.cs: Velopack 从 GitHub Releases 后台检查并下载，通知点击后重启安装
 Onboarding/WelcomeWindow.cs: 首次启动引导，只出现一次
 Theme/Palette.cs: Rs.* 配色（浅/深）并跟随系统切换；Glyphs 图标码位
@@ -54,7 +56,7 @@ Infrastructure/Native.cs: 全部 P/Invoke 与小工具（窗口边界、隐身�
 Infrastructure/Log.cs: 按天滚动的文本日志
 Infrastructure/L10n.cs: 取文案、切换语言、XAML 的 {l:Loc key} 标记扩展
 Infrastructure/Strings.cs: 中英文案表，一行一个 key
-Diagnostics/SelfTest.cs: --selftest 真机自检：剪贴板入库、全屏截图、各窗口截图、OCR、表格还原、自动打码、二维码、滚动长截图、MP4 与 GIF 录屏、粘贴、快捷键，写 results.json
+Diagnostics/SelfTest.cs: --selftest 真机自检：剪贴板入库、全屏截图、各窗口截图、OCR、表格还原、自动打码、二维码、滚动长截图、MP4 与 GIF 录屏、翻译卡片、粘贴、快捷键，写 results.json
 Assets/: Rockshot.ico、Rockshot-256.png、shutter.wav（CC0）
 
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md

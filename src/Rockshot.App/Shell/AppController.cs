@@ -15,11 +15,13 @@ using Rockshot.App.Ocr;
 using Rockshot.App.Pin;
 using Rockshot.App.QuickAccess;
 using Rockshot.App.Recording;
+using Rockshot.App.Translate;
 using Rockshot.App.Settings;
 using Rockshot.App.Updates;
 using Rockshot.Core.Clips;
 using Rockshot.Core.Config;
 using Rockshot.Core.Ocr;
+using Rockshot.Core.Translate;
 
 namespace Rockshot.App.Shell;
 
@@ -180,6 +182,9 @@ internal sealed class AppController : IQuickAccessActions
                 case ShortcutAction.Record:
                     await Recording.ToggleAsync();
                     break;
+                case ShortcutAction.Translate:
+                    await TranslateCaptureAsync();
+                    break;
                 case ShortcutAction.PickColor:
                     if (await Capture.PickColorAsync() is { } color)
                     {
@@ -262,6 +267,33 @@ internal sealed class AppController : IQuickAccessActions
         var image = await Capture.ScrollingAsync(selection.ScreenRect);
         if (image is null) return;
         Handle(selection with { Image = image });
+    }
+
+    /// <summary>框选文字 → OCR → 自动选目标语言 → 选区旁弹卡片，结果到了填入。</summary>
+    private async Task TranslateCaptureAsync()
+    {
+        var shot = await Capture.SelectTextAsync();
+        if (shot is null) return;
+        var text = await OcrService.RecognizeAsync(shot.Image);
+        if (text.Length == 0)
+        {
+            tray?.Notify(L10n.T("notify.noText"), OcrService.IsAvailable ? L10n.T("notify.noTextBody") : L10n.T("notify.ocrUnavailable"));
+            return;
+        }
+        var options = services.Config.Translate;
+        var target = TranslationText.ResolveTarget(options.TargetLanguage, text, L10n.IsChinese);
+        var targetName = TranslationLanguage.Find(target).NativeName;
+        var card = new TranslationCard(text, targetName, s => services.Library.CopyText(s));
+        card.ShowNear(shot.ScreenRect);
+        try
+        {
+            card.ShowResult(await TranslationService.TranslateAsync(text, target, options), targetName);
+        }
+        catch (Exception e)
+        {
+            Log.Warn($"Translate failed: {e.Message}");
+            card.ShowError(e.Message);
+        }
     }
 
     private void OpenAnnotateFromClipboardOrFile()
