@@ -42,6 +42,11 @@ internal partial class ClipboardPanel : Window
         {
             if (!modal && IsVisible) Hide();
         };
+        // 建议是独立的 Popup 窗口，不随面板隐藏，要手动收起
+        IsVisibleChanged += (_, _) =>
+        {
+            if (!IsVisible) vm.DismissSuggestions();
+        };
         library.Changed += () => Dispatcher.BeginInvoke(() =>
         {
             if (IsVisible) ScheduleReload();

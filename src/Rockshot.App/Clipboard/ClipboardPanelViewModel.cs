@@ -191,6 +191,8 @@ internal sealed class ClipboardPanelViewModel : Observable
 
     public void ApplySuggestion(string token) => Search = ClipSmartQuery.ApplySuggestion(token, search);
 
+    public void DismissSuggestions() => Suggestions = [];
+
     public SidebarRow? SelectedSidebar
     {
         get => selectedSidebar;

@@ -67,7 +67,8 @@ internal sealed partial class SelfTest
             await controller.Recording.RecordForTestAsync(region, TimeSpan.FromSeconds(6.5), whileRecording: async () =>
             {
                 await Task.Delay(5900);
-                SaveScreen("record-muted-mic");
+                // 浮条排除截屏，整屏截图拍不到，直接渲染窗口
+                if (controller.Recording.Bar is { } bar) SaveWindow(bar, "record-muted-mic");
             });
         }
         finally
@@ -110,7 +111,7 @@ internal sealed partial class SelfTest
         controller.PasteQueue.Enqueue(items);
         await Idle(300);
         var status = $"{queue.Position}/{queue.TotalCount}";
-        SaveScreen("paste-stack");
+        SaveWindow(controller.PasteQueue.Bar ?? throw new InvalidOperationException("no capsule"), "paste-stack");
         queue.Stop();
         if (queue.IsActive) throw new InvalidOperationException("stack still active after stop");
         return status;
@@ -124,12 +125,16 @@ internal sealed partial class SelfTest
         await Idle(500);
         if (!vm.HasSuggestions) throw new InvalidOperationException("no slash suggestions");
         var suggestions = string.Join(" ", vm.Suggestions);
-        SaveWindow(controller.Panel, "panel-slash");
+        // 建议是 Popup 独立窗口，要看合成后的屏幕
+        SaveScreen("panel-slash");
         vm.ApplySuggestion(vm.Suggestions[0]);
         await Idle(400);
         SaveWindow(controller.Panel, "panel-slash-applied");
-        vm.Search = "";
+        vm.Search = "/co";
+        await Idle(200);
         controller.Panel.Hide();
+        await Idle(200);
+        if (vm.HasSuggestions) throw new InvalidOperationException("suggestions stayed open after the panel hid");
         return suggestions;
     }
 }

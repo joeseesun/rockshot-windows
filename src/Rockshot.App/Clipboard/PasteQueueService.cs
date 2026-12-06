@@ -27,6 +27,8 @@ internal sealed class PasteQueueService
     private Button? orderButton, collectButton;
 
     public PasteQueue Queue { get; }
+    /// <summary>底部胶囊（自检截图用）；队列不活跃时为 null。</summary>
+    public FloatingBar? Bar => bar;
 
     public PasteQueueService(ClipLibrary library, AppServices services)
     {
