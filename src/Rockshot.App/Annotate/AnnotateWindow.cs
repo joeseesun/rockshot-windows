@@ -1,6 +1,6 @@
 /**
- * [INPUT]: 依赖 Annotate/AnnotateCanvas、Annotate/AnnotateRenderer、Capture/ImageCodec、Clipboard/ClipboardWriter、Pin/PinWindow、Theme/Palette、Infrastructure/L10n
- * [OUTPUT]: AnnotateWindow（Open 打开图片或文件；工具栏、颜色、线宽、背景、缩放、复制、保存、另存为、钉图）
+ * [INPUT]: 依赖 Annotate/AnnotateCanvas、Annotate/AnnotateRenderer、Annotate/AutoRedactor、Capture/ImageCodec、Clipboard/ClipboardWriter、Pin/PinWindow、Theme/Palette、Infrastructure/L10n
+ * [OUTPUT]: AnnotateWindow（Open 打开图片或文件；工具栏、颜色、线宽、背景、缩放、复制、保存、另存为、钉图、自动打码）
  * [POS]: 标注编辑器窗口。工具键位与 macOS 相同（V R F O A L P H T N B S C）。
  *        保存写回原文件（编码按扩展名），没有原文件时走另存为；保存后通知 ClipLibrary 刷新缩略图与文字索引。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -19,6 +19,7 @@ using Rockshot.App.Clipboard;
 using Rockshot.App.Infrastructure;
 using Rockshot.App.Pin;
 using Rockshot.App.Theme;
+using Rockshot.Core.Privacy;
 
 namespace Rockshot.App.Annotate;
 
@@ -60,6 +61,7 @@ internal sealed class AnnotateWindow : Window
     private readonly CheckBox backgroundToggle = new() { VerticalAlignment = VerticalAlignment.Center };
     private readonly StackPanel backgroundOptions = new() { Orientation = Orientation.Horizontal, Visibility = Visibility.Collapsed };
     private readonly Slider paddingSlider = new() { Minimum = 16, Maximum = 160, Width = 110, VerticalAlignment = VerticalAlignment.Center, Value = 64 };
+    private readonly TextBlock statusLabel = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
     private TextBox? editor;
     private bool dirty;
     private double zoom = 1;
@@ -233,6 +235,8 @@ internal sealed class AnnotateWindow : Window
         bar.Children.Add(strokes);
 
         var history = new StackPanel { Orientation = Orientation.Horizontal };
+        history.Children.Add(BuildRedactButton());
+        history.Children.Add(Divider());
         history.Children.Add(GlyphButton(Glyphs.Undo, "annotate.undo", canvas.Undo));
         history.Children.Add(GlyphButton(Glyphs.Redo, "annotate.redo", canvas.Redo));
         DockPanel.SetDock(history, Dock.Right);
@@ -279,6 +283,9 @@ internal sealed class AnnotateWindow : Window
         bg.Children.Add(backgroundOptions);
         DockPanel.SetDock(bg, Dock.Left);
         bar.Children.Add(bg);
+        statusLabel.Foreground = Palette.Brush("Rs.TextMuted");
+        DockPanel.SetDock(statusLabel, Dock.Left);
+        bar.Children.Add(statusLabel);
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal };
         actions.Children.Add(GlyphButton(Glyphs.ZoomOut, "annotate.zoomOut", () => SetZoom(zoom / 1.25)));
@@ -304,6 +311,70 @@ internal sealed class AnnotateWindow : Window
             BorderThickness = new Thickness(0, 1, 0, 0),
             Child = bar,
         };
+    }
+
+    // ============================================================
+    // MARK: - Auto redaction
+    // ============================================================
+
+    /// <summary>「自动打码」按钮：点击弹出 敏感信息 / 人脸 / 全部 三项。</summary>
+    private Button BuildRedactButton()
+    {
+        var button = new Button
+        {
+            Content = L10n.T("annotate.redact"), ToolTip = L10n.T("annotate.redact.tip"),
+            Padding = new Thickness(12, 4, 12, 4), VerticalAlignment = VerticalAlignment.Center,
+        };
+        var menu = new ContextMenu { PlacementTarget = button, Placement = PlacementMode.Bottom };
+        foreach (var (key, target) in new[]
+                 {
+                     ("annotate.redact.text", RedactionTarget.Text),
+                     ("annotate.redact.faces", RedactionTarget.Faces),
+                     ("annotate.redact.all", RedactionTarget.All),
+                 })
+        {
+            var item = new MenuItem { Header = L10n.T(key) };
+            item.Click += async (_, _) => await RedactAsync(button, target);
+            menu.Items.Add(item);
+        }
+        button.Click += (_, _) => menu.IsOpen = true;
+        return button;
+    }
+
+    private async Task RedactAsync(Button button, RedactionTarget target)
+    {
+        CommitTextEditor();
+        button.IsEnabled = false;
+        ShowStatus(L10n.T("annotate.redact.working"));
+        try
+        {
+            var count = await AutoRedactor.ApplyAsync(canvas, target);
+            ShowStatus(count > 0 ? string.Format(L10n.T("annotate.redact.done"), count) : L10n.T("annotate.redact.none"));
+        }
+        catch (Exception e)
+        {
+            Log.Error("Auto redaction failed", e);
+            ShowStatus(L10n.T("annotate.redact.failed"));
+        }
+        finally
+        {
+            button.IsEnabled = true;
+        }
+    }
+
+    private System.Windows.Threading.DispatcherTimer? statusTimer;
+
+    private void ShowStatus(string text)
+    {
+        statusLabel.Text = text;
+        statusTimer?.Stop();
+        statusTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+        statusTimer.Tick += (_, _) =>
+        {
+            statusTimer?.Stop();
+            statusLabel.Text = "";
+        };
+        statusTimer.Start();
     }
 
     private static Path IconPath(string data) => new()

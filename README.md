@@ -11,8 +11,9 @@ A screenshot tool and clipboard history in one small Windows app. It is the Wind
 | 区域 / 全屏 / 窗口截图 | 多显示器、混合 DPI；悬停自动吸附窗口；放大镜像素级对齐；可重复上次区域、延时截图 |
 | 快速访问卡片 | 截图后在角落出现：复制、保存、编辑、贴图、删除，可直接拖进聊天软件 |
 | 标注编辑器 | 矩形、椭圆、箭头、直线、画笔、荧光笔、文字、序号、模糊、聚光、裁剪、渐变背景；撤销重做 |
+| 自动打码 | 一键找出邮箱、手机号、银行卡、身份证、IP、密码与 API 令牌，以及人脸，全部模糊，一步撤销 |
 | 贴图 | 置顶浮窗，滚轮缩放，调整透明度 |
-| 文字识别 OCR | 框选即识别并复制，中英文都支持；自动识别二维码 |
+| 文字识别 OCR | 框选即识别并复制，中英文都支持；自动识别二维码；表格截图粘到 Excel、WPS、飞书即为表格（也可复制 Markdown）；代码截图去行号、保留缩进 |
 | 取色 | 点一下复制 HEX |
 | 剪贴板历史 | 文本、链接、代码、颜色、图片、文件自动分类；搜索 `#标签` `type:image` `from:chrome` `is:fav`；Ctrl+1..9 快速粘贴；文本转换 |
 | 隐私 | 尊重密码管理器的「不记录」标记，可排除指定应用，可暂停或忽略下一次复制；数据只在本机 |
@@ -23,8 +24,9 @@ A screenshot tool and clipboard history in one small Windows app. It is the Wind
 | Area / fullscreen / window capture | Multi-monitor and mixed DPI, window snapping, pixel magnifier, repeat last area, delayed capture |
 | Quick Access card | Copy, save, edit, pin, delete, or drag the shot straight into another app |
 | Annotation editor | Shapes, arrows, pen, highlighter, text, counters, blur, spotlight, crop, gradient background, undo/redo |
+| Auto redact | Finds emails, phone numbers, card numbers, national IDs, IPs, passwords, API tokens and faces, and blurs them in one undoable step |
 | Pin | Always-on-top image with zoom and opacity |
-| OCR | Select an area to copy its text; QR codes are decoded too |
+| OCR | Select an area to copy its text; QR codes are decoded too; tables paste into Excel as cells (or copy as Markdown); code keeps its indentation without line numbers |
 | Color picker | Click to copy the HEX value |
 | Clipboard history | Auto-categorized items, search syntax, Ctrl+1..9 quick paste, text transforms |
 | Privacy | Honors password-manager "do not record" flags, app exclusions, pause; everything stays local |

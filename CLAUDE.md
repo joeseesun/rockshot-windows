@@ -5,16 +5,16 @@ macOS 版在 joeseesun/rockshot。跨平台契约（数据结构、分类规则�
 docs/spec/CROSS_PLATFORM.md；功能对齐表在 docs/spec/WINDOWS_PARITY.md。改契约先改那里，再改这里。
 
 <directory>
-src/Rockshot.Core/ - 纯 .NET 逻辑层，无 UI，跨平台可测 (6 子目录: Clips, Storage, Config, Capture, Input, Text)
+src/Rockshot.Core/ - 纯 .NET 逻辑层，无 UI，跨平台可测 (8 子目录: Clips, Storage, Config, Capture, Input, Text, Ocr, Privacy)
 src/Rockshot.App/ - WPF 应用层：截图、剪贴板监听与面板、标注、贴图、设置、更新、自检 (13 子目录: Shell, Capture, Clipboard, Annotate, Pin, QuickAccess, Settings, Ocr, Updates, Onboarding, Theme, Infrastructure, Diagnostics)
-tests/Rockshot.Core.Tests/ - Core 单测与界面文案覆盖扫描 (4 个测试文件)
+tests/Rockshot.Core.Tests/ - Core 单测与界面文案覆盖扫描 (5 个测试文件)
 assets/brand/ - 1024 图标原图
 .github/workflows/ - ci.yml 真机自检；release.yml 打 v* 标签后用 Velopack 发布；install-check.yml 静默安装、运行、卸载验收
 </directory>
 
 <config>
 Rockshot.slnx - 解决方案：Core、App、Core.Tests
-Directory.Build.props - 统一版本号 0.1.0、LangVersion、Nullable
+Directory.Build.props - 统一版本号 0.2.0、LangVersion、Nullable
 src/Rockshot.App/app.manifest - PerMonitorV2 DPI、长路径
 THIRD_PARTY_NOTICES.md - 快门音效与 NuGet 依赖许可
 </config>

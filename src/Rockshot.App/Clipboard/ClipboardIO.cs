@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 WPF Clipboard / DataObject、Infrastructure/Native、Capture/ImageCodec、Capture/WindowFinder、Rockshot.Core.Clips
- * [OUTPUT]: ClipFormats（格式名常量）、ClipboardReader.Read（剪贴板 → ClipboardSnapshot）、ClipboardWriter（写回、写图片、写文本；记录自写序号）
+ * [OUTPUT]: ClipFormats（格式名常量）、ClipboardReader.Read（剪贴板 → ClipboardSnapshot）、ClipboardWriter（写回、写图片、写文本、写表格；记录自写序号）
  * [POS]: 本应用读写系统剪贴板的唯一出口。读取时跳过声明不入历史的内容（CROSS_PLATFORM.md 第 6 节）；
  *        写入时记下剪贴板序号，ClipboardMonitor 据此跳过「不该入库」的自写。
  *        剪贴板被别的进程占用时会抛 COMException，这里统一重试。
@@ -163,6 +163,15 @@ internal static class ClipboardWriter
     {
         var data = new DataObject();
         data.SetText(text, TextDataFormat.UnicodeText);
+        return Write(data, ingest);
+    }
+
+    /// <summary>写表格：TSV 纯文本 + CF_HTML。Excel、WPS、飞书粘贴为多格表格，记事本粘贴为制表符文本。</summary>
+    public static bool WriteTable(string tsv, string htmlFragment, bool ingest)
+    {
+        var data = new DataObject();
+        data.SetText(tsv, TextDataFormat.UnicodeText);
+        data.SetData(DataFormats.Html, Rockshot.Core.Clips.CfHtml.Wrap(htmlFragment));
         return Write(data, ingest);
     }
 

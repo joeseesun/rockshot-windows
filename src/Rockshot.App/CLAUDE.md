@@ -11,7 +11,7 @@ Program.cs: 进程入口；Velopack 钩子 → capture 无界面命令 → 单�
 App.xaml: 全局样式 Rs.*（按钮、开关、侧栏行、条目行），选中态用色块，不用侧边竖条
 App.xaml.cs: WPF 生命周期，装配 AppServices 与 AppController，自检模式下跑 SelfTest 后退出
 Shell/AppServices.cs: 组合根，唯一的配置、资料库、监听器、快捷键实例；SaveConfig 写盘并重新应用快捷键与开机启动；AppInfo 版本与仓库地址
-Shell/AppController.cs: 总调度，把快捷键、托盘命令、第二实例参数分派到截图、OCR、取色、面板、标注；实现快速访问动作
+Shell/AppController.cs: 总调度，把快捷键、托盘命令、第二实例参数分派到截图、OCR、取色、面板、标注；识别文字按表格（TSV+CF_HTML，点通知换 Markdown）、代码、文字分流
 Shell/MessageWindow.cs: 隐藏消息窗口，承接 WM_HOTKEY 与 WM_CLIPBOARDUPDATE
 Shell/HotkeyManager.cs: RegisterHotKey 全局快捷键，返回冲突列表；录入时可暂停；VirtualKeys 键名映射
 Shell/TrayIcon.cs: WinForms NotifyIcon 托盘菜单与气泡通知（点击回调）
@@ -23,7 +23,7 @@ Capture/CountdownWindow.cs: 延时截图倒计时，Esc 取消
 Capture/CaptureService.cs: 区域、全屏、窗口、重复区域、延时、选文字、取色；选区期间隐藏自家浮层
 Capture/ImageCodec.cs: PNG/JPEG 用 WPF 编码，WebP 用 SkiaSharp；解码、缩略图、像素格式规范化
 Capture/PostCaptureHandler.cs: 截图后续：快门声、按模板命名保存或放临时目录、复制、入历史、请求快速访问或标注
-Clipboard/ClipboardIO.cs: 读取剪贴板为 ClipboardSnapshot（尊重排除格式与排除进程）；写入并用序号抑制自写入库
+Clipboard/ClipboardIO.cs: 读取剪贴板为 ClipboardSnapshot（尊重排除格式与排除进程）；写入（含表格 TSV+CF_HTML）并用序号抑制自写入库
 Clipboard/ClipboardMonitor.cs: AddClipboardFormatListener + 120 ms 去抖；暂停、忽略下一次
 Clipboard/ClipLibrary.cs: 资料库的应用侧门面：入库、载荷、截图历史、复制、粘贴（Paster 恢复焦点后 SendInput Ctrl+V）、图片 OCR 补全
 Clipboard/ClipboardPanelViewModel.cs: 面板状态：侧栏分类与标签计数、搜索、按天分组、缩略图懒加载、预览
@@ -34,8 +34,10 @@ Pin/PinWindow.cs: 置顶贴图，滚轮缩放、右键菜单、双击关闭
 Annotate/AnnotateDocument.cs: 标注模型：框、线与箭头、画笔与荧光笔、文字、序号、模糊、聚光、裁剪、背景
 Annotate/AnnotateRenderer.cs: 把文档渲染为位图（导出与预览同一条路径），背景渐变预设
 Annotate/AnnotateCanvas.cs: 交互画布：工具状态机、选中与拖动、撤销重做
-Annotate/AnnotateWindow.cs: 标注窗口：工具栏、颜色、线宽、背景、复制/贴图/保存/另存为，未保存提示
-Ocr/OcrService.cs: Windows.Media.Ocr 识别（按系统语言选引擎）与 ZXing 二维码解码
+Annotate/AnnotateWindow.cs: 标注窗口：工具栏、颜色、线宽、背景、自动打码菜单、复制/贴图/保存/另存为，未保存提示
+Annotate/AutoRedactor.cs: 自动打码执行者：OCR 与人脸 → Core 算区域 → 一次 Commit 加模糊框，跳过已盖住的区域
+Ocr/OcrService.cs: Windows.Media.Ocr 识别（按系统语言选引擎），RecognizeLinesAsync 输出原图像素的单词框；ZXing 二维码解码
+Ocr/FaceService.cs: Windows.Media.FaceAnalysis 人脸检测，Gray8 输入，大图缩小后换算回原图
 Settings/SettingsWindow.cs: 单例设置窗口，七个页面，修改即保存
 Settings/SettingsControls.cs: 设置行组件工厂（开关、选项、数字、文本、文件夹、快捷键录入、按钮）
 Updates/UpdateService.cs: Velopack 从 GitHub Releases 后台检查并下载，通知点击后重启安装
@@ -45,7 +47,7 @@ Infrastructure/Native.cs: 全部 P/Invoke 与小工具（窗口边界、隐身�
 Infrastructure/Log.cs: 按天滚动的文本日志
 Infrastructure/L10n.cs: 取文案、切换语言、XAML 的 {l:Loc key} 标记扩展
 Infrastructure/Strings.cs: 中英文案表，一行一个 key
-Diagnostics/SelfTest.cs: --selftest 真机自检：剪贴板入库、全屏截图、各窗口截图、OCR、二维码、粘贴、快捷键，写 results.json
+Diagnostics/SelfTest.cs: --selftest 真机自检：剪贴板入库、全屏截图、各窗口截图、OCR、表格还原、自动打码、二维码、粘贴、快捷键，写 results.json
 Assets/: Rockshot.ico、Rockshot-256.png、shutter.wav（CC0）
 
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md

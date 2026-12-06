@@ -14,6 +14,7 @@ Clips/ClipFeed.cs: 面板条目抽象 FeedItem（剪贴/截图两种）、FeedCa
 Clips/ClipSearchQuery.cs: 搜索语法 #tag、type:、from:、is:fav 与普通词
 Clips/ClipTextTransform.cs: 12 种文本转换（大小写、命名风格、JSON、Base64、URL）
 Clips/FeedBuilder.cs: 合并剪贴与截图、按分类与查询过滤、按天分组
+Clips/CfHtml.cs: HTML 片段包成 CF_HTML，偏移按 UTF-8 字节；表格粘到 Excel、WPS、飞书靠它
 Storage/AppPaths.cs: 数据目录与配置路径，支持 ROCKSHOT_DATA_DIR / ROCKSHOT_CONFIG 覆盖
 Storage/LibraryStore.cs: SQLite 资料库（clipRecord、captureHistory、captureFavorite、captureText），写后发 Changed
 Storage/PayloadStore.cs: 剪贴载荷目录 <uuid>/manifest.json + N.bin + image.png + thumb.png，清理孤儿
@@ -23,5 +24,12 @@ Config/RockshotConfig.cs: config.toml 的强类型模型与默认快捷键
 Config/ConfigStore.cs: 读写 TOML；保留未知键；任一值非法则整份回退默认并报告问题
 Text/TextFold.cs: 搜索用的大小写与全半角折叠
 Text/OcrText.cs: OCR 结果拼行，删去中日韩字间空格
+Ocr/OcrLayout.cs: OCR 输入模型 OcrBox、OcrWord、OcrLine；原图像素、原点左上；BoxOfRange 把字符区间换成单词框并集
+Ocr/OcrRows.cs: 表格与代码共用的几何底座：按单词间距切单元格、按行聚类、中位数、终端列宽
+Ocr/OcrTable.cs: 表格还原（列间空白竖带、合并格、去空列、段落与编号列表排除、数字列修复、表头判定）与 TSV、CSV、Markdown、HTML 输出
+Ocr/OcrCode.cs: 代码还原（删行号单词、按左边缘量化缩进、按行距补空行、JSON 重排）与终端、JSON、YAML、源码分类
+Ocr/OcrStructuredAnalyzer.cs: 唯一裁决点：表格、代码还是文字；代码优先，YAML 与无块结构的多列源码让给表格
+Privacy/SensitiveDataDetector.cs: 敏感文字规则：邮箱、银行卡（Luhn）、手机号、身份证（校验位）、SSN、IPv4、凭据、令牌、链接
+Privacy/SensitiveRegions.cs: 字符区间 → 像素框，加边距、裁剪、合并；人脸框外扩规则
 
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
