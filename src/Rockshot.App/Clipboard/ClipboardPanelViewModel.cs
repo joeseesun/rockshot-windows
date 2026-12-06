@@ -128,6 +128,7 @@ internal sealed class ClipboardPanelViewModel : Observable
     private readonly ClipLibrary library;
     private readonly DispatcherTimer searchDebounce;
     private readonly Dictionary<string, BitmapSource> thumbnailCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Queue<string> thumbnailOrder = new();
     private List<FeedRow> allRows = [];
     private string search = "";
     private SidebarRow? selectedSidebar;
@@ -357,6 +358,7 @@ internal sealed class ClipboardPanelViewModel : Observable
     {
         if (thumbnailCache.Count <= 32) return;
         thumbnailCache.Clear();
+        thumbnailOrder.Clear();
         foreach (var row in allRows) row.Thumbnail = null;
     }
 
@@ -371,7 +373,12 @@ internal sealed class ClipboardPanelViewModel : Observable
         Task.Run(() => ImageCodec.LoadThumbnail(path, 160)).ContinueWith(t =>
         {
             if (!t.IsCompletedSuccessfully || t.Result is not { } bmp) return;
-            if (thumbnailCache.Count >= 128) thumbnailCache.Clear();
+            if (!thumbnailCache.ContainsKey(path))
+            {
+                while (thumbnailCache.Count >= 128 && thumbnailOrder.TryDequeue(out var oldest))
+                    thumbnailCache.Remove(oldest);
+                thumbnailOrder.Enqueue(path);
+            }
             thumbnailCache[path] = bmp;
             row.Thumbnail = bmp;
         }, TaskScheduler.FromCurrentSynchronizationContext());
