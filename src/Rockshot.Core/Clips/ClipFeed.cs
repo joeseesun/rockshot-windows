@@ -38,8 +38,10 @@ public abstract record FeedItem
     public virtual IReadOnlyList<string> Tags => [];
     public abstract string? SourceAppName { get; }
     public abstract string? SourceAppId { get; }
-    /// <summary>`type:` 搜索使用的名字集合。</summary>
-    public abstract IReadOnlySet<string> TypeNames { get; }
+    private IReadOnlySet<string>? cachedTypeNames;
+    /// <summary>`type:` 搜索使用的名字集合（按需计算一次并缓存）。</summary>
+    public IReadOnlySet<string> TypeNames => cachedTypeNames ??= ComputeTypeNames();
+    protected abstract IReadOnlySet<string> ComputeTypeNames();
     public abstract string SearchableText { get; }
 
     private string? folded;
@@ -60,15 +62,12 @@ public sealed record ClipFeedItem(ClipRecord Record) : FeedItem
     public ClipFileFamily? FileFamily =>
         Record.Kind == ClipKind.File ? ClipFileFamilies.Of(Record.FileList) : null;
 
-    public override IReadOnlySet<string> TypeNames
+    protected override IReadOnlySet<string> ComputeTypeNames()
     {
-        get
-        {
-            var names = new HashSet<string>(Record.Kind.SearchAliases());
-            foreach (var p in Record.FileList) names.Add(ClipClassifier.Extension(p));
-            if (FileFamily is { } f) names.UnionWith(f.SearchAliases());
-            return names;
-        }
+        var names = new HashSet<string>(Record.Kind.SearchAliases());
+        foreach (var p in Record.FileList) names.Add(ClipClassifier.Extension(p));
+        if (FileFamily is { } f) names.UnionWith(f.SearchAliases());
+        return names;
     }
 
     public override string SearchableText =>
@@ -84,7 +83,7 @@ public sealed record CaptureFeedItem(CaptureRecord Record, string? RecognizedTex
     public override string? SourceAppName => "Rockshot";
     public override string? SourceAppId => "rockshot.exe";
 
-    public override IReadOnlySet<string> TypeNames => new HashSet<string>
+    protected override IReadOnlySet<string> ComputeTypeNames() => new HashSet<string>
     {
         "capture", "screenshot", Record.CaptureType == CaptureType.Video ? "video" : "screenshot",
         ClipClassifier.Extension(Record.FilePath),

@@ -24,7 +24,7 @@ public sealed class LibraryStore : IDisposable
     {
         db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = databaseFile, Pooling = false }.ToString());
         db.Open();
-        Exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;");
+        Exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY; PRAGMA busy_timeout=3000;");
         Migrate();
     }
 
@@ -129,7 +129,9 @@ public sealed class LibraryStore : IDisposable
     {
         lock (gate)
         {
+            using var tx = db.BeginTransaction();
             foreach (var id in ids) Exec("DELETE FROM clipRecord WHERE id=$id", ("$id", id.ToString()));
+            tx.Commit();
             Notify();
         }
     }
@@ -160,8 +162,13 @@ public sealed class LibraryStore : IDisposable
             }
             if (maxCount > 0)
                 foreach (var r in candidates.Skip(maxCount)) victims.Add(r.Id);
-            foreach (var id in victims) Exec("DELETE FROM clipRecord WHERE id=$id", ("$id", id.ToString()));
-            if (victims.Count > 0) Notify();
+            if (victims.Count > 0)
+            {
+                using var tx = db.BeginTransaction();
+                foreach (var id in victims) Exec("DELETE FROM clipRecord WHERE id=$id", ("$id", id.ToString()));
+                tx.Commit();
+                Notify();
+            }
             return victims.ToList();
         }
     }
@@ -198,12 +205,14 @@ public sealed class LibraryStore : IDisposable
     {
         lock (gate)
         {
+            using var tx = db.BeginTransaction();
             foreach (var id in ids)
             {
                 Exec("DELETE FROM captureHistory WHERE id=$id", ("$id", id.ToString()));
                 Exec("DELETE FROM captureFavorite WHERE captureID=$id", ("$id", id.ToString()));
                 Exec("DELETE FROM captureText WHERE captureID=$id", ("$id", id.ToString()));
             }
+            tx.Commit();
             Notify();
         }
     }
@@ -251,12 +260,17 @@ public sealed class LibraryStore : IDisposable
                 foreach (var c in candidates.Where(c => c.CapturedAt < now.AddDays(-retentionDays))) victims[c.Id] = c;
             if (maxCount > 0)
                 foreach (var c in candidates.Skip(maxCount)) victims[c.Id] = c;
-            foreach (var id in victims.Keys)
+            if (victims.Count > 0)
             {
-                Exec("DELETE FROM captureHistory WHERE id=$id", ("$id", id.ToString()));
-                Exec("DELETE FROM captureText WHERE captureID=$id", ("$id", id.ToString()));
+                using var tx = db.BeginTransaction();
+                foreach (var id in victims.Keys)
+                {
+                    Exec("DELETE FROM captureHistory WHERE id=$id", ("$id", id.ToString()));
+                    Exec("DELETE FROM captureText WHERE captureID=$id", ("$id", id.ToString()));
+                }
+                tx.Commit();
+                Notify();
             }
-            if (victims.Count > 0) Notify();
             return victims.Values.ToList();
         }
     }

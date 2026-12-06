@@ -22,7 +22,7 @@ Capture/CaptureNaming.cs: 文件名模板渲染与重名追加 _2
 Input/HotkeyGesture.cs: 快捷键文本 "Ctrl+Alt+Shift+4" 的解析与输出
 Config/RockshotConfig.cs: config.toml 的强类型模型与默认快捷键
 Config/ConfigStore.cs: 读写 TOML；保留未知键；任一值非法则整份回退默认并报告问题
-Text/TextFold.cs: 搜索用的大小写与全半角折叠
+Text/TextFold.cs: 搜索用的大小写与变音折叠（含纯 ASCII/CJK 单遍快路径）及 PngHeader 零解码读取 PNG 宽高
 Text/OcrText.cs: OCR 结果拼行，删去中日韩字间空格
 Ocr/OcrLayout.cs: OCR 输入模型 OcrBox、OcrWord、OcrLine；原图像素、原点左上；BoxOfRange 把字符区间换成单词框并集
 Ocr/OcrRows.cs: 表格与代码共用的几何底座：按单词间距切单元格、按行聚类、中位数、终端列宽

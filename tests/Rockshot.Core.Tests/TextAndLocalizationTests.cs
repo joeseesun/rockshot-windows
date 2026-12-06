@@ -25,6 +25,30 @@ public class OcrTextTests
     [Fact]
     public void JoinsLinesAndDropsEmpty() =>
         Assert.Equal("第一\nline two", OcrText.JoinLines(["第 一", "", "line two"]));
+
+    [Fact]
+    public void TextFoldFastPathAndUnicodeDiacriticsMatch()
+    {
+        Assert.Equal("hello world 中文标点，。！", TextFold.Fold("Hello World 中文标点，。！"));
+        Assert.Equal("cafe naive uber", TextFold.Fold("Café naïve über"));
+    }
+
+    [Fact]
+    public void PngHeaderReadsDimensionsWithoutDecodingBitmap()
+    {
+        byte[] header =
+        [
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+            0x00, 0x00, 0x0A, 0x00, // width = 2560
+            0x00, 0x00, 0x06, 0x74, // height = 1652
+            0x08, 0x06, 0x00, 0x00, 0x00
+        ];
+        Assert.True(PngHeader.TryReadDimensions(header, out var w, out var h));
+        Assert.Equal(2560, w);
+        Assert.Equal(1652, h);
+        Assert.False(PngHeader.TryReadDimensions([1, 2, 3], out _, out _));
+    }
 }
 
 public partial class LocalizationCoverageTests
