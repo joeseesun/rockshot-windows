@@ -348,9 +348,16 @@ internal sealed class ClipboardPanelViewModel : Observable
         {
             row.Index = index++;
             Rows.Add(row);
-            LoadThumbnail(row);
+            if (row.Index <= 48) LoadThumbnail(row);
         }
         Selected = Rows.FirstOrDefault(r => r.Item.Id == keep) ?? Rows.FirstOrDefault();
+    }
+
+    public void TrimIdleCache()
+    {
+        if (thumbnailCache.Count <= 32) return;
+        thumbnailCache.Clear();
+        foreach (var row in allRows) row.Thumbnail = null;
     }
 
     private void LoadThumbnail(FeedRow row)
@@ -363,7 +370,8 @@ internal sealed class ClipboardPanelViewModel : Observable
         }
         Task.Run(() => ImageCodec.LoadThumbnail(path, 160)).ContinueWith(t =>
         {
-            if (t.Result is not { } bmp) return;
+            if (!t.IsCompletedSuccessfully || t.Result is not { } bmp) return;
+            if (thumbnailCache.Count >= 128) thumbnailCache.Clear();
             thumbnailCache[path] = bmp;
             row.Thumbnail = bmp;
         }, TaskScheduler.FromCurrentSynchronizationContext());

@@ -77,15 +77,23 @@ internal static class ClipboardReader
                     png = ImageCodec.EncodePng(bmp);
                 if (png is not null)
                 {
-                    try
+                    if (Rockshot.Core.Text.PngHeader.TryReadDimensions(png, out var pw, out var ph))
                     {
-                        var decoded = ImageCodec.Decode(png);
-                        w = decoded.PixelWidth;
-                        h = decoded.PixelHeight;
+                        w = pw;
+                        h = ph;
                     }
-                    catch (Exception e) when (e is NotSupportedException or InvalidDataException or COMException or FileFormatException)
+                    else
                     {
-                        png = null;
+                        try
+                        {
+                            var decoded = ImageCodec.Decode(png);
+                            w = decoded.PixelWidth;
+                            h = decoded.PixelHeight;
+                        }
+                        catch (Exception e) when (e is NotSupportedException or InvalidDataException or COMException or FileFormatException)
+                        {
+                            png = null;
+                        }
                     }
                 }
             }
