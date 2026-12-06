@@ -192,10 +192,57 @@ internal sealed class SelfTest(AppServices services, AppController controller, s
     {
         var screen = ScreenGrabber.Grab(includeCursor: false);
         var session = SelectionSession.ShowForInspection(screen, WindowFinder.List());
-        await Idle(600);
+        await Idle(400);
+        if (session.Overlays.FirstOrDefault() is { } primary)
+        {
+            primary.InspectAtScreenPoint(
+                primary.Monitor.Bounds.X + primary.Monitor.Bounds.Width / 2,
+                primary.Monitor.Bounds.Y + primary.Monitor.Bounds.Height / 2);
+        }
+        await Idle(200);
         SaveScreen("overlay");
         session.Cancel();
-        return $"{screen.Monitors.Count} monitors";
+
+        // 纯白悬停窗口复现（#FFFFFF 无暗色遮罩）：断言十字虚线在纯白背景上仍有深色对比像素
+        var whitePixels = new byte[screen.Bounds.Width * screen.Bounds.Height * 4];
+        Array.Fill(whitePixels, (byte)0xFF);
+        var whiteBitmap = BitmapSource.Create(
+            screen.Bounds.Width, screen.Bounds.Height, 96, 96,
+            PixelFormats.Bgra32, null, whitePixels, screen.Bounds.Width * 4);
+        whiteBitmap.Freeze();
+        var whiteScreen = new ScreenImage(whiteBitmap, screen.Bounds, screen.Monitors);
+        var fullWhiteWindows = screen.Monitors
+            .Select(m => new WindowCandidate(IntPtr.Zero, m.Bounds, "WhiteCanvas", null))
+            .ToList();
+        var lightSession = SelectionSession.ShowForInspection(whiteScreen, fullWhiteWindows);
+        try
+        {
+            await Idle(400);
+            var w = lightSession.Overlays.FirstOrDefault() ?? throw new InvalidOperationException("no overlay window");
+            w.InspectAtScreenPoint(
+                w.Monitor.Bounds.X + w.Monitor.Bounds.Width / 2,
+                w.Monitor.Bounds.Y + w.Monitor.Bounds.Height / 2);
+            await Idle(200);
+            var rendered = RenderWindow(w);
+            Save(rendered, "overlay-light");
+
+            var sampleW = Math.Min(120, rendered.PixelWidth / 4);
+            var sampleX = Math.Max(8, rendered.PixelWidth / 2 - sampleW - 40);
+            var sampleY = Math.Clamp(rendered.PixelHeight / 2 - 4, 0, Math.Max(0, rendered.PixelHeight - 9));
+            var sampleH = Math.Min(9, rendered.PixelHeight - sampleY);
+            var band = new byte[sampleW * sampleH * 4];
+            rendered.CopyPixels(new Int32Rect(sampleX, sampleY, sampleW, sampleH), band, sampleW * 4, 0);
+            var darkest = 255;
+            for (var i = 0; i < band.Length; i += 4)
+                darkest = Math.Min(darkest, Math.Min(band[i], Math.Min(band[i + 1], band[i + 2])));
+            if (darkest > 210)
+                throw new InvalidOperationException($"crosshair invisible on white backdrop (darkest={darkest})");
+        }
+        finally
+        {
+            lightSession.Cancel();
+        }
+        return $"{screen.Monitors.Count} monitors, light contrast ok";
     }
 
     private async Task<string> OcrAsync()
@@ -314,7 +361,9 @@ internal sealed class SelfTest(AppServices services, AppController controller, s
     }
 
     /// <summary>窗口内容按 DIP 渲染，不受遮挡影响。根元素的 Margin 计入画面，用 VisualBrush 平移绘制。</summary>
-    private void SaveWindow(Window w, string name)
+    private void SaveWindow(Window w, string name) => Save(RenderWindow(w), name);
+
+    private static RenderTargetBitmap RenderWindow(Window w)
     {
         w.UpdateLayout();
         var root = (FrameworkElement)w.Content;
@@ -323,7 +372,7 @@ internal sealed class SelfTest(AppServices services, AppController controller, s
         var dpi = VisualTreeHelper.GetDpi(root);
         var width = (int)Math.Ceiling(size.Width * dpi.DpiScaleX);
         var height = (int)Math.Ceiling(size.Height * dpi.DpiScaleY);
-        if (root.ActualWidth == 0 || root.ActualHeight == 0) throw new InvalidOperationException($"{name} has zero size");
+        if (root.ActualWidth == 0 || root.ActualHeight == 0) throw new InvalidOperationException($"{w.GetType().Name} has zero size");
         var visual = new DrawingVisual();
         using (var ctx = visual.RenderOpen())
         {
@@ -332,7 +381,8 @@ internal sealed class SelfTest(AppServices services, AppController controller, s
         }
         var target = new RenderTargetBitmap(width, height, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
         target.Render(visual);
-        Save(target, name);
+        target.Freeze();
+        return target;
     }
 
     /// <summary>真实屏幕像素：覆盖层、快速访问卡片这种分层窗口要看合成后的样子。</summary>
