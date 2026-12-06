@@ -6,6 +6,7 @@
  *        保存时只改写已知键，用户手写的其他段（如 macOS 专有键）不丢。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
+using Rockshot.Core.Clips;
 using Rockshot.Core.Input;
 using Tomlyn;
 using Tomlyn.Model;
@@ -114,6 +115,8 @@ public sealed class ConfigStore
         r.Bool("recording", "capture_system_audio", v => c.Recording.SystemAudio = v);
         r.Bool("recording", "capture_microphone", v => c.Recording.Microphone = v);
         r.Bool("recording", "show_cursor", v => c.Recording.ShowCursor = v);
+        r.Int("recording", "countdown_seconds", v => c.Recording.CountdownSeconds = v, 0, 10);
+        r.Bool("recording", "hide_desktop_icons", v => c.Recording.HideDesktopIcons = v);
 
         r.String("capture.translate", "target_language", v => c.Translate.TargetLanguage = v);
         r.String("capture.translate", "selected_engine", v => c.Translate.SelectedEngine = v);
@@ -143,6 +146,7 @@ public sealed class ConfigStore
         r.Bool("clipboard", "paste_on_select", v => c.Clipboard.PasteOnSelect = v);
         r.Bool("clipboard", "recognize_image_text", v => c.Clipboard.RecognizeImageText = v);
         r.Bool("clipboard", "include_captures", v => c.Clipboard.IncludeCaptures = v);
+        r.String("clipboard", "paste_queue_order", v => c.Clipboard.PasteQueueOrder = v == "lifo" ? PasteQueueOrder.Lifo : PasteQueueOrder.Fifo, "fifo", "lifo");
         r.StringList("clipboard", "excluded_apps", v => c.Clipboard.ExcludedApps = v.Select(s => s.ToLowerInvariant()).ToList());
 
         foreach (var action in Enum.GetValues<ShortcutAction>())
@@ -182,6 +186,8 @@ public sealed class ConfigStore
         Set(doc, "recording", "capture_system_audio", c.Recording.SystemAudio);
         Set(doc, "recording", "capture_microphone", c.Recording.Microphone);
         Set(doc, "recording", "show_cursor", c.Recording.ShowCursor);
+        Set(doc, "recording", "countdown_seconds", (long)c.Recording.CountdownSeconds);
+        Set(doc, "recording", "hide_desktop_icons", c.Recording.HideDesktopIcons);
 
         Set(doc, "capture.translate", "target_language", c.Translate.TargetLanguage);
         Set(doc, "capture.translate", "selected_engine", c.Translate.SelectedEngine);
@@ -211,6 +217,7 @@ public sealed class ConfigStore
         Set(doc, "clipboard", "paste_on_select", c.Clipboard.PasteOnSelect);
         Set(doc, "clipboard", "recognize_image_text", c.Clipboard.RecognizeImageText);
         Set(doc, "clipboard", "include_captures", c.Clipboard.IncludeCaptures);
+        Set(doc, "clipboard", "paste_queue_order", c.Clipboard.PasteQueueOrder == PasteQueueOrder.Lifo ? "lifo" : "fifo");
         var apps = new TomlArray();
         foreach (var app in c.Clipboard.ExcludedApps) apps.Add(app);
         Set(doc, "clipboard", "excluded_apps", apps);

@@ -1,6 +1,7 @@
 /**
  * [INPUT]: 依赖 NAudio.Wasapi（WasapiLoopbackCapture 系统声音、WasapiCapture 麦克风）、Infrastructure/Log
- * [OUTPUT]: AudioMixer（Start、Read 按录制时间取 48 kHz 立体声 16 位 PCM、Pause、Dispose、HasSources）
+ * [OUTPUT]: AudioMixer（Start、Read 按录制时间取 48 kHz 立体声 16 位 PCM、Pause、Dispose、HasSources、MicLevel 每块麦克风数据的 dBFS）、
+ *           AudioSamples（各种 WASAPI 格式的单个样本解码与整块 RMS，录前电平探针也用）
  * [POS]: 录屏的音频来源。每个源各自转成 48 kHz 立体声浮点放进队列；Read 按请求的帧数从各队列取出相加。
  *        系统声音安静时 WASAPI 不送数据，所以缺的部分补静音，由调用方按录制时钟节拍拉取。
  *        设备打不开（没有声卡、被占用）时记日志并跳过该源，录屏照常进行。
@@ -9,6 +10,7 @@
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
 using Rockshot.App.Infrastructure;
+using MicLevelMath = Rockshot.Core.Media.MicLevel;
 
 namespace Rockshot.App.Recording;
 
@@ -31,6 +33,9 @@ internal sealed class AudioMixer : IDisposable
     private volatile bool paused;
 
     public bool HasSources => sources.Count > 0;
+
+    /// <summary>每块麦克风数据的电平（dBFS），在音频线程上回调。暂停时不回调。</summary>
+    public Action<float>? MicLevel { get; set; }
 
     public AudioMixer(bool systemAudio, bool microphone)
     {
@@ -100,18 +105,10 @@ internal sealed class AudioMixer : IDisposable
         var channels = format.Channels;
         var bytesPerSample = format.BitsPerSample / 8;
         var frameCount = count / (bytesPerSample * channels);
-        var isFloat = format.Encoding == WaveFormatEncoding.IeeeFloat || (format.Encoding == WaveFormatEncoding.Extensible && format.BitsPerSample == 32);
-        float Sample(int frame, int ch)
-        {
-            var o = (frame * channels + Math.Min(ch, channels - 1)) * bytesPerSample;
-            return bytesPerSample switch
-            {
-                4 when isFloat => BitConverter.ToSingle(buffer, o),
-                4 => BitConverter.ToInt32(buffer, o) / 2147483648f,
-                3 => ((buffer[o] << 8 | buffer[o + 1] << 16 | buffer[o + 2] << 24) >> 8) / 8388608f,
-                _ => BitConverter.ToInt16(buffer, o) / 32768f,
-            };
-        }
+        var isFloat = AudioSamples.IsFloat(format);
+        float Sample(int frame, int ch) =>
+            AudioSamples.Read(buffer, (frame * channels + Math.Min(ch, channels - 1)) * bytesPerSample, bytesPerSample, isFloat);
+        if (s.Name == "microphone" && MicLevel is { } level) level(MicLevelMath.Dbfs(AudioSamples.Rms(format, buffer, count)));
         var step = (double)format.SampleRate / SampleRate;
         lock (s.Samples)
         {
@@ -138,5 +135,35 @@ internal sealed class AudioMixer : IDisposable
             s.Capture.Dispose();
         }
         sources.Clear();
+    }
+}
+
+internal static class AudioSamples
+{
+    public static bool IsFloat(WaveFormat f) =>
+        f.Encoding == WaveFormatEncoding.IeeeFloat || (f.Encoding == WaveFormatEncoding.Extensible && f.BitsPerSample == 32);
+
+    public static float Read(byte[] buffer, int offset, int bytesPerSample, bool isFloat) => bytesPerSample switch
+    {
+        4 when isFloat => BitConverter.ToSingle(buffer, offset),
+        4 => BitConverter.ToInt32(buffer, offset) / 2147483648f,
+        3 => ((buffer[offset] << 8 | buffer[offset + 1] << 16 | buffer[offset + 2] << 24) >> 8) / 8388608f,
+        _ => BitConverter.ToInt16(buffer, offset) / 32768f,
+    };
+
+    /// <summary>整块数据所有声道样本的 RMS。</summary>
+    public static float Rms(WaveFormat format, byte[] buffer, int count)
+    {
+        var bytes = format.BitsPerSample / 8;
+        var n = count / bytes;
+        if (n == 0) return 0;
+        var isFloat = IsFloat(format);
+        double sum = 0;
+        for (var i = 0; i < n; i++)
+        {
+            var v = Read(buffer, i * bytes, bytes, isFloat);
+            sum += v * v;
+        }
+        return (float)Math.Sqrt(sum / n);
     }
 }

@@ -169,7 +169,11 @@ internal sealed class SettingsWindow : Window
                 v => { C.Recording.Fps = int.Parse(v); Save(); }),
             SettingsControls.Toggle(L10n.T("settings.rec.systemAudio"), null, C.Recording.SystemAudio, v => { C.Recording.SystemAudio = v; Save(); }),
             SettingsControls.Toggle(L10n.T("settings.rec.microphone"), null, C.Recording.Microphone, v => { C.Recording.Microphone = v; Save(); }),
-            SettingsControls.Toggle(L10n.T("settings.rec.showCursor"), null, C.Recording.ShowCursor, v => { C.Recording.ShowCursor = v; Save(); })));
+            SettingsControls.Toggle(L10n.T("settings.rec.showCursor"), null, C.Recording.ShowCursor, v => { C.Recording.ShowCursor = v; Save(); }),
+            SettingsControls.Choice(L10n.T("settings.rec.countdown"), L10n.T("settings.rec.countdownHint"),
+                [("0", "0s"), ("3", "3s")], C.Recording.CountdownSeconds > 0 ? "3" : "0",
+                v => { C.Recording.CountdownSeconds = int.Parse(v); Save(); }),
+            SettingsControls.Toggle(L10n.T("settings.rec.hideIcons"), L10n.T("settings.rec.hideIconsHint"), C.Recording.HideDesktopIcons, v => { C.Recording.HideDesktopIcons = v; Save(); })));
 
         p.Children.Add(SettingsControls.SectionLabel(L10n.T("settings.translate")));
         (string, string)[] targets = [("", L10n.T("settings.tr.auto")), .. TranslationLanguage.All.Select(l => (l.Code, l.NativeName))];

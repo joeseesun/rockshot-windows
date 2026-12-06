@@ -41,6 +41,8 @@ public abstract record FeedItem
     /// <summary>`type:` 搜索使用的名字集合。</summary>
     public abstract IReadOnlySet<string> TypeNames { get; }
     public abstract string SearchableText { get; }
+    /// <summary>图片、截图、视频的像素尺寸；文本与文件为 null。智能搜索的尺寸与横竖图令牌用它。</summary>
+    public virtual (int Width, int Height)? PixelSize => null;
 
     private string? folded;
     /// <summary>预折叠全文，搜索时只做子串查找。</summary>
@@ -73,6 +75,9 @@ public sealed record ClipFeedItem(ClipRecord Record) : FeedItem
 
     public override string SearchableText =>
         string.Join("\n", Record.Title, Record.SearchableText, Record.SourceAppName ?? "");
+
+    public override (int Width, int Height)? PixelSize =>
+        Record.ImageWidth is { } w && Record.ImageHeight is { } h ? (w, h) : null;
 }
 
 public sealed record CaptureFeedItem(CaptureRecord Record, string? RecognizedText, bool Favorite) : FeedItem
@@ -91,6 +96,8 @@ public sealed record CaptureFeedItem(CaptureRecord Record, string? RecognizedTex
     };
 
     public override string SearchableText => string.Join("\n", Record.FileName, RecognizedText ?? "");
+
+    public override (int Width, int Height)? PixelSize => Record.Width > 0 && Record.Height > 0 ? (Record.Width, Record.Height) : null;
 }
 
 // ============================================================

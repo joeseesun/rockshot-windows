@@ -14,7 +14,7 @@ namespace Rockshot.App.Shell;
 internal enum TrayCommand
 {
     CaptureArea, CaptureFullscreen, CaptureWindow, RepeatArea, DelayedCapture, ScrollingCapture, Record, CaptureText, Translate, PickColor,
-    OpenClipboard, OpenAnnotate, OpenComposer, TogglePauseClipboard, IgnoreNextCopy,
+    OpenClipboard, OpenAnnotate, OpenComposer, TogglePauseClipboard, IgnoreNextCopy, CollectPasteStack,
     OpenSettings, CheckForUpdates, OpenDataFolder, Quit,
 }
 
@@ -66,6 +66,7 @@ internal sealed class TrayIcon : IDisposable
         pauseItem = Item("tray.pauseClipboard", TrayCommand.TogglePauseClipboard);
         menu.Items.Add(pauseItem);
         menu.Items.Add(Item("tray.ignoreNext", TrayCommand.IgnoreNextCopy));
+        menu.Items.Add(Item("tray.collectPasteStack", TrayCommand.CollectPasteStack));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(Item("tray.settings", TrayCommand.OpenSettings));
         menu.Items.Add(Item("tray.checkUpdates", TrayCommand.CheckForUpdates));

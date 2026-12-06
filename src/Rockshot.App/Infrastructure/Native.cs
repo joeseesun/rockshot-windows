@@ -1,5 +1,6 @@
 /**
  * [INPUT]: 依赖 user32 / gdi32 / dwmapi / kernel32 / shcore
+ *          另含低级键盘钩子（粘贴栈观察 Ctrl+V）、输入穿透开关（钉图临摹）、桌面图标列表（录屏隐藏图标）
  * [OUTPUT]: Native（全部 P/Invoke 声明、常量与结构体）
  * [POS]: 应用层唯一的 Win32 互操作入口。其他文件不写 DllImport，只调用这里，
  *        方便集中审查签名与 64 位兼容性。
@@ -118,6 +119,8 @@ internal static partial class Native
     public const uint INPUT_KEYBOARD = 1, KEYEVENTF_KEYUP = 0x2;
     public const uint INPUT_MOUSE = 0, MOUSEEVENTF_WHEEL = 0x0800;
     public const int VK_ESCAPE = 0x1B, VK_RETURN = 0x0D, WHEEL_DELTA = 120;
+    public const int WH_KEYBOARD_LL = 13, WM_KEYDOWN = 0x0100, WM_SYSKEYDOWN = 0x0104, LLKHF_INJECTED = 0x10;
+    public const int SW_HIDE = 0, SW_SHOWNA = 8;
     public const ushort VK_CONTROL = 0x11, VK_V = 0x56, VK_SHIFT = 0x10, VK_MENU = 0x12, VK_LWIN = 0x5B;
     public const int MONITOR_DEFAULTTONEAREST = 2;
     public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
@@ -125,6 +128,11 @@ internal static partial class Native
     // ============================================================
     // MARK: - user32
     // ============================================================
+
+    public delegate IntPtr LowLevelKeyboardProc(int code, IntPtr wParam, IntPtr lParam);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct KBDLLHOOKSTRUCT { public uint vkCode, scanCode, flags, time; public IntPtr extra; }
 
     public delegate bool MonitorEnumProc(IntPtr hMonitor, IntPtr hdc, ref RECT rect, IntPtr data);
     public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
@@ -169,6 +177,13 @@ internal static partial class Native
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern bool SetWindowDisplayAffinity(IntPtr hWnd, uint affinity);
     [DllImport("kernel32.dll")] public static extern bool AttachConsole(int processId);
+    [DllImport("user32.dll", SetLastError = true)] public static extern IntPtr SetWindowsHookEx(int idHook, LowLevelKeyboardProc fn, IntPtr module, uint threadId);
+    [DllImport("user32.dll")] public static extern bool UnhookWindowsHookEx(IntPtr hook);
+    [DllImport("user32.dll")] public static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr wParam, IntPtr lParam);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr GetModuleHandle(string? name);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string? className, string? title);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string? className, string? title);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int cmd);
     public const int ATTACH_PARENT_PROCESS = -1;
     [DllImport("gdi32.dll")] public static extern int GetDIBits(IntPtr hdc, IntPtr hbm, uint start, uint lines, byte[] bits, ref BITMAPINFOHEADER info, uint usage);
     [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr hIcon);
@@ -272,6 +287,24 @@ internal static partial class Native
 
     /// <summary>让窗口不被截进画面。旧系统不支持时返回 false，调用方改为把窗口放到区域外。</summary>
     public static bool ExcludeFromCapture(IntPtr hWnd) => SetWindowDisplayAffinity(hWnd, WDA_EXCLUDEFROMCAPTURE);
+
+    /// <summary>只切换 WS_EX_TRANSPARENT：钉图穿透临摹时随指针进出解锁热区反复开关。</summary>
+    public static void SetInputTransparent(IntPtr hWnd, bool transparent)
+    {
+        var ex = GetWindowLongPtr(hWnd, GWL_EXSTYLE).ToInt64();
+        var next = transparent ? ex | WS_EX_TRANSPARENT : ex & ~(long)WS_EX_TRANSPARENT;
+        if (next != ex) SetWindowLongPtr(hWnd, GWL_EXSTYLE, new IntPtr(next));
+    }
+
+    /// <summary>桌面图标所在的列表窗口：Progman 或某个 WorkerW 下的 SHELLDLL_DefView → SysListView32。找不到返回 Zero。</summary>
+    public static IntPtr DesktopIconList()
+    {
+        var view = FindWindowEx(FindWindow("Progman", null), IntPtr.Zero, "SHELLDLL_DefView", null);
+        var worker = IntPtr.Zero;
+        while (view == IntPtr.Zero && (worker = FindWindowEx(IntPtr.Zero, worker, "WorkerW", null)) != IntPtr.Zero)
+            view = FindWindowEx(worker, IntPtr.Zero, "SHELLDLL_DefView", null);
+        return view == IntPtr.Zero ? IntPtr.Zero : FindWindowEx(view, IntPtr.Zero, "SysListView32", null);
+    }
 
     public static INPUT Key(ushort vk, bool up) => new()
     {

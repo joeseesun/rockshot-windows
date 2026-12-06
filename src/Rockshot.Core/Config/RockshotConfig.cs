@@ -6,6 +6,7 @@
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 using Rockshot.Core.Capture;
+using Rockshot.Core.Clips;
 
 namespace Rockshot.Core.Config;
 
@@ -96,6 +97,10 @@ public sealed class RockshotConfig
         public bool SystemAudio { get; set; } = true;
         public bool Microphone { get; set; } = true;
         public bool ShowCursor { get; set; } = true;
+        /// <summary>Windows 独有键 countdown_seconds：开录前倒数秒数，0 或 3（mac 存在偏好里，默认 3）。</summary>
+        public int CountdownSeconds { get; set; } = 3;
+        /// <summary>Windows 独有键 hide_desktop_icons：录制时隐藏桌面图标，结束后恢复。</summary>
+        public bool HideDesktopIcons { get; set; }
     }
 
     /// <summary>
@@ -151,5 +156,7 @@ public sealed class RockshotConfig
         public bool IncludeCaptures { get; set; } = true;
         public List<string> ExcludedApps { get; set; } =
             ["1password.exe", "keepass.exe", "keepassxc.exe", "bitwarden.exe", "dashlane.exe", "enpass.exe", "lastpass.exe"];
+        /// <summary>Windows 独有键 paste_queue_order：连续粘贴栈的顺序 fifo | lifo（mac 存在偏好 pasteQueueOrder）。</summary>
+        public PasteQueueOrder PasteQueueOrder { get; set; } = PasteQueueOrder.Fifo;
     }
 }

@@ -1,6 +1,7 @@
 /**
  * [INPUT]: 依赖 Rockshot.Core（LibraryStore、PayloadStore、ClipClassifier、FeedBuilder）、Clipboard/ClipboardIO、Capture/ImageCodec、Ocr/OcrService、Infrastructure/Native
- * [OUTPUT]: ClipLibrary（Ingest 入库、Feed 合成、Copy / Paste 回写、收藏、标签、删除、OCR 索引、FileChanged 广播）
+ * [OUTPUT]: ClipLibrary（Ingest 入库、Feed 合成、Copy / Paste 回写、AI 优化图与 Markdown 复制、收藏、标签、删除、OCR 索引、FileChanged 广播）、
+ *           Paster（PasteIntoAsync 还焦点后粘贴、SendCtrlV 直接发 Ctrl+V）
  * [POS]: 资料库的应用层门面。剪贴板监听、截图后处理、面板与标注都只通过它读写资料库，
  *        不直接碰数据库。OCR 在后台串行队列里跑，一次只识别一张。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -155,6 +156,32 @@ internal sealed class ClipLibrary
 
     public bool CopyText(string text) => ClipboardWriter.WriteText(text, ingest: true);
 
+    /// <summary>复制长边 ≤ 1568 的 PNG（Claude 视觉输入上限）。解码与缩放在后台线程，写剪贴板回界面线程，不入库。</summary>
+    public async Task<(int Width, int Height)?> CopyAiImageAsync(FeedItem item)
+    {
+        if (!ClipAiExport.CanCopyAsAiImage(item) || ImagePathOf(item) is not { } path) return null;
+        var image = await Task.Run(() =>
+        {
+            var full = ImageCodec.Load(path);
+            var (w, h) = ClipAiExport.TargetSize(full.PixelWidth, full.PixelHeight);
+            var result = w == full.PixelWidth ? full : ImageCodec.LoadThumbnail(path, w) ?? full;
+            if (!result.IsFrozen) result.Freeze();
+            return result;
+        });
+        if (!ClipboardWriter.WriteImage(image, null, ingest: false)) return null;
+        if (item is ClipFeedItem c) store.MarkClipUsed(c.Id);
+        return (image.PixelWidth, image.PixelHeight);
+    }
+
+    /// <summary>复制为 Markdown（图片引用本地文件，附识别文字）。没有可写内容时返回 false。</summary>
+    public bool CopyMarkdown(FeedItem item)
+    {
+        var markdown = ClipAiExport.Markdown(item, ImagePathOf(item));
+        if (string.IsNullOrEmpty(markdown) || !ClipboardWriter.WriteText(markdown, ingest: false)) return false;
+        if (item is ClipFeedItem c) store.MarkClipUsed(c.Id);
+        return true;
+    }
+
     /// <summary>写剪贴板，把焦点还给目标窗口，再发 Ctrl+V。</summary>
     public async Task<bool> PasteAsync(FeedItem item, IntPtr target)
     {
@@ -268,6 +295,12 @@ internal static class Paster
     {
         if (target != IntPtr.Zero) Native.SetForegroundWindow(target);
         await Task.Delay(90);
+        SendCtrlV();
+    }
+
+    /// <summary>向当前前台窗口发 Ctrl+V（粘贴栈的「粘贴下一项」直接用它，不切换焦点）。</summary>
+    public static void SendCtrlV()
+    {
         var inputs = new List<Native.INPUT>();
         foreach (var vk in new[] { Native.VK_SHIFT, Native.VK_MENU, Native.VK_LWIN })
             if ((Native.GetAsyncKeyState(vk) & 0x8000) != 0) inputs.Add(Native.Key(vk, up: true));
