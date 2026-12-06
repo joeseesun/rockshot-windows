@@ -1,10 +1,10 @@
 /**
  * [INPUT]: 依赖 Shell/AppServices 与 AppController、Capture/*、Clipboard/*、Annotate/*、Pin/PinWindow、Settings/SettingsWindow、
- *          Onboarding/WelcomeWindow、Ocr/OcrService、ZXing（生成二维码）
+ *          Onboarding/WelcomeWindow、Ocr/OcrService、Annotate/AutoRedactor、Rockshot.Core.Ocr、ZXing（生成二维码）
  * [OUTPUT]: SelfTest.RunAsync（逐项真机检查，写 results.json 与每个窗口的 PNG，返回进程退出码）
  * [POS]: 没有 Windows 开发机时的验收手段。CI 在 windows-latest 上运行 Rockshot.exe --selftest <dir>，
  *        再把目录作为 artifact 上传，人工查看截图。数据目录由 Program 指向 <dir>/data，不碰用户数据。
- *        关键项失败返回 1；OCR、粘贴、快捷键依赖运行环境，只记警告。
+ *        关键项失败返回 1；OCR、表格还原、自动打码、粘贴、快捷键依赖运行环境，只记警告。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 using System.Text.Json;
@@ -48,6 +48,8 @@ internal sealed class SelfTest(AppServices services, AppController controller, s
         await Step("window.welcome", false, WelcomeAsync);
         await Step("window.overlay", true, OverlayAsync);
         await Step("ocr", false, OcrAsync);
+        await Step("ocr.table", false, TableAsync);
+        await Step("redact", false, RedactAsync);
         await Step("qr", true, QrAsync);
         await Step("paste", false, PasteAsync);
         await Step("hotkeys", false, HotkeysAsync);
@@ -202,6 +204,63 @@ internal sealed class SelfTest(AppServices services, AppController controller, s
         var text = await OcrService.RecognizeAsync(SampleImage(900, 200, "Rockshot OCR 2026"));
         if (!text.Contains("Rockshot", StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException($"got '{text}'");
         return text;
+    }
+
+    /// <summary>画一张三列价格表，断言识别为 4 行 3 列并输出 TSV、Markdown 供人工查看。</summary>
+    private async Task<string> TableAsync()
+    {
+        var image = TextImage(900, 260,
+        [
+            (40, 30, "Product"), (420, 30, "Qty"), (640, 30, "Price"),
+            (40, 90, "Apple pie"), (420, 90, "3"), (640, 90, "12.50"),
+            (40, 150, "Banana"), (420, 150, "10"), (640, 150, "4.00"),
+            (40, 210, "Cherry tart"), (420, 210, "2"), (640, 210, "7.25"),
+        ]);
+        Save(image, "ocr-table-source");
+        var result = Rockshot.Core.Ocr.OcrStructuredAnalyzer.Analyze(await OcrService.RecognizeLinesAsync(image));
+        File.WriteAllText(Path.Combine(outDir, "ocr-table.md"), result.Table?.Markdown ?? result.PreferredText);
+        if (result.Table is not { RowCount: 4, ColumnCount: 3 } table)
+            throw new InvalidOperationException($"kind={result.Kind} text='{result.PreferredText}'");
+        ClipboardWriter.WriteTable(table.Tsv, table.Html, ingest: false);
+        return table.Tsv.Replace("\t", " | ").Replace("\n", " / ");
+    }
+
+    /// <summary>画含邮箱、手机号、令牌的假信息，跑自动打码，保存窗口与导出图。</summary>
+    private async Task<string> RedactAsync()
+    {
+        var image = TextImage(900, 300,
+        [
+            (40, 40, "Name: Demo User"),
+            (40, 100, "Email: demo.user@example.com"),
+            (40, 160, "Phone: 138 1234 5678"),
+            (40, 220, "token=AKIAIOSFODNN7EXAMPLE"),
+        ]);
+        var w = AnnotateWindow.Open(image, null);
+        await Idle(300);
+        var count = await AutoRedactor.ApplyAsync(w.Canvas, Rockshot.Core.Privacy.RedactionTarget.All);
+        await Idle(300);
+        SaveWindow(w, "redact");
+        Save(w.RenderForTest(), "redact-export");
+        w.MarkClean();
+        w.Close();
+        if (count < 3) throw new InvalidOperationException($"only {count} regions");
+        return $"{count} regions";
+    }
+
+    private static BitmapSource TextImage(int width, int height, (double X, double Y, string Text)[] items)
+    {
+        var visual = new DrawingVisual();
+        using (var ctx = visual.RenderOpen())
+        {
+            ctx.DrawRectangle(Brushes.White, null, new Rect(0, 0, width, height));
+            foreach (var (x, y, label) in items)
+                ctx.DrawText(new FormattedText(label, System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
+                    new Typeface("Segoe UI"), 28, Brushes.Black, 1), new Point(x, y));
+        }
+        var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(visual);
+        bitmap.Freeze();
+        return bitmap;
     }
 
     private Task<string> QrAsync()

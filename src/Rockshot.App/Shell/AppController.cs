@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 Shell/AppServices、Shell/TrayIcon、Capture/*、QuickAccess/*、Pin/PinWindow、Annotate/AnnotateWindow、Clipboard/ClipboardPanel、Ocr/OcrService、Settings/SettingsWindow、Updates/UpdateService
- * [OUTPUT]: AppController（Start、Run 快捷键与托盘命令、IQuickAccessActions 实现、HandleExternalArgs）
+ * [OUTPUT]: AppController（Start、Run 快捷键与托盘命令、识别文字（表格/代码/文字分流）、IQuickAccessActions 实现、HandleExternalArgs）
  * [POS]: 应用的总调度。快捷键、托盘、第二实例传来的参数都汇到这里，再分派给截图、面板、标注、设置。
  *        这里只编排，不画界面、不读写数据库。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -18,6 +18,7 @@ using Rockshot.App.Settings;
 using Rockshot.App.Updates;
 using Rockshot.Core.Clips;
 using Rockshot.Core.Config;
+using Rockshot.Core.Ocr;
 
 namespace Rockshot.App.Shell;
 
@@ -196,22 +197,50 @@ internal sealed class AppController : IQuickAccessActions
         PostCapture.Handle(result);
     }
 
+    /// <summary>
+    /// 识别文字截图：二维码优先；否则 OCR 后交给 Core 判定结构。
+    /// 表格写 TSV + CF_HTML，点通知改复制 Markdown；代码写去行号、还原缩进后的文本；其余写纯文字。
+    /// </summary>
     private async Task CaptureTextAsync()
     {
         var shot = await Capture.SelectTextAsync();
         if (shot is null) return;
         var codes = OcrService.DecodeQr(shot.Image);
-        var text = codes.Count > 0 ? string.Join("\n", codes) : await OcrService.RecognizeAsync(shot.Image);
+        if (codes.Count > 0)
+        {
+            var qr = string.Join("\n", codes);
+            services.Library.CopyText(qr);
+            tray?.Notify(L10n.T("notify.qrCopied"), qr, OpenIfLink(qr));
+            return;
+        }
+
+        var result = OcrStructuredAnalyzer.Analyze(await OcrService.RecognizeLinesAsync(shot.Image));
+        var text = result.PreferredText;
         if (text.Length == 0)
         {
             tray?.Notify(L10n.T("notify.noText"), OcrService.IsAvailable ? L10n.T("notify.noTextBody") : L10n.T("notify.ocrUnavailable"));
             return;
         }
-        services.Library.CopyText(text);
-        var isLink = ClipClassifier.IsLink(text.Trim());
-        tray?.Notify(codes.Count > 0 ? L10n.T("notify.qrCopied") : string.Format(L10n.T("notify.textCopied"), text.Length), text,
-            isLink ? () => Process.Start(new ProcessStartInfo(text.Trim()) { UseShellExecute = true }) : null);
+        switch (result.Kind)
+        {
+            case OcrStructuredKind.Table when result.Table is { } table:
+                ClipboardWriter.WriteTable(table.Tsv, table.Html, ingest: true);
+                tray?.Notify(string.Format(L10n.T("notify.tableCopied"), table.RowCount, table.ColumnCount), L10n.T("notify.tableCopiedBody"),
+                    () => services.Library.CopyText(table.Markdown));
+                break;
+            case OcrStructuredKind.Code when result.Code is { } code:
+                services.Library.CopyText(code.Text);
+                tray?.Notify(string.Format(L10n.T("notify.codeCopied"), code.Text.Split('\n').Length), code.Text);
+                break;
+            default:
+                services.Library.CopyText(text);
+                tray?.Notify(string.Format(L10n.T("notify.textCopied"), text.Length), text, OpenIfLink(text));
+                break;
+        }
     }
+
+    private static Action? OpenIfLink(string text) =>
+        ClipClassifier.IsLink(text.Trim()) ? () => Process.Start(new ProcessStartInfo(text.Trim()) { UseShellExecute = true }) : null;
 
     private void OpenAnnotateFromClipboardOrFile()
     {
