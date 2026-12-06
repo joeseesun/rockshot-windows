@@ -86,6 +86,14 @@ internal static partial class Native
         public IntPtr dwExtraInfo;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct BITMAPINFOHEADER
+    {
+        public int biSize, biWidth, biHeight;
+        public short biPlanes, biBitCount;
+        public int biCompression, biSizeImage, biXPelsPerMeter, biYPelsPerMeter, biClrUsed, biClrImportant;
+    }
+
     // ============================================================
     // MARK: - Constants
     // ============================================================
@@ -105,6 +113,8 @@ internal static partial class Native
     public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9, DWMWA_CLOAKED = 14;
     public const uint GA_ROOT = 2;
     public const uint INPUT_KEYBOARD = 1, KEYEVENTF_KEYUP = 0x2;
+    public const uint INPUT_MOUSE = 0, MOUSEEVENTF_WHEEL = 0x0800;
+    public const int VK_ESCAPE = 0x1B, VK_RETURN = 0x0D, WHEEL_DELTA = 120;
     public const ushort VK_CONTROL = 0x11, VK_V = 0x56, VK_SHIFT = 0x10, VK_MENU = 0x12, VK_LWIN = 0x5B;
     public const int MONITOR_DEFAULTTONEAREST = 2;
     public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
@@ -153,6 +163,8 @@ internal static partial class Native
     [DllImport("user32.dll")] public static extern IntPtr GetClipboardData(uint format);
     [DllImport("user32.dll")] public static extern uint SendInput(uint count, INPUT[] inputs, int size);
     [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("gdi32.dll")] public static extern int GetDIBits(IntPtr hdc, IntPtr hbm, uint start, uint lines, byte[] bits, ref BITMAPINFOHEADER info, uint usage);
     [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr hIcon);
 
     // ============================================================
@@ -234,6 +246,16 @@ internal static partial class Native
         if (noActivate) ex |= WS_EX_NOACTIVATE;
         SetWindowLongPtr(hWnd, GWL_EXSTYLE, new IntPtr(ex));
     }
+
+    /// <summary>在光标处滚动滚轮。notches 为正向上，为负向下。</summary>
+    public static void Wheel(int notches)
+    {
+        var input = new INPUT { type = INPUT_MOUSE, U = new InputUnion { mi = new MOUSEINPUT { mouseData = unchecked((uint)(notches * WHEEL_DELTA)), dwFlags = MOUSEEVENTF_WHEEL } } };
+        SendInput(1, [input], Marshal.SizeOf<INPUT>());
+    }
+
+    /// <summary>自上次调用以来按键是否被按下过（全局，无需焦点）。</summary>
+    public static bool WasPressed(int vk) => (GetAsyncKeyState(vk) & 0x8001) != 0;
 
     public static INPUT Key(ushort vk, bool up) => new()
     {

@@ -18,6 +18,9 @@ internal static class Strings
         ("tray.captureWindow", "Capture Window", "截取窗口"),
         ("tray.repeatArea", "Repeat Last Area", "重复上次区域"),
         ("tray.delayedCapture", "Delayed Capture", "延时截图"),
+        ("tray.scrollingCapture", "Scrolling Capture", "滚动长截图"),
+        ("tray.record", "Record Screen", "录屏"),
+        ("tray.translate", "Translate Capture", "截图翻译"),
         ("tray.captureText", "Capture Text (OCR)", "识别文字（OCR）"),
         ("tray.pickColor", "Pick Color", "取色"),
         ("tray.openAnnotate", "Annotate Image…", "标注图片…"),
@@ -219,6 +222,12 @@ internal static class Strings
         ("shortcut.annotate", "Annotate clipboard image", "标注剪贴板图片"),
         ("shortcut.delayed_capture", "Delayed capture", "延时截图"),
         ("shortcut.pick_color", "Pick color", "取色"),
+        ("shortcut.scrolling_capture", "Scrolling capture", "滚动长截图"),
+        ("shortcut.record", "Record screen", "录屏"),
+        ("shortcut.translate", "Translate capture", "截图翻译"),
+        ("scroll.starting", "Scrolling…", "正在滚动…"),
+        ("scroll.progress", "Stitched {0} px · Esc to stop", "已拼接 {0} px · Esc 结束"),
+        ("scroll.done", "Done", "完成"),
 
         // ---------- 通知 ----------
         ("notify.colorCopied", "Color copied", "已复制颜色"),

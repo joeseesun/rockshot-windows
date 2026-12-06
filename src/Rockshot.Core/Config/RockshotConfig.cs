@@ -14,7 +14,7 @@ public enum ImageFormat { Png, Jpeg, Webp }
 public enum QuickAccessPosition { TopLeading, TopTrailing, BottomLeading, BottomTrailing }
 
 /// <summary>可绑定全局快捷键的动作。存储名见 ShortcutActions.Key。</summary>
-public enum ShortcutAction { Area, Fullscreen, RepeatArea, ActiveWindow, Ocr, Clipboard, Annotate, DelayedCapture, PickColor }
+public enum ShortcutAction { Area, Fullscreen, RepeatArea, ActiveWindow, Ocr, Clipboard, Annotate, DelayedCapture, PickColor, ScrollingCapture, Record, Translate }
 
 public static class ShortcutActions
 {
@@ -29,6 +29,9 @@ public static class ShortcutActions
         ShortcutAction.Annotate => "annotate",
         ShortcutAction.DelayedCapture => "delayed_capture",
         ShortcutAction.PickColor => "pick_color",
+        ShortcutAction.ScrollingCapture => "scrolling_capture",
+        ShortcutAction.Record => "record",
+        ShortcutAction.Translate => "translate",
         _ => a.ToString(),
     };
 
@@ -42,6 +45,9 @@ public static class ShortcutActions
         ShortcutAction.Ocr => "Ctrl+Shift+2",
         ShortcutAction.Clipboard => "Ctrl+Shift+V",
         ShortcutAction.Annotate => "Ctrl+Shift+A",
+        ShortcutAction.ScrollingCapture => "Ctrl+Shift+6",
+        ShortcutAction.Record => "Ctrl+Shift+5",
+        ShortcutAction.Translate => "Alt+Shift+2",
         _ => "",
     };
 }

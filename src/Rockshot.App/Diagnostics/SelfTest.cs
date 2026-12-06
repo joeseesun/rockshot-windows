@@ -4,7 +4,7 @@
  * [OUTPUT]: SelfTest.RunAsync（逐项真机检查，写 results.json 与每个窗口的 PNG，返回进程退出码）
  * [POS]: 没有 Windows 开发机时的验收手段。CI 在 windows-latest 上运行 Rockshot.exe --selftest <dir>，
  *        再把目录作为 artifact 上传，人工查看截图。数据目录由 Program 指向 <dir>/data，不碰用户数据。
- *        关键项失败返回 1；OCR、表格还原、自动打码、粘贴、快捷键依赖运行环境，只记警告。
+ *        关键项失败返回 1；OCR、表格还原、自动打码、滚动截图、录屏、粘贴、快捷键依赖运行环境，只记警告。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 using System.Text.Json;
@@ -51,6 +51,7 @@ internal sealed class SelfTest(AppServices services, AppController controller, s
         await Step("ocr.table", false, TableAsync);
         await Step("redact", false, RedactAsync);
         await Step("qr", true, QrAsync);
+        await Step("capture.scrolling", false, ScrollingAsync);
         await Step("paste", false, PasteAsync);
         await Step("hotkeys", false, HotkeysAsync);
         await Step("desktop", false, async () => { await Idle(400); SaveScreen("desktop"); return "ok"; });
@@ -261,6 +262,36 @@ internal sealed class SelfTest(AppServices services, AppController controller, s
         bitmap.Render(visual);
         bitmap.Freeze();
         return bitmap;
+    }
+
+    /// <summary>打开一个 200 行的长页面，真实发送滚轮，断言拼出的长图至少是视口的 3 倍高。</summary>
+    private async Task<string> ScrollingAsync()
+    {
+        var list = new StackPanel();
+        for (var i = 0; i < 200; i++)
+            list.Children.Add(new TextBlock
+            {
+                Text = $"Line {i:000} · Rockshot scrolling capture 滚动长截图 {new string('■', i % 17 + 1)}",
+                FontSize = 18, Margin = new Thickness(12, 4, 12, 4),
+                Foreground = new SolidColorBrush(Color.FromRgb((byte)(i * 37 % 200), (byte)(i * 91 % 200), (byte)(i * 53 % 200))),
+            });
+        var header = new Border { Height = 48, Background = new SolidColorBrush(Color.FromRgb(0x25, 0x63, 0xEB)), Child = new TextBlock { Text = "Sticky header", Foreground = Brushes.White, FontSize = 18, Margin = new Thickness(12) } };
+        var root = new DockPanel { Background = Brushes.White };
+        DockPanel.SetDock(header, Dock.Top);
+        root.Children.Add(header);
+        root.Children.Add(new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        var w = new Window { Width = 640, Height = 480, Left = 60, Top = 60, Content = root, Topmost = true, WindowStyle = WindowStyle.None, Title = "Scrolling test" };
+        w.Show();
+        w.Activate();
+        await Idle(500);
+        var dpi = VisualTreeHelper.GetDpi(w);
+        var origin = root.PointToScreen(new Point(0, 0));
+        var region = new Int32Rect((int)origin.X, (int)origin.Y, (int)(root.ActualWidth * dpi.DpiScaleX), (int)(root.ActualHeight * dpi.DpiScaleY));
+        var image = await ScrollingCapture.RunAsync(region) ?? throw new InvalidOperationException("no image");
+        w.Close();
+        Save(image, "scrolling");
+        if (image.PixelHeight < region.Height * 3) throw new InvalidOperationException($"only {image.PixelHeight}px from {region.Height}px viewport");
+        return $"{region.Width}x{region.Height} → {image.PixelWidth}x{image.PixelHeight}";
     }
 
     private Task<string> QrAsync()

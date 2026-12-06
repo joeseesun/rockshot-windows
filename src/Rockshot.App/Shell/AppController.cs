@@ -110,6 +110,9 @@ internal sealed class AppController : IQuickAccessActions
         TrayCommand.CaptureWindow => RunAsync(ShortcutAction.ActiveWindow),
         TrayCommand.RepeatArea => RunAsync(ShortcutAction.RepeatArea),
         TrayCommand.DelayedCapture => RunAsync(ShortcutAction.DelayedCapture),
+        TrayCommand.ScrollingCapture => RunAsync(ShortcutAction.ScrollingCapture),
+        TrayCommand.Record => RunAsync(ShortcutAction.Record),
+        TrayCommand.Translate => RunAsync(ShortcutAction.Translate),
         TrayCommand.CaptureText => RunAsync(ShortcutAction.Ocr),
         TrayCommand.PickColor => RunAsync(ShortcutAction.PickColor),
         TrayCommand.OpenClipboard => RunAsync(ShortcutAction.Clipboard),
@@ -167,6 +170,9 @@ internal sealed class AppController : IQuickAccessActions
                     break;
                 case ShortcutAction.Ocr:
                     await CaptureTextAsync();
+                    break;
+                case ShortcutAction.ScrollingCapture:
+                    await ScrollingCaptureAsync();
                     break;
                 case ShortcutAction.PickColor:
                     if (await Capture.PickColorAsync() is { } color)
@@ -241,6 +247,16 @@ internal sealed class AppController : IQuickAccessActions
 
     private static Action? OpenIfLink(string text) =>
         ClipClassifier.IsLink(text.Trim()) ? () => Process.Start(new ProcessStartInfo(text.Trim()) { UseShellExecute = true }) : null;
+
+    /// <summary>先框选区域，再自动滚动拼长图，最后走与普通截图相同的保存、复制、快速访问流程。</summary>
+    private async Task ScrollingCaptureAsync()
+    {
+        var selection = await Capture.AreaAsync();
+        if (selection is null) return;
+        var image = await Capture.ScrollingAsync(selection.ScreenRect);
+        if (image is null) return;
+        Handle(selection with { Image = image });
+    }
 
     private void OpenAnnotateFromClipboardOrFile()
     {
