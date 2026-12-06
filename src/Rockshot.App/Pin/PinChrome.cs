@@ -104,6 +104,7 @@ internal sealed class PinHudPill : Border
             PinHudKind.Zoom => string.Format(L10n.T(hud.Flag ? "pin.hud.pixelZoom" : "pin.hud.zoom"), hud.Value),
             PinHudKind.Recognizing => L10n.T("pin.hud.recognizing"),
             PinHudKind.CopiedText => string.Format(L10n.T("pin.hud.copiedText"), hud.Value),
+            PinHudKind.Beautify => L10n.T(hud.Flag ? "pin.hud.beautifyOn" : "pin.hud.beautifyOff"),
             _ => L10n.T("pin.hud.noText"),
         };
         Visibility = Visibility.Visible;

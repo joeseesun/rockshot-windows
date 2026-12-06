@@ -4,6 +4,7 @@
  * [POS]: 超级钉图与录屏防翻车的回归测试，数值与 macOS 版一致。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
+using Rockshot.Core.Config;
 using Rockshot.Core.Media;
 using Rockshot.Core.Pin;
 
@@ -95,9 +96,45 @@ public class PinAndRecordingGuardTests
         Assert.Equal(PinKey.OpacityUp, PinKeys.Resolve("Oem6", false, false));
         Assert.Equal(PinKey.Collapse, PinKeys.Resolve("E", false, false));
         Assert.Equal(PinKey.RecognizeText, PinKeys.Resolve("O", false, false));
+        Assert.Equal(PinKey.ToggleBeautify, PinKeys.Resolve("B", false, false));
         Assert.Null(PinKeys.Resolve("T", true, false));
         Assert.Null(new PinHud(PinHudKind.Recognizing).Duration);
         Assert.Equal(TimeSpan.FromSeconds(1.6), new PinHud(PinHudKind.NoText).Duration);
+    }
+
+    [Fact]
+    public void PinShelfLayoutAndOrderedSelection()
+    {
+        var rightPin = new PinRect(1610, 300, 315, 220);
+        Assert.True(PinShelfLayout.ShouldSnapToRightShelf(rightPin, Screen, Visible));
+        Assert.False(PinShelfLayout.ShouldSnapToRightShelf(rightPin, Screen, Visible, [new PinRect(1920, 0, 1920, 1080)]));
+
+        var collapsed = PinShelfLayout.PanelFrame(3, isExpanded: false, anchorY: 500, Screen, Visible);
+        var expanded = PinShelfLayout.PanelFrame(3, isExpanded: true, anchorY: 500, Screen, Visible);
+        var envelope = PinShelfLayout.EnvelopeFrame(3, anchorY: 500, Screen, Visible);
+        Assert.Equal(Screen.Right, collapsed.Right);
+        Assert.Equal(Screen.Right - PinShelfLayout.ExpandedRightInset, expanded.Right);
+        Assert.Equal(Screen.Right, envelope.Right);
+        Assert.True(envelope.X <= expanded.X && envelope.Y <= expanded.Y && envelope.Bottom >= expanded.Bottom);
+
+        var sel = new PinShelfSelection<string>();
+        var all = new[] { "a", "b", "c" };
+        Assert.Equal(["a", "b", "c"], sel.ActionTargets(all));
+        sel.Toggle("c");
+        sel.Toggle("a");
+        Assert.Equal(1, sel.SelectionNumber("c"));
+        Assert.Equal(2, sel.SelectionNumber("a"));
+        Assert.Null(sel.SelectionNumber("b"));
+        Assert.Equal(["c", "a"], sel.ActionTargets(all));
+        Assert.Equal(["c", "a"], sel.DragTargets("c", all));
+        Assert.Equal(["b"], sel.DragTargets("b", all));
+    }
+
+    [Fact]
+    public void BentoDefaultShortcutMatchesCrossPlatformSpec()
+    {
+        Assert.Equal("compose_bento", Rockshot.Core.Config.ShortcutAction.ComposeBento.Key());
+        Assert.Equal("Ctrl+Alt+Shift+B", Rockshot.Core.Config.ShortcutAction.ComposeBento.Default());
     }
 
     // ============================================================

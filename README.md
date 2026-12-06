@@ -12,11 +12,11 @@ A screenshot tool and clipboard history in one small Windows app. It is the Wind
 | 滚动长截图 | 框选区域后自动滚动并拼接，吸顶栏只留一份 |
 | 零翻车录屏 | MP4（可录系统声音与麦克风）或 GIF；录前实时麦克风电平、5 秒静音提醒、可选倒数、一键重录、录制期自动隐藏桌面图标；录完自动复制文件 |
 | 快速访问卡片 | 截图后在角落出现：复制、保存、编辑、贴图、删除，可直接拖进聊天软件 |
-| 标注编辑器 | 矩形、椭圆、箭头、直线、画笔、荧光笔、文字、序号、模糊、聚光、裁剪、渐变背景；放大镜、测量、印章贴纸、水印；亮度对比度与滤镜；Mockup 3D 倾斜；撤销重做 |
-| 拼图工作室 | 多图拼接、前后对比、Bento 拼图、步骤流程；长图智能切片（切线落在行间空白，适合发小红书、朋友圈） |
+| 标注编辑器 | 矩形、椭圆、箭头、直线、画笔、荧光笔、文字、序号、模糊、聚光、裁剪、渐变背景；放大镜、测量、印章贴纸、水印；亮度对比度与滤镜；Mockup 3D 倾斜；支持一键「拼接剪贴板图片」；撤销重做 |
+| 拼图工作室 | 默认快捷键 `Ctrl+Alt+Shift+B`；多图拼接、前后对比、Bento 拼图、步骤流程与长图智能切片；内置「从剪贴板与截图历史选图」画廊弹窗，支持拖入本地文件或剪贴板位图 |
 | 截图翻译 | 框选文字即翻译，免费引擎无需密钥，也可接任意 OpenAI 兼容接口 |
 | 自动打码 | 一键找出邮箱、手机号、银行卡、身份证、IP、密码与 API 令牌，以及人脸，全部模糊，一步撤销 |
-| 超级钉图 | 置顶浮窗，滚轮缩放（≥300% 显示像素网格）、调整透明度、`T` 穿透临摹、`E`/拖至屏幕边缘磁吸折叠、`O` 即时识别文字复制 |
+| 超级钉图与右侧暂存架 | 置顶浮窗，滚轮缩放（≥300% 像素网格）、调整透明度、`B` 边框美化开关（默认关记住选择）、`O` 即时识别文字复制；按 `E` 或拖至右缘收纳进右侧统一堆叠暂存架（`1/2/3` 顺序多选、原生批量拖出外部应用、一键拼图/标注） |
 | 文字识别 OCR | 框选即识别并复制，中英文都支持；自动识别二维码；表格截图粘到 Excel、WPS、飞书即为表格（也可复制 Markdown）；代码截图去行号、保留缩进 |
 | 取色 | 带像素网格与色块的放大镜，点一下复制 HEX |
 | 剪贴板历史与粘贴栈 | 文本、链接、代码、颜色、图片、文件自动分类；连续粘贴栈胶囊（FIFO/LIFO 顺序连续 `Ctrl+V`）；智能斜杠搜索（`/shot` `/img` `/code` `/link` `/color` `/fav` `/today` `app:` `>1000` `wide` `tall`）；`Ctrl+1..9` 快速粘贴；文本转换 |
@@ -29,11 +29,11 @@ A screenshot tool and clipboard history in one small Windows app. It is the Wind
 | Scrolling capture | Select an area; Rockshot scrolls and stitches it, keeping sticky headers once |
 | Screen recording with guardrails | MP4 with system audio and microphone, or GIF; live pre-record mic meter, 5s mute alert, optional countdown, 1-click redo, auto-hide desktop icons; file copied when done |
 | Quick Access card | Copy, save, edit, pin, delete, or drag the shot straight into another app |
-| Annotation editor | Shapes, arrows, pen, highlighter, text, counters, blur, spotlight, crop, gradient background; magnifier, measure, stamps, watermark; adjustments and filters; 3D mockup; undo/redo |
-| Composer | Stitch images, before/after, bento layouts, step flows; smart long-image slicing that cuts between lines |
+| Annotation editor | Shapes, arrows, pen, highlighter, text, counters, blur, spotlight, crop, gradient background; magnifier, measure, stamps, watermark; adjustments and filters; 3D mockup; combine images from clipboard history; undo/redo |
+| Composer (`Ctrl+Alt+Shift+B`) | Stitch images, before/after, bento layouts, step flows, and smart long-image slicing; built-in Clipboard & Capture History image gallery picker + file & bitmap drag-and-drop |
 | Screenshot translation | Select text to translate it; free engines need no key, or use any OpenAI-compatible endpoint |
 | Auto redact | Finds emails, phone numbers, card numbers, national IDs, IPs, passwords, API tokens and faces, and blurs them in one undoable step |
-| Super Pin | Always-on-top reference window with zoom (`≥300%` pixel grid), opacity, `T` ghost click-through mode, `E` / screen-edge magnetic fold, and `O` instant OCR copy |
+| Super Pin & Right-Edge Pin Shelf | Always-on-top reference window with zoom (`≥300%` pixel grid), opacity, `B` border beautify toggle (default off, persisted), `O` instant OCR copy, and `E` / right-edge magnetic Pin Shelf (ordered `1/2/3` multi-select, native batch drag-out, one-click Bento/Annotate) |
 | OCR | Select an area to copy its text; QR codes are decoded too; tables paste into Excel as cells (or copy as Markdown); code keeps its indentation without line numbers |
 | Color picker | Pixel-grid loupe with color swatch; click to copy HEX |
 | Clipboard history & Paste Stack | Auto-categorized items, sequential `Ctrl+V` Paste Stack capsule (FIFO/LIFO), smart slash tokens (`/shot`, `/img`, `/code`, `/link`, `/color`, `/fav`, `/today`, `app:`, `>1000`, `wide`, `tall`), `Ctrl+1..9` quick paste, text transforms |
@@ -51,6 +51,7 @@ A screenshot tool and clipboard history in one small Windows app. It is the Wind
 | 识别文字 Capture text | `Ctrl+Shift+2` |
 | 剪贴板历史 Clipboard history | `Ctrl+Shift+V` |
 | 标注剪贴板图片 Annotate | `Ctrl+Shift+A` |
+| 拼图对比工作室 Bento Studio | `Ctrl+Alt+Shift+B` |
 | 滚动长截图 Scrolling capture | `Ctrl+Shift+6` |
 | 录屏（再按一次停止）Record (press again to stop) | `Ctrl+Shift+5` |
 | 截图翻译 Translate | `Alt+Shift+2` |

@@ -14,7 +14,7 @@ assets/brand/ - 1024 图标原图
 
 <config>
 Rockshot.slnx - 解决方案：Core、App、Core.Tests
-Directory.Build.props - 统一版本号 0.4.0、LangVersion、Nullable
+Directory.Build.props - 统一版本号 0.5.0、LangVersion、Nullable
 src/Rockshot.App/app.manifest - PerMonitorV2 DPI、长路径
 THIRD_PARTY_NOTICES.md - 快门音效与 NuGet 依赖许可
 </config>

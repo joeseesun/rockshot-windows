@@ -78,7 +78,17 @@ internal sealed class AppController : IQuickAccessActions
             services.Config.Annotate.WatermarkText = text;
             services.SaveConfig();
         };
+        AnnotateWindow.Library = services.Library;
+        ComposerWindow.Library = services.Library;
         PinWindow.OpenInEditor = image => AnnotateWindow.Open(image, null);
+        PinWindow.ConfigAccessor = () => services.Config;
+        PinWindow.SaveConfigAction = services.SaveConfig;
+        PinShelfManager.Shared.OpenInEditor = image => AnnotateWindow.Open(image, null);
+        PinShelfManager.Shared.OpenInBento = images =>
+        {
+            var w = ComposerWindow.Open(ComposerMode.Bento, []);
+            w.AddImages(images);
+        };
         services.Hotkeys.Triggered += action => _ = RunAsync(action);
     }
 
@@ -199,6 +209,7 @@ internal sealed class AppController : IQuickAccessActions
         TrayCommand.PickColor => RunAsync(ShortcutAction.PickColor),
         TrayCommand.OpenClipboard => RunAsync(ShortcutAction.Clipboard),
         TrayCommand.OpenAnnotate => RunAsync(ShortcutAction.Annotate),
+        TrayCommand.OpenComposer => RunAsync(ShortcutAction.ComposeBento),
         _ => RunTrayOnly(cmd),
     };
 
@@ -283,6 +294,9 @@ internal sealed class AppController : IQuickAccessActions
                     break;
                 case ShortcutAction.Annotate:
                     OpenAnnotateFromClipboardOrFile();
+                    break;
+                case ShortcutAction.ComposeBento:
+                    ComposerWindow.Open(ComposerMode.Bento, []);
                     break;
             }
         }

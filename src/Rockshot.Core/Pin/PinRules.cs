@@ -234,14 +234,135 @@ public static class PinEdgeLayout
 }
 
 // ============================================================
+// MARK: - Right-edge stacked Pin Shelf (v0.5)
+// ============================================================
+
+/// <summary>右侧统一堆叠暂存架（Pin Shelf）的纯几何布局与吸附规则，与 macOS QuickAccessPinShelfLayout 同源。</summary>
+public static class PinShelfLayout
+{
+    public const double CollapsedWidth = 54;
+    public const double ExpandedWidth = 272;
+    public const double ExpandedRightInset = 12;
+    public const double ShadowLeadingMargin = 24;
+    public const double ShadowVerticalMargin = 18;
+    public const double ScreenVerticalMargin = 14;
+    public const double RightSnapTolerance = 12;
+
+    private const double HeaderHeight = 42;
+    private const double FooterHeight = 48;
+    private const double CardHeight = 104;
+    private const double CardSpacing = 8;
+    private const double ListPadding = 16;
+    private const double MaxExpandedHeight = 560;
+
+    public static (double Width, double Height) CollapsedSize(int itemCount)
+    {
+        var count = Math.Max(itemCount, 1);
+        var extraLayers = Math.Min(count - 1, 2);
+        return (CollapsedWidth, 96 + extraLayers * 8);
+    }
+
+    public static (double Width, double Height) ExpandedSize(int itemCount, double visibleHeight)
+    {
+        var count = Math.Max(itemCount, 1);
+        var listHeight = count * CardHeight + Math.Max(count - 1, 0) * CardSpacing + ListPadding;
+        var desired = HeaderHeight + listHeight + FooterHeight;
+        var maxAllowed = Math.Max(240, Math.Min(MaxExpandedHeight, visibleHeight - ScreenVerticalMargin * 2));
+        return (ExpandedWidth, Math.Round(Math.Clamp(desired, 224, maxAllowed)));
+    }
+
+    public static PinRect PanelFrame(int itemCount, bool isExpanded, double? anchorY, PinRect screen, PinRect visible)
+    {
+        var (w, h) = isExpanded ? ExpandedSize(itemCount, visible.Height) : CollapsedSize(itemCount);
+        var centerY = anchorY ?? visible.CenterY;
+        var minY = visible.Y + ScreenVerticalMargin;
+        var maxY = Math.Max(minY, visible.Bottom - h - ScreenVerticalMargin);
+        var y = Math.Clamp(centerY - h / 2, minY, maxY);
+        var x = isExpanded ? screen.Right - w - ExpandedRightInset : screen.Right - w;
+        return new PinRect(Math.Round(x), Math.Round(y), w, h);
+    }
+
+    public static PinRect EnvelopeFrame(int itemCount, double? anchorY, PinRect screen, PinRect visible)
+    {
+        var expanded = PanelFrame(itemCount, isExpanded: true, anchorY, screen, visible);
+        var width = ExpandedWidth + ExpandedRightInset + ShadowLeadingMargin;
+        var minY = Math.Max(visible.Y, expanded.Y - ShadowVerticalMargin);
+        var maxY = Math.Min(visible.Bottom, expanded.Bottom + ShadowVerticalMargin);
+        var height = Math.Max(expanded.Height, maxY - minY);
+        return new PinRect(Math.Round(screen.Right - width), Math.Round(minY), Math.Round(width), Math.Round(height));
+    }
+
+    /// <summary>拖动钉图结束时判断是否磁吸收纳进右侧暂存架；右侧紧挨副屏时不误触发。</summary>
+    public static bool ShouldSnapToRightShelf(PinRect frame, PinRect screen, PinRect visible, IReadOnlyList<PinRect>? otherScreens = null)
+    {
+        if (frame.Width >= visible.Width * 0.9) return false;
+        var others = otherScreens ?? [];
+        var hasRightNeighbor = others.Any(o => Math.Abs(o.X - screen.Right) <= 1 && o.Bottom > frame.Y && o.Y < frame.Bottom);
+        return !hasRightNeighbor && frame.Right >= screen.Right - RightSnapTolerance;
+    }
+}
+
+/// <summary>暂存架多选顺序管理：保留点击先后顺序，提供 1-based 编号与批量拖出目标解析。</summary>
+public sealed class PinShelfSelection<TId> where TId : notnull
+{
+    private readonly List<TId> order = [];
+    private readonly HashSet<TId> set = [];
+
+    public IReadOnlyList<TId> SelectedOrder => order;
+    public int Count => order.Count;
+    public bool Contains(TId id) => set.Contains(id);
+
+    public int? SelectionNumber(TId id)
+    {
+        var idx = order.IndexOf(id);
+        return idx >= 0 ? idx + 1 : null;
+    }
+
+    public void Toggle(TId id)
+    {
+        if (set.Remove(id)) order.Remove(id);
+        else { set.Add(id); order.Add(id); }
+    }
+
+    public void Remove(TId id)
+    {
+        if (set.Remove(id)) order.Remove(id);
+    }
+
+    public void Clear()
+    {
+        set.Clear();
+        order.Clear();
+    }
+
+    public void ToggleSelectAll(IReadOnlyList<TId> allIds)
+    {
+        if (allIds.Count > 0 && set.Count == allIds.Count) { Clear(); return; }
+        Clear();
+        foreach (var id in allIds) { if (set.Add(id)) order.Add(id); }
+    }
+
+    public IReadOnlyList<TId> ActionTargets(IReadOnlyList<TId> allIds)
+    {
+        if (order.Count == 0) return allIds;
+        var allSet = new HashSet<TId>(allIds);
+        var resolved = order.Where(allSet.Contains).ToList();
+        return resolved.Count > 0 ? resolved : allIds;
+    }
+
+    public IReadOnlyList<TId> DragTargets(TId startedFrom, IReadOnlyList<TId> allIds) =>
+        set.Contains(startedFrom) && set.Count > 1 ? ActionTargets(allIds) : [startedFrom];
+}
+
+// ============================================================
 // MARK: - Keys & HUD
 // ============================================================
 
-public enum PinKey { ToggleGhost, OpacityDown, OpacityUp, Collapse, RecognizeText }
+public enum PinKey { ToggleGhost, OpacityDown, OpacityUp, Collapse, RecognizeText, ToggleBeautify }
 
 public static class PinKeys
 {
-    /// <summary>钉图获得焦点时的单键命令：T 穿透、[ ] 透明度、E 折叠、O 识别文字。带 Ctrl/Alt 的组合不算。</summary>
+    /// <summary>钉图获得焦点时的单键命令：T 穿透、[ ] 透明度、E 收纳至右侧架、O 识别文字、B 边框美化。带 Ctrl/Alt 的组合不算。</summary>
     public static PinKey? Resolve(string key, bool ctrl, bool alt) => ctrl || alt ? null : key.ToUpperInvariant() switch
     {
         "T" => PinKey.ToggleGhost,
@@ -249,11 +370,12 @@ public static class PinKeys
         "OEM6" or "OEMCLOSEBRACKETS" or "]" => PinKey.OpacityUp,
         "E" => PinKey.Collapse,
         "O" => PinKey.RecognizeText,
+        "B" => PinKey.ToggleBeautify,
         _ => null,
     };
 }
 
-public enum PinHudKind { Opacity, Zoom, Recognizing, CopiedText, NoText }
+public enum PinHudKind { Opacity, Zoom, Recognizing, CopiedText, NoText, Beautify }
 
 public readonly record struct PinHud(PinHudKind Kind, int Value = 0, bool Flag = false)
 {

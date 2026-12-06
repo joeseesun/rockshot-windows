@@ -47,6 +47,9 @@ internal sealed class ComposerWindow : Window
     private SliceAspect sliceAspect = SliceAspect.Portrait3x4;
     private bool sliceFrame = true;
 
+    /// <summary>剪贴板资料库引用（由 AppController 注入，供剪贴板选图弹窗使用）。</summary>
+    public static ClipLibrary? Library { get; set; }
+
     /// <summary>当前预览对应的出图（拼接、Bento）；切片模式为 null。</summary>
     internal BitmapSource? Output { get; private set; }
     /// <summary>切片模式下的全部页。</summary>
@@ -67,6 +70,12 @@ internal sealed class ComposerWindow : Window
         Drop += (_, e) =>
         {
             if (e.Data.GetData(DataFormats.FileDrop) is string[] files) AddFiles(files);
+            else if (e.Data.GetData(DataFormats.Bitmap) is BitmapSource bmp)
+            {
+                items.Add(new Item(L10n.T("composer.pasted"), ImageCodec.Normalize(bmp)));
+                RefreshList();
+                Rebuild();
+            }
         };
 
         openInEditor = Action("composer.openInEditor", () => { if (Output is { } o) AnnotateWindow.Open(o, null); });
@@ -152,6 +161,7 @@ internal sealed class ComposerWindow : Window
         list.SelectionMode = System.Windows.Controls.SelectionMode.Single;
         p.Children.Add(list);
         var row = new WrapPanel();
+        row.Children.Add(Small("composer.fromClipboard", AddFromClipboardHistory));
         row.Children.Add(Small("composer.add", AddFromDialog));
         row.Children.Add(Small("composer.paste", AddFromClipboard));
         row.Children.Add(Small("composer.remove", () => { if (list.SelectedIndex is var i and >= 0) { items.RemoveAt(i); RefreshList(); Rebuild(); } }));
@@ -431,5 +441,26 @@ internal sealed class ComposerWindow : Window
         var c = new CheckBox { Content = L10n.T(key), IsChecked = value, Margin = new Thickness(0, 4, 0, 8) };
         c.Click += (_, _) => { set(c.IsChecked == true); Rebuild(); };
         return c;
+    }
+
+    private void AddFromClipboardHistory()
+    {
+        if (Library is null) { AddFromClipboard(); return; }
+        var allowsMultiple = mode != ComposerMode.Slicer;
+        var remaining = mode == ComposerMode.Bento ? Math.Max(1, 5 - items.Count) : 12;
+        var picked = ClipboardImagePickerDialog.Pick(this, Library, allowsMultiple, remaining);
+        if (picked.Count == 0) return;
+        if (mode == ComposerMode.Slicer)
+        {
+            items.Clear();
+            items.Add(new Item(picked[0].Name, ImageCodec.Normalize(picked[0].Image)));
+        }
+        else
+        {
+            foreach (var (name, img) in picked) items.Add(new Item(name, ImageCodec.Normalize(img)));
+        }
+        RefreshList();
+        BuildOptions();
+        Rebuild();
     }
 }

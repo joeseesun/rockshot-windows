@@ -16,10 +16,12 @@ using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using Rockshot.App.Annotate;
 using Rockshot.App.Capture;
 using Rockshot.App.Clipboard;
 using Rockshot.App.Infrastructure;
 using Rockshot.App.Ocr;
+using Rockshot.Core.Config;
 using Rockshot.Core.Pin;
 
 namespace Rockshot.App.Pin;
@@ -30,7 +32,9 @@ internal sealed class PinWindow : Window
     /// <summary>拖动位移不到这个距离不算移动，贴边单击不会误触发折叠。</summary>
     private const double DragThreshold = 4;
 
-    private readonly BitmapSource image;
+    private readonly Guid id = Guid.NewGuid();
+    private readonly BitmapSource cleanImage;
+    private BitmapSource image;
     private readonly Int32Rect? screenRect;
     private readonly Canvas viewport = new() { ClipToBounds = true };
     private readonly Image img;
@@ -39,6 +43,8 @@ internal sealed class PinWindow : Window
     private readonly PinUnlockPill unlock;
     private readonly DispatcherTimer ghostTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
     private PinGhostSession ghost;
+    private bool isBeautified;
+    private bool isTuckedInShelf;
     private double zoom = 1;
     private double baseWidth;
     private double baseHeight;
@@ -48,16 +54,23 @@ internal sealed class PinWindow : Window
 
     /// <summary>需要用标注打开时回调（由 AppController 注入）。</summary>
     public static Action<BitmapSource>? OpenInEditor { get; set; }
+    /// <summary>读取与保存配置（供边框美化记忆上次选择）。</summary>
+    public static Func<RockshotConfig>? ConfigAccessor { get; set; }
+    public static Action? SaveConfigAction { get; set; }
 
     public double Zoom => zoom;
     public bool IsGhost => ghost.IsActive;
+    public bool IsBeautified => isBeautified;
+    public bool IsTuckedInShelf => isTuckedInShelf;
     public bool IsGridVisible => grid.IsGridVisible;
     public PinEdgeTab? EdgeTab { get; private set; }
     public string HudText => hud.Text;
 
     private PinWindow(BitmapSource image, Int32Rect? screenRect)
     {
-        this.image = image;
+        cleanImage = image;
+        isBeautified = ConfigAccessor?.Invoke().QuickAccess.PinBeautifyEnabled ?? false;
+        this.image = isBeautified ? RenderBeautified(cleanImage) : cleanImage;
         this.screenRect = screenRect;
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
@@ -119,6 +132,7 @@ internal sealed class PinWindow : Window
         {
             ghostTimer.Stop();
             EdgeTab?.Close();
+            if (isTuckedInShelf) PinShelfManager.Shared.CloseEntry(id);
         };
         ContextMenu = BuildMenu();
     }
@@ -259,9 +273,53 @@ internal sealed class PinWindow : Window
             case PinKey.ToggleGhost: SetGhost(!ghost.IsActive); break;
             case PinKey.OpacityDown: SetOpacity(PinOpacity.Adjust(Opacity, -PinOpacity.Step)); break;
             case PinKey.OpacityUp: SetOpacity(PinOpacity.Adjust(Opacity, PinOpacity.Step)); break;
-            case PinKey.Collapse: Collapse(PinEdgeLayout.NearestEdge(ImageFrame(), WorkArea())); break;
+            case PinKey.Collapse: TuckToRightShelf(); break;
             case PinKey.RecognizeText: _ = RecognizeTextAsync(); break;
+            case PinKey.ToggleBeautify: ToggleBeautify(); break;
         }
+    }
+
+    public void ToggleBeautify()
+    {
+        isBeautified = !isBeautified;
+        if (ConfigAccessor?.Invoke() is { } cfg)
+        {
+            cfg.QuickAccess.PinBeautifyEnabled = isBeautified;
+            SaveConfigAction?.Invoke();
+        }
+        image = isBeautified ? RenderBeautified(cleanImage) : cleanImage;
+        img.Source = image;
+        var dpi = VisualTreeHelper.GetDpi(this);
+        baseWidth = image.PixelWidth / dpi.DpiScaleX;
+        baseHeight = image.PixelHeight / dpi.DpiScaleY;
+        ApplySize();
+        hud.Show(new PinHud(PinHudKind.Beautify, Flag: isBeautified));
+    }
+
+    private static BitmapSource RenderBeautified(BitmapSource source)
+    {
+        var idx = ConfigAccessor?.Invoke().QuickAccess.PinBeautifyGradientIndex ?? 1;
+        var clamped = Math.Clamp(idx, 0, BackgroundStyle.Presets.Length - 1);
+        var (from, to) = BackgroundStyle.Presets[clamped];
+        var pad = Math.Clamp(Math.Round(Math.Min(source.PixelWidth, source.PixelHeight) * 0.06), 18, 48);
+        var radius = Math.Clamp(Math.Round(pad * 0.42), 8, 18);
+        var w = source.PixelWidth + (int)pad * 2;
+        var h = source.PixelHeight + (int)pad * 2;
+
+        var visual = new DrawingVisual();
+        using (var dc = visual.RenderOpen())
+        {
+            var bg = new LinearGradientBrush(from, to, 45);
+            dc.DrawRoundedRectangle(bg, null, new Rect(0, 0, w, h), radius + 4, radius + 4);
+            var rect = new Rect(pad, pad, source.PixelWidth, source.PixelHeight);
+            dc.PushClip(new RectangleGeometry(rect, radius, radius));
+            dc.DrawImage(source, rect);
+            dc.Pop();
+        }
+        var bmp = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
+        bmp.Render(visual);
+        bmp.Freeze();
+        return bmp;
     }
 
     private void SetOpacity(double value)
@@ -336,38 +394,57 @@ internal sealed class PinWindow : Window
         if (Math.Abs(Left - x) + Math.Abs(Top - y) < DragThreshold) return;
         var monitor = MonitorHere();
         var others = Monitors.All().Where(m => m.Handle != monitor.Handle).Select(m => Dips(m.Bounds)).ToList();
-        (double X, double Y)? pointer = Native.GetCursorPos(out var pt) ? (pt.X / Scale, pt.Y / Scale) : null;
-        if (PinEdgeLayout.CollapseEdge(ImageFrame(), Dips(monitor.Bounds), Dips(monitor.WorkArea), others, pointer) is { } edge)
-            Collapse(edge);
+        if (PinShelfLayout.ShouldSnapToRightShelf(ImageFrame(), Dips(monitor.Bounds), Dips(monitor.WorkArea), others))
+            TuckToRightShelf();
     }
 
-    public void Collapse(PinEdge edge)
+    public void TuckToRightShelf()
     {
-        if (EdgeTab is not null) return;
+        if (isTuckedInShelf) return;
         SetGhost(false);
         var monitor = MonitorHere();
         var pin = ImageFrame();
+        var screen = Dips(monitor.Bounds);
         var visible = Dips(monitor.WorkArea);
-        EdgeTab = new PinEdgeTab(edge, image, pin, Dips(monitor.Bounds), visible, () => RestoreFromEdge(pin, edge, visible));
+        isTuckedInShelf = true;
         Hide();
-        EdgeTab.Show();
+        PinShelfManager.Shared.Tuck(
+            new PinShelfEntry(
+                id,
+                image,
+                cleanImage,
+                isBeautified,
+                Restore: () => RestoreFromShelf(pin, visible),
+                ClosePin: () => { isTuckedInShelf = false; Close(); }),
+            screen,
+            visible,
+            pin.CenterY);
     }
 
-    private void RestoreFromEdge(PinRect pin, PinEdge edge, PinRect visible)
+    private void RestoreFromShelf(PinRect pin, PinRect visible)
     {
-        EdgeTab = null;
-        var frame = PinEdgeLayout.RestoredFrame(pin, edge, visible);
+        isTuckedInShelf = false;
+        var frame = PinEdgeLayout.RestoredFrame(pin, PinEdge.Right, visible);
         Left = frame.X - Inset;
         Top = frame.Y - Inset;
         Show();
         Activate();
     }
 
-    /// <summary>自检用：模拟点击折叠条。</summary>
+    public void Collapse(PinEdge edge)
+    {
+        TuckToRightShelf();
+    }
+
+    /// <summary>自检用：模拟从暂存架/边缘恢复。</summary>
     public void RestoreForTest()
     {
-        if (EdgeTab is not { } tab) return;
-        tab.RaiseRestore();
+        if (isTuckedInShelf)
+        {
+            PinShelfManager.Shared.Restore(id);
+            return;
+        }
+        if (EdgeTab is { } tab) tab.RaiseRestore();
     }
 
     private ContextMenu BuildMenu()
@@ -383,7 +460,10 @@ internal sealed class PinWindow : Window
         Add("pin.ocr", () => Perform(PinKey.RecognizeText));
         Add("pin.edit", () => { OpenInEditor?.Invoke(image); Close(); });
         menu.Items.Add(new Separator());
-        Add("pin.ghost", () => Perform(PinKey.ToggleGhost));
+        var beautifyItem = new MenuItem { Header = L10n.T("pin.beautify"), IsCheckable = true, IsChecked = isBeautified };
+        beautifyItem.Click += (_, _) => { ToggleBeautify(); beautifyItem.IsChecked = isBeautified; };
+        menu.Items.Add(beautifyItem);
+        menu.Opened += (_, _) => beautifyItem.IsChecked = isBeautified;
         Add("pin.collapse", () => Perform(PinKey.Collapse));
         Add("pin.resetZoom", () => ZoomAt(1));
         Add("pin.opacity100", () => SetOpacity(1));

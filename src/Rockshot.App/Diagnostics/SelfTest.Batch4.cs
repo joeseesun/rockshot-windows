@@ -39,15 +39,22 @@ internal sealed partial class SelfTest
             if (w.IsGhost || w.Opacity < 0.999) throw new InvalidOperationException($"ghost exit opacity {w.Opacity}");
             var transparent = (ex & Native.WS_EX_TRANSPARENT) != 0;
 
+            w.ToggleBeautify();
+            await Idle(200);
+            if (!w.IsBeautified) throw new InvalidOperationException("pin beautify did not toggle on");
+            SaveWindow(w, "pin-beautify");
+            w.ToggleBeautify();
+            if (w.IsBeautified) throw new InvalidOperationException("pin beautify did not toggle off");
+
             w.Perform(PinKey.Collapse);
             await Idle(300);
-            if (w.EdgeTab is not { } tab || w.IsVisible) throw new InvalidOperationException("collapse did not hide the pin");
-            var edge = tab.Edge;
+            if (!w.IsTuckedInShelf || w.IsVisible || PinShelfManager.Shared.Count < 1)
+                throw new InvalidOperationException("collapse did not tuck pin into right-edge shelf");
             SaveScreen("pin-edge");
             w.RestoreForTest();
             await Idle(200);
-            if (!w.IsVisible || w.EdgeTab is not null) throw new InvalidOperationException("restore failed");
-            return $"grid at {w.Zoom:0.##}x, click-through={transparent}, collapsed {edge}";
+            if (!w.IsVisible || w.IsTuckedInShelf) throw new InvalidOperationException("restore from shelf failed");
+            return $"grid at {w.Zoom:0.##}x, click-through={transparent}, beautify=ok, right-shelf=ok";
         }
         finally
         {

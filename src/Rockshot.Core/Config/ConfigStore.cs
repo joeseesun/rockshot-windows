@@ -135,6 +135,8 @@ public sealed class ConfigStore
         r.Bool("quick_access", "auto_dismiss", v => c.QuickAccess.AutoDismiss = v);
         r.Double("quick_access", "auto_dismiss_delay", v => c.QuickAccess.AutoDismissDelay = v, 1, 120);
         r.Bool("quick_access", "pause_countdown_on_hover", v => c.QuickAccess.PauseCountdownOnHover = v);
+        r.Bool("quick_access", "pin_beautify_enabled", v => c.QuickAccess.PinBeautifyEnabled = v);
+        r.Int("quick_access", "pin_beautify_gradient", v => c.QuickAccess.PinBeautifyGradientIndex = v, 0, 32);
 
         r.Bool("history", "enabled", v => c.History.Enabled = v);
         r.Int("history", "retention_days", v => c.History.RetentionDays = v, 0, 3650);
@@ -223,6 +225,8 @@ public sealed class ConfigStore
         Set(doc, "quick_access", "auto_dismiss", c.QuickAccess.AutoDismiss);
         Set(doc, "quick_access", "auto_dismiss_delay", c.QuickAccess.AutoDismissDelay);
         Set(doc, "quick_access", "pause_countdown_on_hover", c.QuickAccess.PauseCountdownOnHover);
+        Set(doc, "quick_access", "pin_beautify_enabled", c.QuickAccess.PinBeautifyEnabled);
+        Set(doc, "quick_access", "pin_beautify_gradient", (long)c.QuickAccess.PinBeautifyGradientIndex);
 
         Set(doc, "history", "enabled", c.History.Enabled);
         Set(doc, "history", "retention_days", (long)c.History.RetentionDays);

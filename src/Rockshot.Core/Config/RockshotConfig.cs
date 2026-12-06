@@ -21,7 +21,7 @@ public enum ClipboardCaptureMode { All, Light, CollectOnly }
 public enum ClipboardAppFilterMode { Exclude, Include }
 
 /// <summary>可绑定全局快捷键的动作。存储名见 ShortcutActions.Key。</summary>
-public enum ShortcutAction { Area, Fullscreen, RepeatArea, ActiveWindow, Ocr, Clipboard, Annotate, DelayedCapture, PickColor, ScrollingCapture, Record, Translate }
+public enum ShortcutAction { Area, Fullscreen, RepeatArea, ActiveWindow, Ocr, Clipboard, Annotate, ComposeBento, DelayedCapture, PickColor, ScrollingCapture, Record, Translate }
 
 public static class ShortcutActions
 {
@@ -34,6 +34,7 @@ public static class ShortcutActions
         ShortcutAction.Ocr => "ocr",
         ShortcutAction.Clipboard => "clipboard",
         ShortcutAction.Annotate => "annotate",
+        ShortcutAction.ComposeBento => "compose_bento",
         ShortcutAction.DelayedCapture => "delayed_capture",
         ShortcutAction.PickColor => "pick_color",
         ShortcutAction.ScrollingCapture => "scrolling_capture",
@@ -52,6 +53,7 @@ public static class ShortcutActions
         ShortcutAction.Ocr => "Ctrl+Shift+2",
         ShortcutAction.Clipboard => "Ctrl+Shift+V",
         ShortcutAction.Annotate => "Ctrl+Shift+A",
+        ShortcutAction.ComposeBento => "Ctrl+Alt+Shift+B",
         ShortcutAction.ScrollingCapture => "Ctrl+Shift+6",
         ShortcutAction.Record => "Ctrl+Shift+5",
         ShortcutAction.Translate => "Alt+Shift+2",
@@ -141,6 +143,10 @@ public sealed class RockshotConfig
         public bool AutoDismiss { get; set; } = true;
         public double AutoDismissDelay { get; set; } = 8.0;
         public bool PauseCountdownOnHover { get; set; } = true;
+        /// <summary>钉图边框美化开关（默认关闭，记住上次选择）。</summary>
+        public bool PinBeautifyEnabled { get; set; }
+        /// <summary>钉图边框美化渐变预设索引（与标注/拼图共享预设表）。</summary>
+        public int PinBeautifyGradientIndex { get; set; } = 1;
     }
 
     public sealed class HistorySection

@@ -16,6 +16,7 @@ using Path = System.Windows.Shapes.Path;
 using Microsoft.Win32;
 using Rockshot.App.Capture;
 using Rockshot.App.Clipboard;
+using Rockshot.App.Composer;
 using Rockshot.App.Infrastructure;
 using Rockshot.App.Pin;
 using Rockshot.App.Theme;
@@ -70,6 +71,8 @@ internal sealed class AnnotateWindow : Window
 
     public string? FilePath { get; private set; }
 
+    /// <summary>剪贴板资料库引用（由 AppController 注入，供「从剪贴板拼接」选图）。</summary>
+    public static ClipLibrary? Library { get; set; }
     /// <summary>保存写盘后回调，参数为文件路径。</summary>
     public static Action<string>? Saved { get; set; }
     /// <summary>另存为的默认目录。</summary>
@@ -250,6 +253,16 @@ internal sealed class AnnotateWindow : Window
             WatermarkTextUsed?.Invoke(text);
         }));
         history.Children.Add(AnnotateExtrasMenus.AdjustButton(() => canvas.Document.Adjustments, canvas.SetAdjustments));
+        var combineBtn = new Button
+        {
+            Content = L10n.T("annotate.combineClipboard"),
+            ToolTip = L10n.T("annotate.combineClipboard.tip"),
+            Padding = new Thickness(12, 4, 12, 4),
+            Margin = new Thickness(0, 0, 6, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        combineBtn.Click += (_, _) => CombineFromClipboardHistory();
+        history.Children.Add(combineBtn);
         var mockup = new Button { Content = L10n.T("annotate.mockup"), ToolTip = L10n.T("annotate.mockup.tip"), Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
         mockup.Click += (_, _) => MockupWindow.Open(Render(), this);
         history.Children.Add(mockup);
@@ -631,4 +644,16 @@ internal sealed class AnnotateWindow : Window
     internal BitmapSource RenderForTest() => Render();
 
     internal void MarkClean() => dirty = false;
+
+    private void CombineFromClipboardHistory()
+    {
+        if (Library is null) return;
+        var picked = ClipboardImagePickerDialog.Pick(this, Library, allowsMultiple: true, maxSelection: 4);
+        if (picked.Count == 0) return;
+        var currentName = FilePath is null ? "current.png" : System.IO.Path.GetFileName(FilePath);
+        var images = new List<(string Name, BitmapSource Image)> { (currentName, Render()) };
+        images.AddRange(picked);
+        var composer = ComposerWindow.Open(ComposerMode.Stitch, []);
+        composer.AddImages(images);
+    }
 }

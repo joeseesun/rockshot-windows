@@ -48,30 +48,37 @@ internal sealed class TrayIcon : IDisposable
             return item;
         }
 
+        // 一级菜单遵循奥卡姆剃刀：只留 9 个高频核心入口 +「更多工具」子菜单
         menu.Items.Add(Item("tray.captureArea", TrayCommand.CaptureArea, ShortcutAction.Area));
-        menu.Items.Add(Item("tray.captureFullscreen", TrayCommand.CaptureFullscreen, ShortcutAction.Fullscreen));
-        menu.Items.Add(Item("tray.captureWindow", TrayCommand.CaptureWindow, ShortcutAction.ActiveWindow));
-        menu.Items.Add(Item("tray.repeatArea", TrayCommand.RepeatArea, ShortcutAction.RepeatArea));
-        menu.Items.Add(Item("tray.delayedCapture", TrayCommand.DelayedCapture, ShortcutAction.DelayedCapture));
         menu.Items.Add(Item("tray.scrollingCapture", TrayCommand.ScrollingCapture, ShortcutAction.ScrollingCapture));
-        menu.Items.Add(Item("tray.record", TrayCommand.Record, ShortcutAction.Record));
-        menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(Item("tray.captureText", TrayCommand.CaptureText, ShortcutAction.Ocr));
         menu.Items.Add(Item("tray.translate", TrayCommand.Translate, ShortcutAction.Translate));
-        menu.Items.Add(Item("tray.pickColor", TrayCommand.PickColor, ShortcutAction.PickColor));
-        menu.Items.Add(Item("tray.openAnnotate", TrayCommand.OpenAnnotate, ShortcutAction.Annotate));
-        menu.Items.Add(Item("tray.openComposer", TrayCommand.OpenComposer));
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(Item("tray.record", TrayCommand.Record, ShortcutAction.Record));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(Item("tray.openClipboard", TrayCommand.OpenClipboard, ShortcutAction.Clipboard));
+        menu.Items.Add(Item("tray.openAnnotate", TrayCommand.OpenAnnotate, ShortcutAction.Annotate));
+        menu.Items.Add(Item("tray.openComposer", TrayCommand.OpenComposer, ShortcutAction.ComposeBento));
+
+        var more = new ToolStripMenuItem(L10n.T("tray.moreTools"));
+        more.DropDownItems.Add(Item("tray.captureFullscreen", TrayCommand.CaptureFullscreen, ShortcutAction.Fullscreen));
+        more.DropDownItems.Add(Item("tray.captureWindow", TrayCommand.CaptureWindow, ShortcutAction.ActiveWindow));
+        more.DropDownItems.Add(Item("tray.repeatArea", TrayCommand.RepeatArea, ShortcutAction.RepeatArea));
+        more.DropDownItems.Add(Item("tray.delayedCapture", TrayCommand.DelayedCapture, ShortcutAction.DelayedCapture));
+        more.DropDownItems.Add(Item("tray.pickColor", TrayCommand.PickColor, ShortcutAction.PickColor));
+        more.DropDownItems.Add(new ToolStripSeparator());
         pauseItem = Item("tray.pauseClipboard", TrayCommand.TogglePauseClipboard);
-        menu.Items.Add(pauseItem);
-        menu.Items.Add(Item("tray.pauseClipboard30m", TrayCommand.PauseClipboard30m));
-        menu.Items.Add(Item("tray.ignoreNext", TrayCommand.IgnoreNextCopy));
-        menu.Items.Add(Item("tray.collectPasteStack", TrayCommand.CollectPasteStack));
+        more.DropDownItems.Add(pauseItem);
+        more.DropDownItems.Add(Item("tray.pauseClipboard30m", TrayCommand.PauseClipboard30m));
+        more.DropDownItems.Add(Item("tray.ignoreNext", TrayCommand.IgnoreNextCopy));
+        more.DropDownItems.Add(Item("tray.collectPasteStack", TrayCommand.CollectPasteStack));
+        more.DropDownItems.Add(new ToolStripSeparator());
+        more.DropDownItems.Add(Item("tray.openDataFolder", TrayCommand.OpenDataFolder));
+        menu.Items.Add(more);
+
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(Item("tray.settings", TrayCommand.OpenSettings));
         menu.Items.Add(Item("tray.checkUpdates", TrayCommand.CheckForUpdates));
-        menu.Items.Add(Item("tray.openDataFolder", TrayCommand.OpenDataFolder));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(Item("tray.quit", TrayCommand.Quit));
         icon.ContextMenuStrip = menu;
