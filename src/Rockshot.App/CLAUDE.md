@@ -7,15 +7,15 @@ WPF 应用层，net10.0-windows10.0.19041.0（Windows.Media.Ocr 需要）。进�
 坐标约定：截图与选区一律用虚拟桌面的物理像素；每个显示器一个覆盖窗，用 SetWindowPos 按物理像素摆放。
 
 成员清单
-Program.cs: 进程入口；Velopack 钩子 → capture 无界面命令 → 单实例（Mutex + 命名管道转发参数）→ App；--selftest 隔离数据目录
+Program.cs: 进程入口；Velopack 钩子（卸载时注销开机启动与 rockshot://）→ 无界面命令（capture -o、version、help）→ 单实例（Mutex + 命名管道转发参数）→ App；--selftest 隔离数据目录
 App.xaml: 全局样式 Rs.*（按钮、开关、侧栏行、条目行），选中态用色块，不用侧边竖条
 App.xaml.cs: WPF 生命周期，装配 AppServices 与 AppController，自检模式下跑 SelfTest 后退出
 Shell/AppServices.cs: 组合根，唯一的配置、资料库、监听器、快捷键实例；SaveConfig 写盘并重新应用快捷键与开机启动；AppInfo 版本与仓库地址
-Shell/AppController.cs: 总调度，把快捷键、托盘命令、第二实例参数分派到截图、滚动截图、录屏、OCR、翻译、取色、面板、标注；识别文字按表格（TSV+CF_HTML，点通知换 Markdown）、代码、文字分流
+Shell/AppController.cs: 总调度，把快捷键、托盘命令、第二实例参数、rockshot:// 链接分派到截图、滚动截图、录屏、OCR、翻译、取色、面板、标注；识别文字按表格（TSV+CF_HTML，点通知换 Markdown）、代码、文字分流
 Shell/MessageWindow.cs: 隐藏消息窗口，承接 WM_HOTKEY 与 WM_CLIPBOARDUPDATE
 Shell/HotkeyManager.cs: RegisterHotKey 全局快捷键，返回冲突列表；录入时可暂停；VirtualKeys 键名映射
 Shell/TrayIcon.cs: WinForms NotifyIcon 托盘菜单与气泡通知（点击回调）
-Shell/SystemIntegration.cs: 开机启动注册表项（指向 Velopack 启动器）、系统深浅色读取
+Shell/SystemIntegration.cs: 开机启动与 rockshot:// 协议的注册表项（都指向 Velopack 启动器）、系统深浅色读取
 Capture/ScreenGrabber.cs: 一次 BitBlt 冻结全部显示器，可画入光标；GrabRegion 逐帧抓一块（滚动截图与录屏）；显示器枚举与矩形工具
 Capture/WindowFinder.cs: 按 Z 序列出可截窗口（DWM 真实边界，跳过隐身与系统窗口），前台窗口
 Capture/SelectionOverlay.cs: 每显示器一个覆盖窗的选区会话，悬停吸附窗口，放大镜，区域/文字/取色三种模式
@@ -56,7 +56,7 @@ Infrastructure/Native.cs: 全部 P/Invoke 与小工具（窗口边界、隐身�
 Infrastructure/Log.cs: 按天滚动的文本日志
 Infrastructure/L10n.cs: 取文案、切换语言、XAML 的 {l:Loc key} 标记扩展
 Infrastructure/Strings.cs: 中英文案表，一行一个 key
-Diagnostics/SelfTest.cs: --selftest 真机自检：剪贴板入库、全屏截图、各窗口截图、OCR、表格还原、自动打码、二维码、滚动长截图、MP4 与 GIF 录屏、翻译卡片、粘贴、快捷键，写 results.json
+Diagnostics/SelfTest.cs: --selftest 真机自检：剪贴板入库、全屏截图、各窗口截图、OCR、表格还原、自动打码、二维码、滚动长截图、MP4 与 GIF 录屏、翻译卡片、rockshot:// 注册与分派、粘贴、快捷键，写 results.json
 Assets/: Rockshot.ico、Rockshot-256.png、shutter.wav（CC0）
 
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md

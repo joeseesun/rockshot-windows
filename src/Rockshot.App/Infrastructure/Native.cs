@@ -168,6 +168,8 @@ internal static partial class Native
     [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern bool SetWindowDisplayAffinity(IntPtr hWnd, uint affinity);
+    [DllImport("kernel32.dll")] public static extern bool AttachConsole(int processId);
+    public const int ATTACH_PARENT_PROCESS = -1;
     [DllImport("gdi32.dll")] public static extern int GetDIBits(IntPtr hdc, IntPtr hbm, uint start, uint lines, byte[] bits, ref BITMAPINFOHEADER info, uint usage);
     [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr hIcon);
 

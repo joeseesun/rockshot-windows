@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 Shell/AppServices、Shell/TrayIcon、Capture/*、QuickAccess/*、Pin/PinWindow、Annotate/AnnotateWindow、Clipboard/ClipboardPanel、Ocr/OcrService、Settings/SettingsWindow、Updates/UpdateService
- * [OUTPUT]: AppController（Start、Run 快捷键与托盘命令、识别文字（表格/代码/文字分流）、IQuickAccessActions 实现、HandleExternalArgs）
+ * [OUTPUT]: AppController（Start、Run 快捷键与托盘命令、Open 执行 rockshot:// 链接、识别文字（表格/代码/文字分流）、翻译、IQuickAccessActions 实现、HandleExternalArgs）
  * [POS]: 应用的总调度。快捷键、托盘、第二实例传来的参数都汇到这里，再分派给截图、面板、标注、设置。
  *        这里只编排，不画界面、不读写数据库。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -20,6 +20,7 @@ using Rockshot.App.Settings;
 using Rockshot.App.Updates;
 using Rockshot.Core.Clips;
 using Rockshot.Core.Config;
+using Rockshot.Core.Input;
 using Rockshot.Core.Ocr;
 using Rockshot.Core.Translate;
 
@@ -92,8 +93,19 @@ internal sealed class AppController : IQuickAccessActions
     public void Stop() => tray?.Dispose();
 
     /// <summary>第二个实例启动时的参数。无参数时打开设置。</summary>
+    /// <summary>第二实例转来的参数：先按 rockshot:// 路由（含命令行动词），再看旧开关，都不是就打开设置。</summary>
     public void HandleExternalArgs(string[] args)
     {
+        if (DeepLink.FromArgs(args) is { } link)
+        {
+            Open(link);
+            return;
+        }
+        if (args.FirstOrDefault()?.StartsWith(DeepLink.Scheme + ":", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            tray?.Notify(L10n.T("link.unsupported"), args[0]);
+            return;
+        }
         var cmd = args.FirstOrDefault()?.ToLowerInvariant();
         switch (cmd)
         {
@@ -102,6 +114,29 @@ internal sealed class AppController : IQuickAccessActions
             case "--capture-area": _ = RunAsync(ShortcutAction.Area); break;
             default: SettingsWindow.ShowSingle(services); break;
         }
+    }
+
+    /// <summary>执行一条已解析的链接。Tool 类交给 OpenTool，暂不支持的工具提示一下。</summary>
+    public void Open(DeepLink link)
+    {
+        Log.Info($"Open link: {link.Kind} {link.Action} {link.Page}{link.Tool}");
+        switch (link.Kind)
+        {
+            case DeepLinkKind.Run:
+                _ = RunAsync(link.Action);
+                break;
+            case DeepLinkKind.Settings:
+                SettingsWindow.ShowSingle(services, link.Page);
+                break;
+            case DeepLinkKind.Tool:
+                OpenTool(link.Tool!, link.Files);
+                break;
+        }
+    }
+
+    private void OpenTool(string tool, IReadOnlyList<string> files)
+    {
+        tray?.Notify(L10n.T("link.unsupported"), tool);
     }
 
     // ============================================================

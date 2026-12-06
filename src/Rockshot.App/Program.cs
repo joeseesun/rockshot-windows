@@ -1,5 +1,6 @@
 /**
- * [INPUT]: 依赖 Velopack（安装/更新钩子）、Capture/ScreenGrabber 与 ImageCodec（无界面截图）、Infrastructure/Native
+ * [INPUT]: 依赖 Velopack（安装/卸载钩子）、Capture/ScreenGrabber 与 ImageCodec（无界面截图）、Infrastructure/Native、
+ *          Shell/SystemIntegration（卸载时注销开机启动与 rockshot://）、Rockshot.Core.Input.DeepLink
  * [OUTPUT]: Program.Main（启动分派）、LaunchOptions、SingleInstance（Mutex + 命名管道转发参数）
  * [POS]: 进程入口。顺序固定：Velopack 钩子 → 无界面命令 → 单实例检查 → WPF App。
  *        命令行：
@@ -7,26 +8,48 @@
  *          Rockshot.exe --background             开机启动，不弹引导
  *          Rockshot.exe --clipboard              打开剪贴板面板
  *          Rockshot.exe capture fullscreen -o x  不启动界面，截全屏写到 x（CI 与脚本用）
+ *          Rockshot.exe capture area|ocr|...     与 rockshot://capture/area 等价，交给运行中的实例（路由见 Core DeepLink）
+ *          Rockshot.exe rockshot://record/screen 浏览器打开链接时系统这样调用
+ *          Rockshot.exe version | help           打印版本或用法到父控制台
  *          Rockshot.exe --selftest <dir>         独立数据目录跑自检，截图与 results.json 写到 dir
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 using System.IO.Pipes;
 using Rockshot.App.Capture;
 using Rockshot.App.Infrastructure;
+using Rockshot.App.Shell;
+using Rockshot.Core.Input;
 using Velopack;
 
 namespace Rockshot.App;
 
-internal sealed record LaunchOptions(bool Background, string? SelfTestDir);
+internal sealed record LaunchOptions(bool Background, string? SelfTestDir, string[] Args);
 
 internal static class Program
 {
     [STAThread]
     public static int Main(string[] args)
     {
-        VelopackApp.Build().Run();
+        VelopackApp.Build()
+            .OnBeforeUninstallFastCallback(_ =>
+            {
+                StartupRegistration.Set(false);
+                UrlProtocol.Remove();
+            })
+            .Run();
 
-        if (args.Length > 0 && args[0] == "capture") return HeadlessCapture(args);
+        switch (args.FirstOrDefault())
+        {
+            case "capture" when args.Contains("-o"): return HeadlessCapture(args);
+            case "version" or "--version" or "-v": return Print(AppInfo.Version);
+            case "help" or "--help" or "-h" or "/?": return Print(Usage);
+        }
+        if (args.Length > 0 && !args[0].StartsWith("--") && DeepLink.FromArgs(args) is null)
+        {
+            Native.AttachConsole(Native.ATTACH_PARENT_PROCESS);
+            Console.Error.WriteLine($"Unknown command: {string.Join(' ', args)}\n\n{Usage}");
+            return 2;
+        }
 
         string? selfTest = null;
         var selfIndex = Array.IndexOf(args, "--selftest");
@@ -44,13 +67,35 @@ internal static class Program
             return 0;
         }
 
-        var app = new App(new LaunchOptions(args.Contains("--background"), selfTest));
+        var app = new App(new LaunchOptions(args.Contains("--background"), selfTest, args));
         return app.Run();
+    }
+
+    private const string Usage = """
+        Usage: Rockshot <command>
+
+          capture area|fullscreen|window|repeat-area|delayed|scrolling|ocr|translate
+          capture fullscreen -o <file.png|jpg|webp>   capture without the UI and exit
+          record                                      start or stop screen recording
+          open annotate|clipboard|combine|slicer|bento [--file <path>]...
+          tools pick-color|measure
+          settings [general|capture|quick-access|clipboard|shortcuts|advanced|about]
+          rockshot://<route>                          same routes as the macOS app
+          version | help
+        """;
+
+    /// <summary>WinExe 没有自己的控制台：挂到父进程（cmd、PowerShell）的控制台再输出。</summary>
+    private static int Print(string text)
+    {
+        Native.AttachConsole(Native.ATTACH_PARENT_PROCESS);
+        Console.WriteLine(text);
+        return 0;
     }
 
     /// <summary>capture fullscreen -o out.png：一次截取全部显示器，返回 0 表示成功。</summary>
     private static int HeadlessCapture(string[] args)
     {
+        Native.AttachConsole(Native.ATTACH_PARENT_PROCESS);
         var outIndex = Array.IndexOf(args, "-o");
         var output = outIndex >= 0 ? args.ElementAtOrDefault(outIndex + 1) : null;
         if (args.ElementAtOrDefault(1) != "fullscreen" || output is null)

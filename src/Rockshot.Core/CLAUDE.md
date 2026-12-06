@@ -23,6 +23,7 @@ Capture/ScrollStitcher.cs: 滚动长截图拼接：行签名找位移、原像�
 Media/GifEncoder.cs: 流式 GIF 编码：只写变化的外接矩形、未变像素透明、静止帧并入上一帧；中位切分调色板与变长 LZW
 Media/FrameScaler.cs: 面积平均缩小 BGRA 帧（GIF 长边 960）
 Media/RecordingMath.cs: 录屏码率公式（与 mac 同）、偶数尺寸、GIF 尺寸与帧率上限、计时格式
+Input/DeepLink.cs: rockshot:// 与命令行动词的唯一路由表，路由与别名照抄 mac 版；不支持的功能解析为 null
 Input/HotkeyGesture.cs: 快捷键文本 "Ctrl+Alt+Shift+4" 的解析与输出
 Config/RockshotConfig.cs: config.toml 的强类型模型与默认快捷键；[recording] 段与 mac 同名键（output_mode、quality、fps、capture_system_audio、capture_microphone、show_cursor）
 Config/ConfigStore.cs: 读写 TOML；保留未知键；任一值非法则整份回退默认并报告问题

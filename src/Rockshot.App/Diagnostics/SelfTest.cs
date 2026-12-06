@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 依赖 Shell/AppServices 与 AppController、Capture/*、Clipboard/*、Annotate/*、Pin/PinWindow、Settings/SettingsWindow、
+ * [INPUT]: 依赖 Shell/AppServices、AppController 与 UrlProtocol、Capture/*、Clipboard/*、Annotate/*、Pin/PinWindow、Settings/SettingsWindow、
  *          Onboarding/WelcomeWindow、Ocr/OcrService、Translate/*、Annotate/AutoRedactor、Rockshot.Core.Ocr、ZXing（生成二维码）
  * [OUTPUT]: SelfTest.RunAsync（逐项真机检查，写 results.json 与每个窗口的 PNG，返回进程退出码）
  * [POS]: 没有 Windows 开发机时的验收手段。CI 在 windows-latest 上运行 Rockshot.exe --selftest <dir>，
@@ -56,6 +56,7 @@ internal sealed class SelfTest(AppServices services, AppController controller, s
         await Step("record.mp4", false, () => RecordAsync(Rockshot.Core.Config.RecordingOutput.Video));
         await Step("record.gif", false, () => RecordAsync(Rockshot.Core.Config.RecordingOutput.Gif));
         await Step("translate", false, TranslateAsync);
+        await Step("link", true, LinkAsync);
         await Step("paste", false, PasteAsync);
         await Step("hotkeys", false, HotkeysAsync);
         await Step("desktop", false, async () => { await Idle(400); SaveScreen("desktop"); return "ok"; });
@@ -187,6 +188,22 @@ internal sealed class SelfTest(AppServices services, AppController controller, s
         card.Close();
         if (!text.Any(c => c >= 0x4E00 && c <= 0x9FFF)) throw new InvalidOperationException($"no Chinese in result: {text}");
         return text;
+    }
+
+    /// <summary>注册 rockshot://，读回注册表核对命令行；再走一遍链接分派，应打开设置的「关于」页。</summary>
+    private async Task<string> LinkAsync()
+    {
+        UrlProtocol.Ensure();
+        using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Classes\rockshot\shell\open\command");
+        var command = key?.GetValue(null) as string ?? throw new InvalidOperationException("protocol not registered");
+        if (!command.EndsWith("\"%1\"")) throw new InvalidOperationException($"bad command: {command}");
+        controller.HandleExternalArgs(["rockshot://settings/about"]);
+        await Idle(300);
+        var w = SettingsWindow.Instance ?? throw new InvalidOperationException("settings did not open");
+        SaveWindow(w, "link-settings-about");
+        w.Close();
+        UrlProtocol.Remove();
+        return command;
     }
 
     private async Task<string> PinAsync()

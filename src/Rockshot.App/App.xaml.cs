@@ -10,6 +10,7 @@ using Rockshot.App.Diagnostics;
 using Rockshot.App.Infrastructure;
 using Rockshot.App.Shell;
 using Rockshot.App.Theme;
+using Rockshot.Core.Input;
 using Rockshot.Core.Storage;
 
 namespace Rockshot.App;
@@ -40,6 +41,8 @@ public partial class App : Application
             return;
         }
         controller.Start(options.Background);
+        UrlProtocol.Ensure();
+        if (DeepLink.FromArgs(options.Args) is { } link) controller.Open(link);
         SingleInstance.Listen(args => Dispatcher.BeginInvoke(() => controller.HandleExternalArgs(args)));
     }
 

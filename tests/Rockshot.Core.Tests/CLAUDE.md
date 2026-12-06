@@ -5,6 +5,7 @@ xunit 单测，只引用 Rockshot.Core，macOS 与 Windows 都能跑。
 
 成员清单
 ClipClassifierTests.cs: 分类顺序、链接与代码判定、颜色解析、标题生成
+DeepLinkTests.cs: 与 mac 版对齐的规范路由、别名、设置页映射、?file= 参数、命令行动词
 FeedAndSearchTests.cs: 搜索语法、分类过滤、按天分组、文本转换
 ScrollStitcherTests.cs: 合成带吸顶栏与底栏的长页面，按不等步长滚动，拼回长图逐像素一致；平坦帧拒绝；高度上限
 RecordingTests.cs: GIF 往返（内置最小解码器）、静止帧合并、量化误差、码率与尺寸规则、[recording] 配置读写

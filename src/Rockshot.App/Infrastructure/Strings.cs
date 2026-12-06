@@ -240,6 +240,7 @@ internal static class Strings
         ("record.systemAudioOff", "System audio: off", "系统声音：关"),
         ("record.micOn", "Microphone: on", "麦克风：开"),
         ("record.micOff", "Microphone: off", "麦克风：关"),
+        ("link.unsupported", "This Rockshot link isn't supported on Windows yet", "Windows 版暂不支持这个 Rockshot 链接"),
         ("translate.translating", "Translating to {0}…", "正在翻译为{0}…"),
         ("translate.done", "Translated to {0}", "已翻译为{0}"),
         ("translate.original", "Original text", "原文"),
