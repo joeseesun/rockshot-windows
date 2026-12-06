@@ -336,6 +336,11 @@ internal sealed class AnnotateCanvas : FrameworkElement
 
     public void SetBackground(BackgroundStyle style) => Commit(() => Document.Background = style);
 
+    public void SetAdjustments(Rockshot.Core.Media.ImageAdjustments value)
+    {
+        if (value != Document.Adjustments) Commit(() => Document.Adjustments = value);
+    }
+
     public void ApplyCrop()
     {
         if (cropDraft is { } r && r.Width >= 4 && r.Height >= 4)

@@ -60,8 +60,9 @@ internal static class AnnotateRenderer
         // 底图连同马赛克一起画；放大镜也用这一步，打码区域在镜片里同样是马赛克
         void DrawBase(DrawingContext d)
         {
-            d.DrawImage(doc.Base, new Rect(0, 0, doc.Base.PixelWidth, doc.Base.PixelHeight));
-            foreach (var b in blurs) DrawBlur(d, doc.Base, b);
+            var display = doc.DisplayBase;
+            d.DrawImage(display, new Rect(0, 0, display.PixelWidth, display.PixelHeight));
+            foreach (var b in blurs) DrawBlur(d, display, b);
         }
 
         // 先画底图与马赛克，再画聚光灯暗幕，最后画其余标注，暗幕不会盖住箭头与文字

@@ -1,8 +1,8 @@
 /**
  * [INPUT]: 依赖 Annotate/AnnotateExtras（StampAnnotation 与 ExtrasRenderer 画预览）、Rockshot.Core.Annotate（StampCatalog、WatermarkStyle）、
  *          Theme/Palette、Infrastructure/L10n
- * [OUTPUT]: AnnotateExtrasMenus（StampButton 贴纸面板、WatermarkButton 水印面板）
- * [POS]: 标注工具栏上两个带弹出面板的按钮。只负责界面：选中贴纸或水印样式后回调给 AnnotateWindow，
+ * [OUTPUT]: AnnotateExtrasMenus（StampButton 贴纸面板、WatermarkButton 水印面板、AdjustButton 图片调整面板）
+ * [POS]: 标注工具栏上三个带弹出面板的按钮。只负责界面：选中贴纸或水印样式后回调给 AnnotateWindow，
  *        由它切换工具或调用 AnnotateCanvas.AddWatermark。贴纸预览用真实渲染器画，所见即所得。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
@@ -13,6 +13,7 @@ using System.Windows.Media;
 using Rockshot.App.Infrastructure;
 using Rockshot.App.Theme;
 using Rockshot.Core.Annotate;
+using Rockshot.Core.Media;
 
 namespace Rockshot.App.Annotate;
 
@@ -110,6 +111,58 @@ internal static class AnnotateExtrasMenus
             text.Focus();
             text.SelectAll();
         };
+        return button;
+    }
+
+    // ============================================================
+    // MARK: - Adjust
+    // ============================================================
+
+    /// <summary>「调整」按钮：滤镜预设 + 五个滑块 + 还原。松开滑块或换预设时回调一次（一次撤销步）。</summary>
+    public static Button AdjustButton(Func<ImageAdjustments> current, Action<ImageAdjustments> apply)
+    {
+        var button = MenuButton("annotate.adjust", "annotate.adjust.tip");
+        var panel = new StackPanel { Margin = new Thickness(14), Width = 280 };
+        var popup = Popup(button, panel);
+        var presets = new ComboBox { Margin = new Thickness(0, 4, 0, 10) };
+        foreach (var p in Enum.GetValues<FilterPreset>()) presets.Items.Add(L10n.T($"annotate.adjust.preset.{p}"));
+        var sliders = new (string Key, double Min, Slider Slider)[]
+        {
+            ("annotate.adjust.brightness", -100, new Slider()), ("annotate.adjust.contrast", -100, new Slider()),
+            ("annotate.adjust.saturation", -100, new Slider()), ("annotate.adjust.temperature", -100, new Slider()),
+            ("annotate.adjust.vignette", 0, new Slider()),
+        };
+        var loading = false;
+        ImageAdjustments Read() => new(sliders[0].Slider.Value, sliders[1].Slider.Value, sliders[2].Slider.Value,
+            sliders[3].Slider.Value, sliders[4].Slider.Value, (FilterPreset)Math.Max(0, presets.SelectedIndex));
+        void Load(ImageAdjustments a)
+        {
+            loading = true;
+            presets.SelectedIndex = (int)a.Preset;
+            double[] values = [a.Brightness, a.Contrast, a.Saturation, a.Temperature, a.Vignette];
+            for (var i = 0; i < sliders.Length; i++) sliders[i].Slider.Value = values[i];
+            loading = false;
+        }
+
+        panel.Children.Add(new TextBlock { Text = L10n.T("annotate.adjust.filter"), Foreground = Palette.Brush("Rs.TextMuted") });
+        panel.Children.Add(presets);
+        presets.SelectionChanged += (_, _) => { if (!loading) apply(Read()); };
+        foreach (var (key, min, slider) in sliders)
+        {
+            slider.Minimum = min;
+            slider.Maximum = 100;
+            slider.SmallChange = 1;
+            slider.LargeChange = 10;
+            slider.Margin = new Thickness(0, 2, 0, 8);
+            slider.PreviewMouseLeftButtonUp += (_, _) => { if (!loading) apply(Read()); };
+            slider.PreviewKeyUp += (_, _) => { if (!loading) apply(Read()); };
+            panel.Children.Add(new TextBlock { Text = L10n.T(key), Foreground = Palette.Brush("Rs.TextMuted") });
+            panel.Children.Add(slider);
+        }
+        var reset = new Button { Content = L10n.T("annotate.adjust.reset"), HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(12, 4, 12, 4) };
+        reset.Click += (_, _) => { Load(ImageAdjustments.Identity); apply(ImageAdjustments.Identity); };
+        panel.Children.Add(reset);
+        button.Click += (_, _) => { Load(current()); popup.IsOpen = true; };
         return button;
     }
 

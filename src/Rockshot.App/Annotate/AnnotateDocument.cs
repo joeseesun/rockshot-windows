@@ -1,6 +1,6 @@
 /**
- * [INPUT]: 依赖 WPF DrawingContext、Annotate/BackgroundStyle
- * [OUTPUT]: AnnotateTool、Annotation 及子类（Box、Line、Pen、Text、Counter；水印、印章、放大镜、测量在 AnnotateExtras）、AnnotateDocument（底图、标注、裁剪、背景、快照）
+ * [INPUT]: 依赖 WPF DrawingContext、Annotate/BackgroundStyle、Rockshot.Core.Media.ImageAdjust（底图调整）
+ * [OUTPUT]: AnnotateTool、Annotation 及子类（Box、Line、Pen、Text、Counter；水印、印章、放大镜、测量在 AnnotateExtras）、AnnotateDocument（底图、调整后的底图、标注、裁剪、背景、快照）
  * [POS]: 标注编辑器的数据模型。坐标一律是底图像素；渲染交给 AnnotateRenderer。
  *        撤销靠整份快照（标注数量小，深拷贝足够快），不做命令对象。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -9,6 +9,7 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using Rockshot.Core.Media;
 
 namespace Rockshot.App.Annotate;
 
@@ -139,8 +140,29 @@ internal sealed class AnnotateDocument
     /// <summary>底图上的裁剪区域；null 表示整张。</summary>
     public Int32Rect? Crop { get; set; }
     public BackgroundStyle Background { get; set; } = BackgroundStyle.None;
+    /// <summary>底图的亮度、对比度、滤镜等调整；只影响显示与导出，不改 Base。</summary>
+    public ImageAdjustments Adjustments { get; set; } = ImageAdjustments.Identity;
+    private (ImageAdjustments Key, BitmapSource Image)? adjusted;
 
     public AnnotateDocument(BitmapSource image) => Base = image;
+
+    /// <summary>应用了调整的底图，按参数缓存；恒等时直接返回 Base。</summary>
+    public BitmapSource DisplayBase
+    {
+        get
+        {
+            if (Adjustments.IsIdentity) return Base;
+            if (adjusted is { } c && c.Key == Adjustments) return c.Image;
+            var stride = Base.PixelWidth * 4;
+            var px = new byte[stride * Base.PixelHeight];
+            Base.CopyPixels(px, stride, 0);
+            ImageAdjust.Apply(px, Base.PixelWidth, Base.PixelHeight, Adjustments);
+            var image = BitmapSource.Create(Base.PixelWidth, Base.PixelHeight, Base.DpiX, Base.DpiY, Base.Format, null, px, stride);
+            image.Freeze();
+            adjusted = (Adjustments, image);
+            return image;
+        }
+    }
 
     public Int32Rect ImageArea => Crop ?? new Int32Rect(0, 0, Base.PixelWidth, Base.PixelHeight);
 
@@ -157,14 +179,15 @@ internal sealed class AnnotateDocument
 
     public int NextCounter => Items.OfType<CounterAnnotation>().Select(c => c.Number).DefaultIfEmpty(0).Max() + 1;
 
-    public Snapshot Save() => new(Items.Select(i => i.Clone()).ToList(), Crop, Background);
+    public Snapshot Save() => new(Items.Select(i => i.Clone()).ToList(), Crop, Background, Adjustments);
 
     public void Restore(Snapshot s)
     {
         Items = s.Items.Select(i => i.Clone()).ToList();
         Crop = s.Crop;
         Background = s.Background;
+        Adjustments = s.Adjustments;
     }
 
-    public sealed record Snapshot(List<Annotation> Items, Int32Rect? Crop, BackgroundStyle Background);
+    public sealed record Snapshot(List<Annotation> Items, Int32Rect? Crop, BackgroundStyle Background, ImageAdjustments Adjustments);
 }

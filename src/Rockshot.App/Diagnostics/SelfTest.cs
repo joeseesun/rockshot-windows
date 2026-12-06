@@ -28,7 +28,7 @@ using ZXing.QrCode;
 
 namespace Rockshot.App.Diagnostics;
 
-internal sealed class SelfTest(AppServices services, AppController controller, string outDir)
+internal sealed partial class SelfTest(AppServices services, AppController controller, string outDir)
 {
     private sealed record Check(string Name, bool Ok, bool Critical, string Detail);
 
@@ -45,6 +45,9 @@ internal sealed class SelfTest(AppServices services, AppController controller, s
         await Step("window.panel", true, PanelAsync);
         await Step("window.annotate", true, AnnotateAsync);
         await Step("window.annotate.extras", true, AnnotateExtrasAsync);
+        await Step("annotate.adjust", true, AdjustAsync);
+        await Step("composer", true, ComposerAsync);
+        await Step("mockup", false, MockupAsync);
         await Step("window.settings", true, SettingsAsync);
         await Step("window.pin", true, PinAsync);
         await Step("window.welcome", false, WelcomeAsync);

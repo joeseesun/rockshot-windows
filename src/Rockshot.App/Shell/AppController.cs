@@ -10,6 +10,7 @@ using System.Windows;
 using Rockshot.App.Annotate;
 using Rockshot.App.Capture;
 using Rockshot.App.Clipboard;
+using Rockshot.App.Composer;
 using Rockshot.App.Infrastructure;
 using Rockshot.App.Ocr;
 using Rockshot.App.Pin;
@@ -148,6 +149,15 @@ internal sealed class AppController : IQuickAccessActions
             case "measure":
                 _ = MeasureScreenAsync();
                 break;
+            case "combine":
+                ComposerWindow.Open(ComposerMode.Stitch, files);
+                break;
+            case "bento":
+                ComposerWindow.Open(ComposerMode.Bento, files);
+                break;
+            case "slicer":
+                ComposerWindow.Open(ComposerMode.Slicer, files.Take(1));
+                break;
             default:
                 tray?.Notify(L10n.T("link.unsupported"), tool);
                 break;
@@ -196,6 +206,9 @@ internal sealed class AppController : IQuickAccessActions
                 break;
             case TrayCommand.IgnoreNextCopy:
                 services.ClipboardMonitor.IgnoreNext();
+                break;
+            case TrayCommand.OpenComposer:
+                ComposerWindow.Open(ComposerMode.Stitch, []);
                 break;
             case TrayCommand.OpenSettings:
                 SettingsWindow.ShowSingle(services);

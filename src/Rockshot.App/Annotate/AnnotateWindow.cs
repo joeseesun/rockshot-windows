@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 Annotate/AnnotateCanvas、Annotate/AnnotateRenderer、Annotate/AutoRedactor、Capture/ImageCodec、Clipboard/ClipboardWriter、Pin/PinWindow、Theme/Palette、Infrastructure/L10n
- * [OUTPUT]: AnnotateWindow（Open 打开图片或文件；工具栏、颜色、线宽、背景、缩放、复制、保存、另存为、钉图、自动打码、印章、水印）
+ * [OUTPUT]: AnnotateWindow（Open 打开图片或文件；工具栏、颜色、线宽、背景、缩放、复制、保存、另存为、钉图、自动打码、印章、水印、调整、Mockup）
  * [POS]: 标注编辑器窗口。工具键位与 macOS 相同（V R F O A L P H T N B S C），另有 M 放大镜、U 测量。
  *        保存写回原文件（编码按扩展名），没有原文件时走另存为；保存后通知 ClipLibrary 刷新缩略图与文字索引。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -249,6 +249,10 @@ internal sealed class AnnotateWindow : Window
             canvas.AddWatermark(text, style);
             WatermarkTextUsed?.Invoke(text);
         }));
+        history.Children.Add(AnnotateExtrasMenus.AdjustButton(() => canvas.Document.Adjustments, canvas.SetAdjustments));
+        var mockup = new Button { Content = L10n.T("annotate.mockup"), ToolTip = L10n.T("annotate.mockup.tip"), Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
+        mockup.Click += (_, _) => MockupWindow.Open(Render(), this);
+        history.Children.Add(mockup);
         history.Children.Add(BuildRedactButton());
         history.Children.Add(Divider());
         history.Children.Add(GlyphButton(Glyphs.Undo, "annotate.undo", canvas.Undo));

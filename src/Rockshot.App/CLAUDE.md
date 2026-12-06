@@ -14,7 +14,7 @@ Shell/AppServices.cs: 组合根，唯一的配置、资料库、监听器、快�
 Shell/AppController.cs: 总调度，把快捷键、托盘命令、第二实例参数、rockshot:// 链接分派到截图、滚动截图、录屏、OCR、翻译、取色、面板、标注；识别文字按表格（TSV+CF_HTML，点通知换 Markdown）、代码、文字分流
 Shell/MessageWindow.cs: 隐藏消息窗口，承接 WM_HOTKEY 与 WM_CLIPBOARDUPDATE
 Shell/HotkeyManager.cs: RegisterHotKey 全局快捷键，返回冲突列表；录入时可暂停；VirtualKeys 键名映射
-Shell/TrayIcon.cs: WinForms NotifyIcon 托盘菜单与气泡通知（点击回调）
+Shell/TrayIcon.cs: WinForms NotifyIcon 托盘菜单（含滚动截图、录屏、翻译、拼图工作室）与气泡通知（点击回调）
 Shell/SystemIntegration.cs: 开机启动与 rockshot:// 协议的注册表项（都指向 Velopack 启动器）、系统深浅色读取
 Capture/ScreenGrabber.cs: 一次 BitBlt 冻结全部显示器，可画入光标；GrabRegion 逐帧抓一块（滚动截图与录屏）；显示器枚举与矩形工具
 Capture/WindowFinder.cs: 按 Z 序列出可截窗口（DWM 真实边界，跳过隐身与系统窗口），前台窗口
@@ -39,10 +39,13 @@ Recording/AudioMixer.cs: NAudio WASAPI 系统声音（loopback）与麦克风，
 Recording/RegionFrame.cs: 录制区域外圈虚线框，鼠标穿透、排除截屏
 Translate/TranslationService.cs: 翻译网络层：Google gtx 直连失败走中转（280 字一段）、Bilibili Index 与自定义接口走 OpenAI 兼容 chat；接口密钥存凭据管理器
 Translate/TranslationCard.cs: 选区旁的翻译卡片：先显示「正在翻译」，结果到了填入；可展开原文，复制译文或原文
+Composer/ComposerRenderer.cs: 拼图工作室像素层：拼接条带、Bento 卡片（阴影、角标、步骤箭头、前后分割线）、长图切页（渐变框与页码）、切片用灰度行
+Composer/ComposerWindow.cs: 拼图工作室窗口：拼接、对比与拼图、长图切片三模式；图片可添加、粘贴、拖入、排序；复制、保存、导出全部页、在编辑器中打开
 Pin/PinWindow.cs: 置顶贴图，滚轮缩放、右键菜单、双击关闭
-Annotate/AnnotateDocument.cs: 标注模型：框、线与箭头、画笔与荧光笔、文字、序号、模糊、聚光、裁剪、背景
+Annotate/AnnotateDocument.cs: 标注模型：框、线与箭头、画笔与荧光笔、文字、序号、模糊、聚光、裁剪、背景、底图调整（按参数缓存调整后的底图，进撤销快照）
 Annotate/AnnotateExtras.cs: 第二批标注的模型与绘制：水印（平铺/斜向/右下角）、印章贴纸、放大镜（光锥 + 带马赛克的放大底图）、测量线
-Annotate/AnnotateExtrasMenus.cs: 工具栏上的印章贴纸面板与水印面板，预览用真实渲染器画
+Annotate/AnnotateExtrasMenus.cs: 工具栏上的印章贴纸面板、水印面板、图片调整面板（滤镜 + 五个滑块，松手才记一步撤销）
+Annotate/MockupWindow.cs: Mockup：离屏 Viewport3D 把成图放到 3D 倾斜的圆角卡片上，渐变背景 + 投影；八个预设与 mac 同值
 Annotate/AnnotateRenderer.cs: 把文档渲染为位图（导出与预览同一条路径），背景渐变预设；马赛克块取短边三分之一（8–48 px），保证文字不可辨认
 Annotate/AnnotateCanvas.cs: 交互画布：工具状态机、选中与拖动、撤销重做；双击放大镜换倍率，测量线自动吸附水平竖直
 Annotate/AnnotateWindow.cs: 标注窗口：工具栏、颜色、线宽、背景、印章与水印面板、自动打码菜单、复制/贴图/保存/另存为，未保存提示；可指定初始工具（屏幕标尺用测量）
@@ -58,6 +61,7 @@ Infrastructure/Native.cs: 全部 P/Invoke 与小工具（窗口边界、隐身�
 Infrastructure/Log.cs: 按天滚动的文本日志
 Infrastructure/L10n.cs: 取文案、切换语言、XAML 的 {l:Loc key} 标记扩展
 Infrastructure/Strings.cs: 中英文案表，一行一个 key
+Diagnostics/SelfTest.Composer.cs: 自检分部：拼接、Bento、长图切片（切线须落在空白行）、Mockup、图片调整与撤销
 Diagnostics/SelfTest.cs: --selftest 真机自检：剪贴板入库、全屏截图、各窗口截图、OCR、表格还原、自动打码、第二批标注、二维码、滚动长截图、MP4 与 GIF 录屏、翻译卡片、rockshot:// 注册与分派、粘贴、快捷键，写 results.json
 Assets/: Rockshot.ico、Rockshot-256.png、shutter.wav（CC0）
 
