@@ -275,9 +275,8 @@ internal static class ExtrasRenderer
             new Typeface(UiFont, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal), 12 + m.Stroke, ContrastOn(m.Color), 1);
         var mid = m.A + v / 2;
         var pill = new Rect(mid.X - text.Width / 2 - 8, mid.Y - text.Height / 2 - 3, text.Width + 16, text.Height + 6);
-        // 标签让开线条：水平线放上方，其余放线的右侧
-        var away = Math.Abs(dir.Y) < 0.5 ? new Vector(0, -(pill.Height / 2 + 6)) : new Vector(pill.Width / 2 + 8, 0);
-        pill.Offset(away);
+        // 水平线的标签放在线上方；竖线与斜线的标签压在线中点，不会被画布边缘切掉
+        if (Math.Abs(dir.Y) < 0.2) pill.Offset(0, -(pill.Height / 2 + 6));
         dc.DrawRoundedRectangle(color, null, pill, pill.Height / 2, pill.Height / 2);
         dc.DrawText(text, new Point(pill.X + 8, pill.Y + 3));
     }

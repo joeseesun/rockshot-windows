@@ -168,8 +168,8 @@ internal sealed class SelfTest(AppServices services, AppController controller, s
         var doc = w.Canvas.Document;
         w.Canvas.Commit(() =>
         {
-            doc.Items.Add(new BoxAnnotation { Kind = BoxKind.Blur, Rect = new Rect(40, 40, 160, 60) });
-            doc.Items.Add(new MagnifierAnnotation { Source = new Point(120, 70), Lens = new Point(330, 200), Color = Colors.White });
+            doc.Items.Add(new BoxAnnotation { Kind = BoxKind.Blur, Rect = new Rect(360, 250, 70, 80) });
+            doc.Items.Add(new MagnifierAnnotation { Source = new Point(440, 290), Lens = new Point(180, 150), Color = Colors.White });
             doc.Items.Add(new StampAnnotation { Sticker = "zhHighlight", Center = new Point(620, 110) });
             doc.Items.Add(new StampAnnotation { Sticker = "approved", Center = new Point(620, 190) });
             doc.Items.Add(new StampAnnotation { Sticker = "heart", Center = new Point(800, 150), Stroke = 8 });

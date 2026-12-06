@@ -177,7 +177,8 @@ internal sealed class AnnotateWindow : Window
 
     private FrameworkElement BuildToolbar()
     {
-        var bar = new DockPanel { Margin = new Thickness(10, 8, 10, 8), LastChildFill = false };
+        // 左侧工具、颜色、线宽可换行；右侧动作组固定，窄窗口时不会被挤出屏幕
+        var bar = new WrapPanel { Margin = new Thickness(10, 8, 0, 8), VerticalAlignment = VerticalAlignment.Center };
         var tools = new StackPanel { Orientation = Orientation.Horizontal };
         foreach (var (tool, key, icon, label) in Tools)
         {
@@ -191,7 +192,6 @@ internal sealed class AnnotateWindow : Window
             toolButtons[tool] = b;
             tools.Children.Add(b);
         }
-        DockPanel.SetDock(tools, Dock.Left);
         bar.Children.Add(tools);
 
         bar.Children.Add(Divider());
@@ -213,7 +213,6 @@ internal sealed class AnnotateWindow : Window
             swatchButtons.Add(b);
             colors.Children.Add(b);
         }
-        DockPanel.SetDock(colors, Dock.Left);
         bar.Children.Add(colors);
 
         bar.Children.Add(Divider());
@@ -236,10 +235,9 @@ internal sealed class AnnotateWindow : Window
             strokeButtons.Add(b);
             strokes.Children.Add(b);
         }
-        DockPanel.SetDock(strokes, Dock.Left);
         bar.Children.Add(strokes);
 
-        var history = new StackPanel { Orientation = Orientation.Horizontal };
+        var history = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 10, 8), VerticalAlignment = VerticalAlignment.Top };
         history.Children.Add(AnnotateExtrasMenus.StampButton(key =>
         {
             canvas.CurrentSticker = key;
@@ -255,14 +253,18 @@ internal sealed class AnnotateWindow : Window
         history.Children.Add(Divider());
         history.Children.Add(GlyphButton(Glyphs.Undo, "annotate.undo", canvas.Undo));
         history.Children.Add(GlyphButton(Glyphs.Redo, "annotate.redo", canvas.Redo));
-        DockPanel.SetDock(history, Dock.Right);
-        bar.Children.Add(history);
+        var layout = new Grid();
+        layout.ColumnDefinitions.Add(new ColumnDefinition());
+        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(history, 1);
+        layout.Children.Add(bar);
+        layout.Children.Add(history);
 
         return new Border
         {
             BorderBrush = Palette.Brush("Rs.Stroke"),
             BorderThickness = new Thickness(0, 0, 0, 1),
-            Child = bar,
+            Child = layout,
         };
     }
 
@@ -407,7 +409,8 @@ internal sealed class AnnotateWindow : Window
 
     private static Border Divider() => new()
     {
-        Width = 1, Margin = new Thickness(10, 6, 10, 6), Background = Palette.Brush("Rs.Stroke"),
+        Width = 1, Height = 22, Margin = new Thickness(10, 0, 10, 0), Background = Palette.Brush("Rs.Stroke"),
+        VerticalAlignment = VerticalAlignment.Center,
     };
 
     private static Button GlyphButton(string glyph, string tipKey, Action onClick)
