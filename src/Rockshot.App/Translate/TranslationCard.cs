@@ -21,6 +21,7 @@ internal sealed class TranslationCard : Window
     private readonly TextBox translated = new()
     {
         IsReadOnly = true, TextWrapping = TextWrapping.Wrap, BorderThickness = new Thickness(0), Background = Brushes.Transparent,
+        Padding = new Thickness(0), Margin = new Thickness(-6, 0, 0, 0),
         FontSize = 15, MaxHeight = 360, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
     };
     private readonly TextBlock header = new() { FontSize = 12, Margin = new Thickness(0, 0, 0, 8) };

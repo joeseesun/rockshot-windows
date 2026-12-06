@@ -169,6 +169,12 @@ internal sealed class SelfTest(AppServices services, AppController controller, s
             w.Navigate(page);
             await Idle(300);
             SaveWindow(w, $"settings-{page}");
+            if (page == "capture" && Scrollable(w) is { } scroll)
+            {
+                scroll.ScrollToEnd();
+                await Idle(200);
+                SaveWindow(w, "settings-capture-end");
+            }
         }
         w.Close();
         return "7 pages";
@@ -428,6 +434,18 @@ internal sealed class SelfTest(AppServices services, AppController controller, s
     // ============================================================
     // MARK: - Helpers
     // ============================================================
+
+    /// <summary>窗口里第一个内容超出可视区的 ScrollViewer（设置页正文）。</summary>
+    private static ScrollViewer? Scrollable(DependencyObject root)
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is ScrollViewer { ScrollableHeight: > 0 } hit) return hit;
+            if (Scrollable(child) is { } deeper) return deeper;
+        }
+        return null;
+    }
 
     private static async Task Idle(int ms)
     {
