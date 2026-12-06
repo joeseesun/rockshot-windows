@@ -203,12 +203,18 @@ internal static class AnnotateRenderer
         if (!PixelateCache.TryGetValue(key, out var pixelated))
         {
             pixelated = Pixelate(source, new Int32Rect((int)key.Item2.X, (int)key.Item2.Y, (int)key.Item2.Width, (int)key.Item2.Height),
-                Math.Max(6, (int)(Math.Min(r.Width, r.Height) / 12)));
+                BlockSize(r));
             if (PixelateCache.Count > 64) PixelateCache.Clear();
             PixelateCache[key] = pixelated;
         }
         dc.DrawImage(pixelated, key.Item2);
     }
+
+    /// <summary>
+    /// 马赛克块边长：短边的三分之一，夹在 8 到 48 像素之间。
+    /// 一行文字高约 30 像素时块约 10 像素，字形不可辨认；块更小会留下可读的轮廓。
+    /// </summary>
+    private static int BlockSize(Rect r) => Math.Clamp((int)(Math.Min(r.Width, r.Height) / 3), 8, 48);
 
     /// <summary>按 block×block 取平均色的马赛克。</summary>
     public static BitmapSource Pixelate(BitmapSource source, Int32Rect rect, int block)

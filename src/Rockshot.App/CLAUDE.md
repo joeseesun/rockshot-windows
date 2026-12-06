@@ -32,7 +32,7 @@ QuickAccess/QuickAccessManager.cs: 截图后右下角卡片栈，位置与自动
 QuickAccess/QuickAccessCard.cs: 单张卡片：缩略图、悬停按钮、拖出文件、悬停暂停计时
 Pin/PinWindow.cs: 置顶贴图，滚轮缩放、右键菜单、双击关闭
 Annotate/AnnotateDocument.cs: 标注模型：框、线与箭头、画笔与荧光笔、文字、序号、模糊、聚光、裁剪、背景
-Annotate/AnnotateRenderer.cs: 把文档渲染为位图（导出与预览同一条路径），背景渐变预设
+Annotate/AnnotateRenderer.cs: 把文档渲染为位图（导出与预览同一条路径），背景渐变预设；马赛克块取短边三分之一（8–48 px），保证文字不可辨认
 Annotate/AnnotateCanvas.cs: 交互画布：工具状态机、选中与拖动、撤销重做
 Annotate/AnnotateWindow.cs: 标注窗口：工具栏、颜色、线宽、背景、自动打码菜单、复制/贴图/保存/另存为，未保存提示
 Annotate/AutoRedactor.cs: 自动打码执行者：OCR 与人脸 → Core 算区域 → 一次 Commit 加模糊框，跳过已盖住的区域

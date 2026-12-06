@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 无
- * [OUTPUT]: OcrBox（像素矩形，原点左上）、OcrWord、OcrLine（单词与按空格拼成的行文本及每个单词的字符偏移）
+ * [OUTPUT]: OcrBox（像素矩形，原点左上）、OcrWord、OcrLine（单词与按空格拼成的行文本、每个单词的字符偏移、字符区间到像素框）
  * [POS]: Ocr 子系统的输入模型。App 层把 Windows.Media.Ocr 的结果换算到原图像素后装进这里，
  *        表格、代码、敏感信息三个分析器都只读它，不碰 WinRT。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -62,11 +62,23 @@ public sealed class OcrLine
         Box = OcrBox.Union(words.Select(w => w.Box));
     }
 
-    /// <summary>字符区间 [start, start+length) 覆盖到的单词框的并集。</summary>
+    /// <summary>
+    /// 字符区间 [start, start+length) 覆盖到的单词框的并集。
+    /// 只覆盖单词的一部分时（如 token=AKIA… 里的令牌），按字符比例横向截取该单词框。
+    /// </summary>
     public OcrBox BoxOfRange(int start, int length)
     {
         var end = start + length;
-        var hit = Words.Where((w, i) => WordStarts[i] < end && WordStarts[i] + w.Text.Length > start).Select(w => w.Box);
+        var hit = new List<OcrBox>();
+        for (var i = 0; i < Words.Count; i++)
+        {
+            var w = Words[i];
+            int ws = WordStarts[i], we = ws + w.Text.Length;
+            if (ws >= end || we <= start || w.Text.Length == 0) continue;
+            var from = (double)(Math.Max(start, ws) - ws) / w.Text.Length;
+            var to = (double)(Math.Min(end, we) - ws) / w.Text.Length;
+            hit.Add(new OcrBox(w.Box.X + w.Box.Width * from, w.Box.Y, w.Box.Width * (to - from), w.Box.Height));
+        }
         return OcrBox.Union(hit);
     }
 }

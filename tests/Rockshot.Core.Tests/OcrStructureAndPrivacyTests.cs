@@ -203,6 +203,14 @@ public class OcrStructureAndPrivacyTests
     }
 
     [Fact]
+    public void PartialWordMatchSlicesTheWordBox()
+    {
+        var line = Line(0, (0, "token=AKIAIOSFODNN7EXAMPLE"));
+        var region = Assert.Single(SensitiveRegions.FromText([line], 1000, 1000));
+        Assert.Equal(60 - 20 * 0.18, region.Box.X, 3);
+    }
+
+    [Fact]
     public void FacePaddingClampsAndMerges()
     {
         var regions = SensitiveRegions.FromFaces([new OcrBox(10, 10, 100, 100), new OcrBox(90, 10, 100, 100)], 500, 500);
