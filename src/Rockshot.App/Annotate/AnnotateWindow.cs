@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 依赖 Annotate/AnnotateCanvas、Annotate/AnnotateRenderer、Annotate/AutoRedactor、Capture/ImageCodec、Clipboard/ClipboardWriter、Pin/PinWindow、Theme/Palette、Infrastructure/L10n
- * [OUTPUT]: AnnotateWindow（Open 打开图片或文件；工具栏、颜色、线宽、背景、缩放、复制、保存、另存为、钉图、自动打码）
- * [POS]: 标注编辑器窗口。工具键位与 macOS 相同（V R F O A L P H T N B S C）。
+ * [OUTPUT]: AnnotateWindow（Open 打开图片或文件；工具栏、颜色、线宽、背景、缩放、复制、保存、另存为、钉图、自动打码、印章、水印）
+ * [POS]: 标注编辑器窗口。工具键位与 macOS 相同（V R F O A L P H T N B S C），另有 M 放大镜、U 测量。
  *        保存写回原文件（编码按扩展名），没有原文件时走另存为；保存后通知 ClipLibrary 刷新缩略图与文字索引。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
@@ -39,6 +39,8 @@ internal sealed class AnnotateWindow : Window
         (AnnotateTool.Counter, Key.N, "M20,12 A8,8 0 1 1 4,12 A8,8 0 1 1 20,12 Z M10.5,9 L12.5,8 L12.5,16", "annotate.tool.counter"),
         (AnnotateTool.Blur, Key.B, "M4,4 L10,4 L10,10 L4,10 Z M14,4 L20,4 L20,10 L14,10 Z M4,14 L10,14 L10,20 L4,20 Z M14,14 L20,14 L20,20 L14,20 Z", "annotate.tool.blur"),
         (AnnotateTool.Spotlight, Key.S, "M20,12 A8,8 0 1 1 4,12 A8,8 0 1 1 20,12 Z M15,12 A3,3 0 1 1 9,12 A3,3 0 1 1 15,12 Z", "annotate.tool.spotlight"),
+        (AnnotateTool.Magnifier, Key.M, "M15,10 A5,5 0 1 1 5,10 A5,5 0 1 1 15,10 Z M13.5,13.5 L20,20 M8,10 L12,10 M10,8 L10,12", "annotate.tool.magnifier"),
+        (AnnotateTool.Measure, Key.U, "M3,12 L21,12 M3,8 L3,16 M21,8 L21,16 M8,12 L8,15 M12,12 L12,16 M16,12 L16,15", "annotate.tool.measure"),
         (AnnotateTool.Crop, Key.C, "M7,3 L7,17 L21,17 M3,7 L17,7 L17,21", "annotate.tool.crop"),
     ];
 
@@ -72,8 +74,11 @@ internal sealed class AnnotateWindow : Window
     public static Action<string>? Saved { get; set; }
     /// <summary>另存为的默认目录。</summary>
     public static Func<string>? DefaultDirectory { get; set; }
+    /// <summary>水印面板预填的文字（上次用的）；用过后回调保存。</summary>
+    public static Func<string>? WatermarkText { get; set; }
+    public static Action<string>? WatermarkTextUsed { get; set; }
 
-    private AnnotateWindow(BitmapSource image, string? path)
+    private AnnotateWindow(BitmapSource image, string? path, AnnotateTool initialTool)
     {
         FilePath = path;
         canvas = new AnnotateCanvas(new AnnotateDocument(ImageCodec.Normalize(image)));
@@ -130,7 +135,7 @@ internal sealed class AnnotateWindow : Window
         Loaded += (_, _) =>
         {
             FitToWindow();
-            SelectTool(AnnotateTool.Arrow);
+            SelectTool(initialTool);
             canvas.Focus();
         };
         Closing += (_, e) =>
@@ -142,9 +147,9 @@ internal sealed class AnnotateWindow : Window
         };
     }
 
-    public static AnnotateWindow Open(BitmapSource image, string? path)
+    public static AnnotateWindow Open(BitmapSource image, string? path, AnnotateTool initialTool = AnnotateTool.Arrow)
     {
-        var w = new AnnotateWindow(image, path);
+        var w = new AnnotateWindow(image, path, initialTool);
         w.Show();
         w.Activate();
         return w;
@@ -235,6 +240,17 @@ internal sealed class AnnotateWindow : Window
         bar.Children.Add(strokes);
 
         var history = new StackPanel { Orientation = Orientation.Horizontal };
+        history.Children.Add(AnnotateExtrasMenus.StampButton(key =>
+        {
+            canvas.CurrentSticker = key;
+            SelectTool(AnnotateTool.Stamp);
+        }));
+        history.Children.Add(AnnotateExtrasMenus.WatermarkButton(() => WatermarkText?.Invoke() ?? "Rockshot", (text, style) =>
+        {
+            CommitTextEditor();
+            canvas.AddWatermark(text, style);
+            WatermarkTextUsed?.Invoke(text);
+        }));
         history.Children.Add(BuildRedactButton());
         history.Children.Add(Divider());
         history.Children.Add(GlyphButton(Glyphs.Undo, "annotate.undo", canvas.Undo));

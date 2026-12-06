@@ -119,6 +119,7 @@ public sealed class ConfigStore
         r.String("capture.translate", "selected_engine", v => c.Translate.SelectedEngine = v);
         r.String("capture.translate", "endpoint_base_url", v => c.Translate.EndpointBaseUrl = v);
         r.String("capture.translate", "endpoint_model", v => c.Translate.EndpointModel = v);
+        r.String("annotate", "watermark_text", v => c.Annotate.WatermarkText = v);
 
         r.Bool("capture.after.screenshot", "save", v => c.AfterCapture.Save = v);
         r.Bool("capture.after.screenshot", "quick_access", v => c.AfterCapture.QuickAccess = v);
@@ -186,6 +187,7 @@ public sealed class ConfigStore
         Set(doc, "capture.translate", "selected_engine", c.Translate.SelectedEngine);
         Set(doc, "capture.translate", "endpoint_base_url", c.Translate.EndpointBaseUrl);
         Set(doc, "capture.translate", "endpoint_model", c.Translate.EndpointModel);
+        Set(doc, "annotate", "watermark_text", c.Annotate.WatermarkText);
 
         Set(doc, "capture.after.screenshot", "save", c.AfterCapture.Save);
         Set(doc, "capture.after.screenshot", "quick_access", c.AfterCapture.QuickAccess);

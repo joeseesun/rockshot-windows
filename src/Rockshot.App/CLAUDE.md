@@ -41,9 +41,11 @@ Translate/TranslationService.cs: 翻译网络层：Google gtx 直连失败走中
 Translate/TranslationCard.cs: 选区旁的翻译卡片：先显示「正在翻译」，结果到了填入；可展开原文，复制译文或原文
 Pin/PinWindow.cs: 置顶贴图，滚轮缩放、右键菜单、双击关闭
 Annotate/AnnotateDocument.cs: 标注模型：框、线与箭头、画笔与荧光笔、文字、序号、模糊、聚光、裁剪、背景
+Annotate/AnnotateExtras.cs: 第二批标注的模型与绘制：水印（平铺/斜向/右下角）、印章贴纸、放大镜（光锥 + 带马赛克的放大底图）、测量线
+Annotate/AnnotateExtrasMenus.cs: 工具栏上的印章贴纸面板与水印面板，预览用真实渲染器画
 Annotate/AnnotateRenderer.cs: 把文档渲染为位图（导出与预览同一条路径），背景渐变预设；马赛克块取短边三分之一（8–48 px），保证文字不可辨认
-Annotate/AnnotateCanvas.cs: 交互画布：工具状态机、选中与拖动、撤销重做
-Annotate/AnnotateWindow.cs: 标注窗口：工具栏、颜色、线宽、背景、自动打码菜单、复制/贴图/保存/另存为，未保存提示
+Annotate/AnnotateCanvas.cs: 交互画布：工具状态机、选中与拖动、撤销重做；双击放大镜换倍率，测量线自动吸附水平竖直
+Annotate/AnnotateWindow.cs: 标注窗口：工具栏、颜色、线宽、背景、印章与水印面板、自动打码菜单、复制/贴图/保存/另存为，未保存提示；可指定初始工具（屏幕标尺用测量）
 Annotate/AutoRedactor.cs: 自动打码执行者：OCR 与人脸 → Core 算区域 → 一次 Commit 加模糊框，跳过已盖住的区域
 Ocr/OcrService.cs: Windows.Media.Ocr 识别（按系统语言选引擎），RecognizeLinesAsync 输出原图像素的单词框；ZXing 二维码解码
 Ocr/FaceService.cs: Windows.Media.FaceAnalysis 人脸检测，Gray8 输入，大图缩小后换算回原图
@@ -56,7 +58,7 @@ Infrastructure/Native.cs: 全部 P/Invoke 与小工具（窗口边界、隐身�
 Infrastructure/Log.cs: 按天滚动的文本日志
 Infrastructure/L10n.cs: 取文案、切换语言、XAML 的 {l:Loc key} 标记扩展
 Infrastructure/Strings.cs: 中英文案表，一行一个 key
-Diagnostics/SelfTest.cs: --selftest 真机自检：剪贴板入库、全屏截图、各窗口截图、OCR、表格还原、自动打码、二维码、滚动长截图、MP4 与 GIF 录屏、翻译卡片、rockshot:// 注册与分派、粘贴、快捷键，写 results.json
+Diagnostics/SelfTest.cs: --selftest 真机自检：剪贴板入库、全屏截图、各窗口截图、OCR、表格还原、自动打码、第二批标注、二维码、滚动长截图、MP4 与 GIF 录屏、翻译卡片、rockshot:// 注册与分派、粘贴、快捷键，写 results.json
 Assets/: Rockshot.ico、Rockshot-256.png、shutter.wav（CC0）
 
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md

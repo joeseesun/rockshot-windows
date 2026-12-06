@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 依赖 Annotate/AnnotateDocument、Annotate/BackgroundStyle
+ * [INPUT]: 依赖 Annotate/AnnotateDocument、Annotate/BackgroundStyle、Annotate/AnnotateExtras（第二批标注的绘制）
  * [OUTPUT]: AnnotateRenderer（Draw 画整份文档、DrawAnnotation 画单个标注、Export 栅格化为位图）、BackgroundStyle 与渐变预设
  * [POS]: 标注的唯一渲染器。画布预览与导出共用 Draw，保证所见即所得（对应 macOS「同一个渲染器」原则）。
  *        马赛克按块取平均色，结果与缩放方式无关；聚光灯把所有聚光区从一层暗幕里挖掉。
@@ -55,14 +55,23 @@ internal static class AnnotateRenderer
         var radius = bg.Enabled ? bg.CornerRadius : 0;
         dc.PushClip(new RectangleGeometry(imageRect, radius, radius));
         dc.PushTransform(new TranslateTransform(pad - area.X, pad - area.Y));
-        dc.DrawImage(doc.Base, new Rect(0, 0, doc.Base.PixelWidth, doc.Base.PixelHeight));
-
         var items = live is null ? doc.Items : [.. doc.Items, live];
-        // 先画马赛克，再画聚光灯暗幕，最后画其余标注，暗幕不会盖住箭头与文字
-        foreach (var b in items.OfType<BoxAnnotation>().Where(b => b.Kind == BoxKind.Blur)) DrawBlur(dc, doc.Base, b);
+        var blurs = items.OfType<BoxAnnotation>().Where(b => b.Kind == BoxKind.Blur).ToList();
+        // 底图连同马赛克一起画；放大镜也用这一步，打码区域在镜片里同样是马赛克
+        void DrawBase(DrawingContext d)
+        {
+            d.DrawImage(doc.Base, new Rect(0, 0, doc.Base.PixelWidth, doc.Base.PixelHeight));
+            foreach (var b in blurs) DrawBlur(d, doc.Base, b);
+        }
+
+        // 先画底图与马赛克，再画聚光灯暗幕，最后画其余标注，暗幕不会盖住箭头与文字
+        DrawBase(dc);
         DrawSpotlights(dc, items.OfType<BoxAnnotation>().Where(b => b.Kind == BoxKind.Spotlight).ToList(), area);
         foreach (var a in items)
-            if (a is not BoxAnnotation { Kind: BoxKind.Blur or BoxKind.Spotlight }) DrawAnnotation(dc, a);
+        {
+            if (a is BoxAnnotation { Kind: BoxKind.Blur or BoxKind.Spotlight }) continue;
+            if (!ExtrasRenderer.Draw(dc, a, DrawBase)) DrawAnnotation(dc, a);
+        }
 
         dc.Pop();
         dc.Pop();

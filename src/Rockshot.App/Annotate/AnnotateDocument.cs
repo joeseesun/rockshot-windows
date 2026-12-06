@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 WPF DrawingContext、Annotate/BackgroundStyle
- * [OUTPUT]: AnnotateTool、Annotation 及子类（Box、Line、Pen、Text、Counter）、AnnotateDocument（底图、标注、裁剪、背景、快照）
+ * [OUTPUT]: AnnotateTool、Annotation 及子类（Box、Line、Pen、Text、Counter；水印、印章、放大镜、测量在 AnnotateExtras）、AnnotateDocument（底图、标注、裁剪、背景、快照）
  * [POS]: 标注编辑器的数据模型。坐标一律是底图像素；渲染交给 AnnotateRenderer。
  *        撤销靠整份快照（标注数量小，深拷贝足够快），不做命令对象。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -15,6 +15,7 @@ namespace Rockshot.App.Annotate;
 internal enum AnnotateTool
 {
     Select, Rectangle, FilledRectangle, Ellipse, Arrow, Line, Pen, Highlighter, Text, Counter, Blur, Spotlight, Crop,
+    Magnifier, Measure, Stamp,
 }
 
 internal enum BoxKind { Rectangle, Filled, Ellipse, Blur, Spotlight }

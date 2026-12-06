@@ -61,6 +61,7 @@ public sealed class RockshotConfig
     public AfterCaptureSection AfterCapture { get; set; } = new();
     public RecordingSection Recording { get; set; } = new();
     public TranslateSection Translate { get; set; } = new();
+    public AnnotateSection Annotate { get; set; } = new();
     public QuickAccessSection QuickAccess { get; set; } = new();
     public HistorySection History { get; set; } = new();
     public ClipboardSection Clipboard { get; set; } = new();
@@ -108,6 +109,12 @@ public sealed class RockshotConfig
         public string SelectedEngine { get; set; } = "builtin";
         public string EndpointBaseUrl { get; set; } = "";
         public string EndpointModel { get; set; } = "";
+    }
+
+    /// <summary>[annotate] 段，Windows 独有：上次用的水印文字，空表示用「Rockshot」。</summary>
+    public sealed class AnnotateSection
+    {
+        public string WatermarkText { get; set; } = "";
     }
 
     public sealed class AfterCaptureSection

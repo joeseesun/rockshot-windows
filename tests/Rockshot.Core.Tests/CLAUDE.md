@@ -4,6 +4,7 @@
 xunit 单测，只引用 Rockshot.Core，macOS 与 Windows 都能跑。
 
 成员清单
+AnnotateMathTests.cs: 贴纸表与 mac 对齐、平铺水印铺满旋转后的四角、切线相切、放大镜倍率、测量吸附与文案、水印文字配置读写
 ClipClassifierTests.cs: 分类顺序、链接与代码判定、颜色解析、标题生成
 DeepLinkTests.cs: 与 mac 版对齐的规范路由、别名、设置页映射、?file= 参数、命令行动词
 FeedAndSearchTests.cs: 搜索语法、分类过滤、按天分组、文本转换

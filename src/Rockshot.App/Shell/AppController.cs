@@ -66,6 +66,13 @@ internal sealed class AppController : IQuickAccessActions
             QuickAccess.RefreshFile(path);
         };
         AnnotateWindow.DefaultDirectory = () => PostCapture.ExportDirectory;
+        AnnotateWindow.WatermarkText = () => services.Config.Annotate.WatermarkText is { Length: > 0 } t ? t : "Rockshot";
+        AnnotateWindow.WatermarkTextUsed = text =>
+        {
+            if (text == services.Config.Annotate.WatermarkText) return;
+            services.Config.Annotate.WatermarkText = text;
+            services.SaveConfig();
+        };
         PinWindow.OpenInEditor = image => AnnotateWindow.Open(image, null);
         services.Hotkeys.Triggered += action => _ = RunAsync(action);
     }
@@ -136,7 +143,26 @@ internal sealed class AppController : IQuickAccessActions
 
     private void OpenTool(string tool, IReadOnlyList<string> files)
     {
-        tray?.Notify(L10n.T("link.unsupported"), tool);
+        switch (tool)
+        {
+            case "measure":
+                _ = MeasureScreenAsync();
+                break;
+            default:
+                tray?.Notify(L10n.T("link.unsupported"), tool);
+                break;
+        }
+    }
+
+    /// <summary>屏幕标尺：截下鼠标所在显示器，直接在标注窗口里用测量工具。</summary>
+    private async Task MeasureScreenAsync()
+    {
+        var shots = await Capture.FullscreenAsync();
+        var cursor = System.Windows.Forms.Cursor.Position;
+        var shot = shots.FirstOrDefault(s => s.ScreenRect.X <= cursor.X && cursor.X < s.ScreenRect.X + s.ScreenRect.Width
+                                            && s.ScreenRect.Y <= cursor.Y && cursor.Y < s.ScreenRect.Y + s.ScreenRect.Height)
+                   ?? shots.FirstOrDefault();
+        if (shot is not null) AnnotateWindow.Open(shot.Image, null, AnnotateTool.Measure);
     }
 
     // ============================================================

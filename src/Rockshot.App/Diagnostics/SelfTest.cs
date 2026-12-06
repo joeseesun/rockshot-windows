@@ -44,6 +44,7 @@ internal sealed class SelfTest(AppServices services, AppController controller, s
         await Step("capture.fullscreen", true, CaptureAsync);
         await Step("window.panel", true, PanelAsync);
         await Step("window.annotate", true, AnnotateAsync);
+        await Step("window.annotate.extras", true, AnnotateExtrasAsync);
         await Step("window.settings", true, SettingsAsync);
         await Step("window.pin", true, PinAsync);
         await Step("window.welcome", false, WelcomeAsync);
@@ -155,6 +156,30 @@ internal sealed class SelfTest(AppServices services, AppController controller, s
         await Idle(500);
         SaveWindow(w, "annotate");
         Save(w.RenderForTest(), "annotate-export");
+        w.MarkClean();
+        w.Close();
+        return $"{doc.Items.Count} annotations";
+    }
+
+    /// <summary>第二批标注：平铺水印、两枚印章、带马赛克的放大镜、两条测量线；截窗口并导出。</summary>
+    private async Task<string> AnnotateExtrasAsync()
+    {
+        var w = AnnotateWindow.Open(SampleImage(900, 560, "Extras"), null, AnnotateTool.Measure);
+        var doc = w.Canvas.Document;
+        w.Canvas.Commit(() =>
+        {
+            doc.Items.Add(new BoxAnnotation { Kind = BoxKind.Blur, Rect = new Rect(40, 40, 160, 60) });
+            doc.Items.Add(new MagnifierAnnotation { Source = new Point(120, 70), Lens = new Point(330, 200), Color = Colors.White });
+            doc.Items.Add(new StampAnnotation { Sticker = "zhHighlight", Center = new Point(620, 110) });
+            doc.Items.Add(new StampAnnotation { Sticker = "approved", Center = new Point(620, 190) });
+            doc.Items.Add(new StampAnnotation { Sticker = "heart", Center = new Point(800, 150), Stroke = 8 });
+            doc.Items.Add(new MeasureAnnotation { A = new Point(80, 470), B = new Point(520, 470) });
+            doc.Items.Add(new MeasureAnnotation { A = new Point(700, 300), B = new Point(820, 520), Color = Color.FromRgb(0x3B, 0x82, 0xF6) });
+            doc.Items.Add(new WatermarkAnnotation { Text = "Rockshot 乔木", Style = Rockshot.Core.Annotate.WatermarkStyle.Tiled, Area = new Rect(0, 0, 900, 560), Color = Colors.Black });
+        });
+        await Idle(500);
+        SaveWindow(w, "annotate-extras");
+        Save(w.RenderForTest(), "annotate-extras-export");
         w.MarkClean();
         w.Close();
         return $"{doc.Items.Count} annotations";
