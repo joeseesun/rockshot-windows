@@ -19,6 +19,7 @@ using Rockshot.App.Clipboard;
 using Rockshot.App.Infrastructure;
 using Rockshot.App.Theme;
 using Rockshot.Core.Composer;
+using Rockshot.Core.Storage;
 
 namespace Rockshot.App.Annotate;
 
@@ -197,14 +198,22 @@ internal sealed class MockupWindow : Window
     private void Save()
     {
         if (Output is not { } image) return;
+        var initialDir = AppPaths.ResolveInitialDirectory(AnnotateWindow.DefaultDirectory?.Invoke());
         var dialog = new SaveFileDialog
         {
             Filter = "PNG|*.png|JPEG|*.jpg;*.jpeg|WebP|*.webp",
             FileName = $"Rockshot_Mockup_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.png",
-            InitialDirectory = AnnotateWindow.DefaultDirectory?.Invoke(),
         };
-        if (dialog.ShowDialog(this) == true)
-            File.WriteAllBytes(dialog.FileName, ImageCodec.Encode(image, ImageCodec.FormatFor(dialog.FileName)));
+        if (!string.IsNullOrEmpty(initialDir)) dialog.InitialDirectory = initialDir;
+        try
+        {
+            if (dialog.ShowDialog(this) == true)
+                File.WriteAllBytes(dialog.FileName, ImageCodec.Encode(image, ImageCodec.FormatFor(dialog.FileName)));
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Mockup save failed: {ex.Message}");
+        }
     }
 
     private static Button Button(string key, Action onClick)

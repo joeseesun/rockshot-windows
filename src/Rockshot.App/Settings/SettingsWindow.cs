@@ -5,7 +5,6 @@
  *        卡片式布局，不常用的块放在「高级」页；对应 macOS 性能规则第 4 条（不用分组 Form 与常驻动画）。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
-using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -18,6 +17,7 @@ using Rockshot.App.Updates;
 using Rockshot.Core.Translate;
 using Rockshot.Core.Capture;
 using Rockshot.Core.Config;
+using Rockshot.Core.Storage;
 
 namespace Rockshot.App.Settings;
 
@@ -27,6 +27,7 @@ internal sealed class SettingsWindow : Window
     private readonly AppServices services;
     private readonly ContentControl page = new();
     private readonly ListBox nav = new();
+    private readonly (string Key, Func<FrameworkElement> Build)[] pages;
     private RockshotConfig C => services.Config;
 
     public static void ShowSingle(AppServices services, string? section = null)
@@ -54,8 +55,8 @@ internal sealed class SettingsWindow : Window
         Icon = new BitmapImage(new Uri("pack://application:,,,/Assets/Rockshot-256.png"));
         Closed += (_, _) => instance = null;
 
-        var pages = new (string Key, Func<FrameworkElement> Build)[]
-        {
+        pages =
+        [
             ("general", BuildGeneral),
             ("capture", BuildCapture),
             ("quickAccess", BuildQuickAccess),
@@ -63,7 +64,7 @@ internal sealed class SettingsWindow : Window
             ("shortcuts", BuildShortcuts),
             ("advanced", BuildAdvanced),
             ("about", BuildAbout),
-        };
+        ];
         nav.Background = Brushes.Transparent;
         nav.BorderThickness = new Thickness(0);
         nav.Padding = new Thickness(8);
@@ -73,14 +74,7 @@ internal sealed class SettingsWindow : Window
         nav.SelectionChanged += (_, _) =>
         {
             if (nav.SelectedItem is ListBoxItem { Tag: string key })
-            {
-                var build = pages.First(p => p.Key == key).Build;
-                page.Content = new ScrollViewer
-                {
-                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                    Content = new StackPanel { Margin = new Thickness(28, 20, 28, 28), Children = { build() } },
-                };
-            }
+                RenderPage(key);
         };
 
         var grid = new Grid();
@@ -103,7 +97,36 @@ internal sealed class SettingsWindow : Window
     public void Navigate(string key)
     {
         foreach (ListBoxItem item in nav.Items)
-            if ((string)item.Tag == key) nav.SelectedItem = item;
+        {
+            if ((string)item.Tag == key)
+            {
+                if (ReferenceEquals(nav.SelectedItem, item)) RenderPage(key);
+                else nav.SelectedItem = item;
+                break;
+            }
+        }
+    }
+
+    private void RenderPage(string key)
+    {
+        var build = pages.First(p => p.Key == key).Build;
+        page.Content = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = new StackPanel { Margin = new Thickness(28, 20, 28, 28), Children = { build() } },
+        };
+    }
+
+    private void RefreshCurrentPage()
+    {
+        Title = L10n.T("settings.title");
+        foreach (ListBoxItem item in nav.Items)
+        {
+            if (item.Tag is string k && item.Content is TextBlock tb)
+                tb.Text = L10n.T($"settings.page.{k}");
+        }
+        if (nav.SelectedItem is ListBoxItem { Tag: string key })
+            RenderPage(key);
     }
 
     private void Save() => services.SaveConfig();
@@ -121,9 +144,9 @@ internal sealed class SettingsWindow : Window
             SettingsControls.Toggle(L10n.T("settings.playSounds"), null, C.General.PlaySounds, v => { C.General.PlaySounds = v; Save(); }),
             SettingsControls.Choice(L10n.T("settings.language"), L10n.T("settings.languageHint"),
                 [("system", L10n.T("settings.language.system")), ("en", "English"), ("zh-Hans", "简体中文")],
-                C.General.Language, v => { C.General.Language = v; Save(); })));
+                C.General.Language, v => { C.General.Language = v; Save(); RefreshCurrentPage(); })));
         p.Children.Add(SettingsControls.Card(
-            SettingsControls.Folder(L10n.T("settings.exportLocation"), C.General.ExportLocation, v => { C.General.ExportLocation = v; Save(); })));
+            SettingsControls.Folder(L10n.T("settings.exportLocation"), C.General.ExportLocation, v => { C.General.ExportLocation = AppPaths.NormalizeExportLocation(v); Save(); })));
         return p;
     }
 
@@ -238,8 +261,7 @@ internal sealed class SettingsWindow : Window
                 {
                     C.Clipboard.CaptureMode = Enum.Parse<ClipboardCaptureMode>(v);
                     Save();
-                    Navigate("general");
-                    Navigate("clipboard");
+                    RefreshCurrentPage();
                 }),
             SettingsControls.Toggle(L10n.T("settings.clip.pasteOnSelect"), L10n.T("settings.clip.pasteOnSelectHint"), C.Clipboard.PasteOnSelect, v => { C.Clipboard.PasteOnSelect = v; Save(); }),
             SettingsControls.Toggle(L10n.T("settings.clip.includeCaptures"), null, C.Clipboard.IncludeCaptures, v => { C.Clipboard.IncludeCaptures = v; Save(); }),
@@ -295,8 +317,7 @@ internal sealed class SettingsWindow : Window
                 {
                     C.Clipboard.AppFilterMode = Enum.Parse<ClipboardAppFilterMode>(v);
                     Save();
-                    Navigate("general");
-                    Navigate("clipboard");
+                    RefreshCurrentPage();
                 }),
             isExclude
                 ? SettingsControls.Text(L10n.T("settings.clip.excludedApps"), L10n.T("settings.clip.excludedHint"), string.Join(", ", C.Clipboard.ExcludedApps),
@@ -352,6 +373,7 @@ internal sealed class SettingsWindow : Window
                 {
                     C.Shortcuts[action] = v;
                     Save();
+                    RefreshCurrentPage();
                 })).ToArray();
         p.Children.Add(SettingsControls.Card(rows));
         var reset = new Button { Content = L10n.T("settings.resetShortcuts"), HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(14, 5, 14, 5) };
@@ -359,8 +381,7 @@ internal sealed class SettingsWindow : Window
         {
             foreach (var a in Enum.GetValues<ShortcutAction>()) C.Shortcuts[a] = a.Default();
             Save();
-            Navigate("general");
-            Navigate("shortcuts");
+            RefreshCurrentPage();
         };
         p.Children.Add(reset);
         return p;
@@ -374,14 +395,14 @@ internal sealed class SettingsWindow : Window
             SettingsControls.Action(L10n.T("settings.configFile"), services.ConfigStore.FilePath, L10n.T("settings.open"), () =>
             {
                 if (!File.Exists(services.ConfigStore.FilePath)) Save();
-                Process.Start(new ProcessStartInfo(services.ConfigStore.FilePath) { UseShellExecute = true });
+                ShellOpen.OpenFileWithNotepadFallback(services.ConfigStore.FilePath);
             }),
             SettingsControls.Action(L10n.T("settings.importConfig"), null, L10n.T("settings.import"), ImportConfig),
             SettingsControls.Action(L10n.T("settings.exportConfig"), null, L10n.T("settings.export"), ExportConfig),
             SettingsControls.Action(L10n.T("settings.dataFolder"), services.Paths.DataDir, L10n.T("settings.open"),
-                () => Process.Start("explorer.exe", services.Paths.DataDir)),
+                () => ShellOpen.OpenFolder(services.Paths.DataDir)),
             SettingsControls.Action(L10n.T("settings.logs"), services.Paths.LogsDir, L10n.T("settings.open"),
-                () => Process.Start("explorer.exe", services.Paths.LogsDir))));
+                () => ShellOpen.OpenFolder(services.Paths.LogsDir))));
         return p;
     }
 
@@ -404,31 +425,48 @@ internal sealed class SettingsWindow : Window
                 status.Text = await UpdateService.CheckInteractiveAsync();
             }, status),
             SettingsControls.Action(L10n.T("settings.website"), AppInfo.RepositoryUrl, L10n.T("settings.open"),
-                () => Process.Start(new ProcessStartInfo(AppInfo.RepositoryUrl) { UseShellExecute = true })),
+                () => ShellOpen.OpenUrl(AppInfo.RepositoryUrl)),
             SettingsControls.Action(L10n.T("settings.feedback"), null, L10n.T("settings.open"),
-                () => Process.Start(new ProcessStartInfo(AppInfo.RepositoryUrl + "/issues") { UseShellExecute = true }))));
+                () => ShellOpen.OpenUrl(AppInfo.RepositoryUrl + "/issues"))));
         return p;
     }
 
     private void ImportConfig()
     {
+        var initialDir = AppPaths.ResolveInitialDirectory(Path.GetDirectoryName(services.ConfigStore.FilePath));
         var dialog = new OpenFileDialog { Filter = "TOML|*.toml|All|*.*" };
-        if (dialog.ShowDialog(this) != true) return;
-        var issues = services.ConfigStore.Import(dialog.FileName, out var imported);
-        if (issues.Count > 0)
+        if (!string.IsNullOrEmpty(initialDir)) dialog.InitialDirectory = initialDir;
+        try
         {
-            MessageBox.Show(this, L10n.T("settings.importFailed") + "\n\n" + string.Join("\n", issues.Select(i => $"{i.Key}: {i.Message}")),
-                "Rockshot", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
+            if (dialog.ShowDialog(this) != true) return;
+            var issues = services.ConfigStore.Import(dialog.FileName, out var imported);
+            if (issues.Count > 0)
+            {
+                MessageBox.Show(this, L10n.T("settings.importFailed") + "\n\n" + string.Join("\n", issues.Select(i => $"{i.Key}: {i.Message}")),
+                    "Rockshot", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            services.ReplaceConfig(imported!);
+            RefreshCurrentPage();
         }
-        services.ReplaceConfig(imported!);
-        Navigate("general");
-        Navigate("advanced");
+        catch (Exception ex)
+        {
+            Log.Warn($"Import config failed: {ex.Message}");
+        }
     }
 
     private void ExportConfig()
     {
+        var initialDir = AppPaths.ResolveInitialDirectory(Path.GetDirectoryName(services.ConfigStore.FilePath));
         var dialog = new SaveFileDialog { Filter = "TOML|*.toml", FileName = "config.toml" };
-        if (dialog.ShowDialog(this) == true) services.ConfigStore.Export(C, dialog.FileName);
+        if (!string.IsNullOrEmpty(initialDir)) dialog.InitialDirectory = initialDir;
+        try
+        {
+            if (dialog.ShowDialog(this) == true) services.ConfigStore.Export(C, dialog.FileName);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Export config failed: {ex.Message}");
+        }
     }
 }

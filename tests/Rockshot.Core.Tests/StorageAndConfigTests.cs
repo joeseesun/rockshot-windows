@@ -190,4 +190,40 @@ public class ConfigTests
     [InlineData("Ctrl+Shift")]
     [InlineData("Ctrl+A+B")]
     public void HotkeyRejects(string input) => Assert.Null(HotkeyGesture.Parse(input));
+
+    [Fact]
+    public void ExportLocationNormalizesExpandsAndResolvesParent()
+    {
+        using var dir = new TempDir();
+        Assert.Equal("~/Pictures/Rockshot", AppPaths.NormalizeExportLocation("   "));
+        Assert.Equal("~/Pictures/Rockshot", AppPaths.NormalizeExportLocation(" ~/Pictures\\Rockshot/ "));
+
+        var expandedDefault = AppPaths.ExpandHome("~/Pictures/Rockshot");
+        Assert.Equal(System.IO.Path.Combine(AppPaths.HomeDir, "Pictures", "Rockshot"), expandedDefault);
+        Assert.DoesNotContain(System.IO.Path.AltDirectorySeparatorChar == '\\' ? '\\' : '/',
+            System.IO.Path.DirectorySeparatorChar == '\\' ? expandedDefault : "");
+
+        var missingNested = System.IO.Path.Combine(dir.Path, "nested-a", "nested-b");
+        Assert.Equal(dir.Path, AppPaths.ResolveInitialDirectory(missingNested));
+
+        Directory.CreateDirectory(missingNested);
+        Assert.Equal(missingNested, AppPaths.ResolveInitialDirectory(missingNested));
+    }
+
+    [Fact]
+    public void ExportLocationPersistsAcrossConfigStoreReload()
+    {
+        using var dir = new TempDir();
+        var cfgPath = System.IO.Path.Combine(dir.Path, "config.toml");
+        var customDir = System.IO.Path.Combine(dir.Path, "我的截图", "Rockshot Out");
+        var store = new ConfigStore(cfgPath);
+        var cfg = store.Load(out var issues);
+        Assert.Empty(issues);
+        cfg.General.ExportLocation = AppPaths.NormalizeExportLocation(customDir);
+        store.Save(cfg);
+
+        var reloaded = new ConfigStore(cfgPath).Load(out var reloadIssues);
+        Assert.Empty(reloadIssues);
+        Assert.Equal(AppPaths.NormalizeExportLocation(customDir), reloaded.General.ExportLocation);
+    }
 }

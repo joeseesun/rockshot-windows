@@ -45,7 +45,7 @@ Annotate/AnnotateMath.cs: 标注第二批工具的纯规则：贴纸表（与 ma
 Composer/ComposerLayout.cs: 拼图工作室纯几何：多图条带（Smart 按 1.35 宽高比选方向）与六种前后对比/Bento 版式，照抄 mac 常量
 Composer/SmartSlicer.cs: 长图切片：逐行能量、目标页高、在空白谷里下刀，照抄 mac SmartImageSlicerService
 Composer/MockupPreset.cs: 八个 3D 倾斜预设（角度、透视、留白）与相机视角换算
-Pin/PinRules.cs: 超级钉图纯规则：透明度、穿透账本与解锁热区、像素网格阈值、滚轮缩放、贴边折叠几何、单键命令、HUD，照抄 mac QuickAccessSuperPinModels
+Pin/PinRules.cs: 超级钉图纯规则：透明度、穿透账本与解锁热区、像素网格阈值、滚轮缩放、等比缩放与工作区夹紧、贴边折叠与右侧暂存架锚点夹紧、过期临时文件清理、单键命令、HUD，照抄 mac QuickAccessSuperPinModels
 Privacy/SensitiveDataDetector.cs: 敏感文字规则：邮箱、银行卡（Luhn）、手机号、身份证（校验位）、SSN、IPv4、凭据、令牌、链接
 Privacy/SensitiveRegions.cs: 字符区间 → 像素框，加边距、裁剪、合并；人脸框外扩规则
 

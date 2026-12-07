@@ -11,6 +11,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Media;
 using Rockshot.App.Infrastructure;
 using Rockshot.App.Shell;
 using Rockshot.Core.Clips;
@@ -43,10 +44,14 @@ internal partial class ClipboardPanel : Window
         {
             if (!modal && IsVisible) Hide();
         };
-        // 建议是独立的 Popup 窗口，不随面板隐藏，要手动收起
+        // 建议是独立的 Popup 窗口，不随面板隐藏，要手动收起；隐藏时同时裁剪空闲缩略图缓存
         IsVisibleChanged += (_, _) =>
         {
-            if (!IsVisible) vm.DismissSuggestions();
+            if (!IsVisible)
+            {
+                vm.DismissSuggestions();
+                vm.TrimIdleCache();
+            }
         };
         library.Changed += () => Dispatcher.BeginInvoke(() =>
         {
@@ -231,6 +236,37 @@ internal partial class ClipboardPanel : Window
         library.Delete(items);
     }
 
+    private void OnRowLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: FeedRow row })
+            vm.EnsureThumbnailLoaded(row);
+    }
+
+    private void OnRowDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (e.NewValue is FeedRow row)
+            vm.EnsureThumbnailLoaded(row);
+    }
+
+    private void OnFeedScroll(object sender, ScrollChangedEventArgs e)
+    {
+        if (e.VerticalChange == 0 && e.ViewportHeightChange == 0) return;
+        EnsureRealizedThumbnails(FeedList);
+    }
+
+    private void EnsureRealizedThumbnails(DependencyObject parent)
+    {
+        var count = VisualTreeHelper.GetChildrenCount(parent);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            if (child is ListBoxItem { DataContext: FeedRow row })
+                vm.EnsureThumbnailLoaded(row);
+            else
+                EnsureRealizedThumbnails(child);
+        }
+    }
+
     private void OnRowDoubleClick(object sender, MouseButtonEventArgs e)
     {
         if (e.OriginalSource is DependencyObject d && ItemsControl.ContainerFromElement(FeedList, d) is ListBoxItem)
@@ -299,7 +335,7 @@ internal partial class ClipboardPanel : Window
         Add("panel.edit", () => OnEdit(this, new RoutedEventArgs()), library.ImagePathOf(row.Item) is not null);
         Add(row.IsFavorite ? "panel.unfavorite" : "panel.favorite", () => library.ToggleFavorite(row.Item));
         if (row.Item is CaptureFeedItem cap)
-            Add("panel.showInFolder", () => System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{cap.Record.FilePath}\""));
+            Add("panel.showInFolder", () => ShellOpen.RevealFile(cap.Record.FilePath));
         if (row.Item is ClipFeedItem { Record.PlainText: { Length: > 0 } text })
         {
             var transforms = new MenuItem { Header = L10n.T("panel.transform") };

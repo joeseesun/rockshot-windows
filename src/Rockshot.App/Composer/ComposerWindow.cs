@@ -9,6 +9,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Microsoft.Win32;
@@ -18,6 +19,7 @@ using Rockshot.App.Clipboard;
 using Rockshot.App.Infrastructure;
 using Rockshot.App.Theme;
 using Rockshot.Core.Composer;
+using Rockshot.Core.Storage;
 
 namespace Rockshot.App.Composer;
 
@@ -112,6 +114,47 @@ internal sealed class ComposerWindow : Window
         Grid.SetRow(bottom, 1);
         root.Children.Add(bottom);
         Content = root;
+        PreviewKeyDown += OnKey;
+    }
+
+    private void OnKey(object sender, KeyEventArgs e)
+    {
+        var mods = Keyboard.Modifiers;
+        if (mods == ModifierKeys.None && e.Key == Key.Escape)
+        {
+            Close();
+            e.Handled = true;
+            return;
+        }
+        if (mods == ModifierKeys.None && e.Key == Key.Delete)
+        {
+            if (list.SelectedIndex is var i and >= 0 && i < items.Count)
+            {
+                items.RemoveAt(i);
+                RefreshList();
+                Rebuild();
+                e.Handled = true;
+            }
+            return;
+        }
+        if (mods == ModifierKeys.Control)
+        {
+            switch (e.Key)
+            {
+                case Key.C:
+                    Copy();
+                    e.Handled = true;
+                    break;
+                case Key.S:
+                    SaveOutput();
+                    e.Handled = true;
+                    break;
+                case Key.V:
+                    AddFromClipboard();
+                    e.Handled = true;
+                    break;
+            }
+        }
     }
 
     public static ComposerWindow Open(ComposerMode mode, IEnumerable<string> files)
@@ -251,16 +294,29 @@ internal sealed class ComposerWindow : Window
 
     private void AddFromDialog()
     {
+        var initialDir = AppPaths.ResolveInitialDirectory(AnnotateWindow.DefaultDirectory?.Invoke());
         var dialog = new OpenFileDialog { Multiselect = true, Filter = "Images|*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif" };
-        if (dialog.ShowDialog(this) == true) AddFiles(dialog.FileNames);
+        if (!string.IsNullOrEmpty(initialDir)) dialog.InitialDirectory = initialDir;
+        try
+        {
+            if (dialog.ShowDialog(this) == true) AddFiles(dialog.FileNames);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Composer OpenFileDialog failed: {ex.Message}");
+        }
     }
 
     private void AddFromClipboard()
     {
-        if (System.Windows.Clipboard.ContainsImage() && System.Windows.Clipboard.GetImage() is { } image)
+        var image = ClipboardReader.Retry(() => System.Windows.Clipboard.ContainsImage() ? System.Windows.Clipboard.GetImage() : null);
+        if (image is not null)
+        {
             AddImages([(L10n.T("composer.pasted"), ImageCodec.Normalize(image))]);
-        else if (System.Windows.Clipboard.ContainsFileDropList())
-            AddFiles(System.Windows.Clipboard.GetFileDropList().Cast<string>());
+            return;
+        }
+        var files = ClipboardReader.Retry(() => System.Windows.Clipboard.ContainsFileDropList() ? System.Windows.Clipboard.GetFileDropList() : null);
+        if (files is not null) AddFiles(files.Cast<string>());
     }
 
     private void Move(int delta)
@@ -374,26 +430,41 @@ internal sealed class ComposerWindow : Window
     {
         if (mode == ComposerMode.Slicer) { SavePages(); return; }
         if (Output is not { } image) return;
+        var initialDir = AppPaths.ResolveInitialDirectory(AnnotateWindow.DefaultDirectory?.Invoke());
         var dialog = new SaveFileDialog
         {
             Filter = "PNG|*.png|JPEG|*.jpg;*.jpeg|WebP|*.webp",
             FileName = $"Rockshot_{mode}_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.png",
-            InitialDirectory = AnnotateWindow.DefaultDirectory?.Invoke(),
         };
-        if (dialog.ShowDialog(this) != true) return;
-        File.WriteAllBytes(dialog.FileName, ImageCodec.Encode(image, ImageCodec.FormatFor(dialog.FileName)));
-        status.Text = string.Format(L10n.T("composer.saved"), System.IO.Path.GetFileName(dialog.FileName));
+        if (!string.IsNullOrEmpty(initialDir)) dialog.InitialDirectory = initialDir;
+        try
+        {
+            if (dialog.ShowDialog(this) != true) return;
+            File.WriteAllBytes(dialog.FileName, ImageCodec.Encode(image, ImageCodec.FormatFor(dialog.FileName)));
+            status.Text = string.Format(L10n.T("composer.saved"), System.IO.Path.GetFileName(dialog.FileName));
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Composer save failed: {ex.Message}");
+        }
     }
 
     private void SavePages()
     {
         if (Pages.Count == 0) return;
-        var dialog = new OpenFolderDialog { InitialDirectory = AnnotateWindow.DefaultDirectory?.Invoke() };
-        if (dialog.ShowDialog(this) != true) return;
+        var folder = Settings.SettingsControls.ShowFolderPicker(this, L10n.T("composer.saveAll"), AnnotateWindow.DefaultDirectory?.Invoke());
+        if (folder is null) return;
         var stem = System.IO.Path.GetFileNameWithoutExtension(items.FirstOrDefault()?.Name ?? "Rockshot");
-        for (var i = 0; i < Pages.Count; i++)
-            File.WriteAllBytes(System.IO.Path.Combine(dialog.FolderName, $"{stem}_{i + 1:00}.png"), ImageCodec.Encode(Pages[i], ImageCodec.FormatFor(".png")));
-        status.Text = string.Format(L10n.T("composer.pagesSaved"), Pages.Count);
+        try
+        {
+            for (var i = 0; i < Pages.Count; i++)
+                File.WriteAllBytes(System.IO.Path.Combine(folder, $"{stem}_{i + 1:00}.png"), ImageCodec.Encode(Pages[i], ImageCodec.FormatFor(".png")));
+            status.Text = string.Format(L10n.T("composer.pagesSaved"), Pages.Count);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Composer save pages failed: {ex.Message}");
+        }
     }
 
     // ============================================================

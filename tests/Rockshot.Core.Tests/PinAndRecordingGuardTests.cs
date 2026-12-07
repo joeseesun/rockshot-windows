@@ -54,6 +54,8 @@ public class PinAndRecordingGuardTests
         Assert.Equal(1, PinScrollZoom.Apply(up, -120), 6);           // 对数对称
         Assert.Equal(Math.Pow(1.12, 3), PinScrollZoom.Apply(1, 1200), 6); // 最多 3 格
         Assert.Equal(PinScrollZoom.MaxZoom, PinScrollZoom.Apply(15, 360));
+        Assert.Equal(0.05, PinScrollZoom.MinZoom);
+        Assert.Equal(PinScrollZoom.MinZoom, PinScrollZoom.Apply(0.06, -360));
     }
 
     [Fact]
@@ -128,6 +130,77 @@ public class PinAndRecordingGuardTests
         Assert.Equal(["c", "a"], sel.ActionTargets(all));
         Assert.Equal(["c", "a"], sel.DragTargets("c", all));
         Assert.Equal(["b"], sel.DragTargets("b", all));
+    }
+
+    [Fact]
+    public void PinZoomLayoutPreservesAspectAtMinimumAndClampsToWorkArea()
+    {
+        // 400x200 (2:1) 缩到 0.05 时，按最小高度 32 等比锁定到 0.16 → 64x32，不失真
+        var minZoom = PinZoomLayout.ClampZoom(0.05, 400, 200, Visible);
+        Assert.Equal(0.16, minZoom, 6);
+        var (minW, minH) = PinZoomLayout.WindowSize(400, 200, minZoom, Visible, inset: 10);
+        Assert.Equal(64 + 20, minW, 4);
+        Assert.Equal(32 + 20, minH, 4);
+
+        // 大图 2000x1200 允许缩到 MinZoom = 0.05 (100x60)
+        var bigMin = PinZoomLayout.ClampZoom(0.01, 2000, 1200, Visible);
+        Assert.Equal(PinScrollZoom.MinZoom, bigMin, 6);
+        var (bigW, bigH) = PinZoomLayout.WindowSize(2000, 1200, bigMin, Visible, inset: 10);
+        Assert.Equal(100 + 20, bigW, 4);
+        Assert.Equal(60 + 20, bigH, 4);
+
+        // 放得过大时窗口封顶在工作区 90%
+        var (maxW, maxH) = PinZoomLayout.WindowSize(800, 600, 10, Visible, inset: 10);
+        Assert.Equal(Visible.Width * 0.9 + 20, maxW, 4);
+        Assert.Equal(Visible.Height * 0.9 + 20, maxH, 4);
+
+        // 窗口原点夹紧在工作区内（含负坐标副屏）
+        var secondary = new PinRect(-1920, -200, 1920, 1040);
+        var (clampedLeft, clampedTop) = PinZoomLayout.ClampOrigin(-2200, 900, 420, 320, secondary, inset: 10);
+        Assert.Equal(secondary.X - 10, clampedLeft);
+        Assert.Equal(secondary.Bottom - 320 + 10, clampedTop);
+    }
+
+    [Fact]
+    public void PinShelfAnchorClampsWhenMonitorWorkAreaChanges()
+    {
+        var primary = new PinRect(0, 0, 1920, 1040);
+        var secondary = new PinRect(-1280, -720, 1280, 680);
+
+        // 同屏保持已有锚点
+        Assert.Equal(800, PinShelfLayout.ClampAnchorY(800, preferredAnchorY: 300, primary, primary));
+
+        // 切到更小或负坐标显示器时，钳制到目标工作区范围
+        var moved = PinShelfLayout.ClampAnchorY(950, preferredAnchorY: null, primary, secondary);
+        Assert.InRange(moved, secondary.Y + PinShelfLayout.ScreenVerticalMargin, secondary.Bottom - PinShelfLayout.ScreenVerticalMargin);
+
+        var preferred = PinShelfLayout.ClampAnchorY(950, preferredAnchorY: -400, primary, secondary);
+        Assert.Equal(-400, preferred);
+    }
+
+    [Fact]
+    public void PinShelfTempCleanupDeletesOnlyStaleOrAllOnShutdown()
+    {
+        using var dir = new TempDir();
+        var now = new DateTime(2026, 12, 7, 12, 0, 0, DateTimeKind.Utc);
+        var stale = System.IO.Path.Combine(dir.Path, "stale.png");
+        var fresh = System.IO.Path.Combine(dir.Path, "fresh.png");
+        var keepTxt = System.IO.Path.Combine(dir.Path, "note.txt");
+        File.WriteAllBytes(stale, [1]);
+        File.WriteAllBytes(fresh, [2]);
+        File.WriteAllText(keepTxt, "keep");
+        File.SetLastWriteTimeUtc(stale, now.AddMinutes(-15));
+        File.SetLastWriteTimeUtc(fresh, now.AddMinutes(-2));
+
+        Assert.Equal(1, PinShelfTempCleanup.Prune(dir.Path, now, PinShelfTempCleanup.StaleAge));
+        Assert.False(File.Exists(stale));
+        Assert.True(File.Exists(fresh));
+        Assert.True(File.Exists(keepTxt));
+
+        Assert.Equal(1, PinShelfTempCleanup.Prune(dir.Path, now, TimeSpan.Zero));
+        Assert.False(File.Exists(fresh));
+        Assert.True(File.Exists(keepTxt));
+        Assert.Equal(0, PinShelfTempCleanup.Prune(System.IO.Path.Combine(dir.Path, "missing"), now, TimeSpan.Zero));
     }
 
     [Fact]

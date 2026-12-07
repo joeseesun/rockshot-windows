@@ -140,6 +140,7 @@
                          VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                          ItemContainerStyle="{StaticResource Rs.FeedItem}"
+                         ScrollViewer.ScrollChanged="OnFeedScroll"
                          MouseDoubleClick="OnRowDoubleClick" PreviewKeyDown="OnListKey">
                     <ListBox.GroupStyle>
                         <GroupStyle>
@@ -155,7 +156,7 @@
                     </ListBox.ContextMenu>
                     <ListBox.ItemTemplate>
                         <DataTemplate>
-                            <Grid Height="56">
+                            <Grid Height="56" Loaded="OnRowLoaded" DataContextChanged="OnRowDataContextChanged">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="56" />
                                     <ColumnDefinition Width="*" />

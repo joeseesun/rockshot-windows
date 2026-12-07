@@ -129,10 +129,13 @@ internal sealed class ClipboardPanelViewModel : Observable
     private readonly DispatcherTimer searchDebounce;
     private readonly Dictionary<string, BitmapSource> thumbnailCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly Queue<string> thumbnailOrder = new();
+    private readonly HashSet<string> loadingThumbnails = new(StringComparer.OrdinalIgnoreCase);
     private List<FeedRow> allRows = [];
     private string search = "";
     private SidebarRow? selectedSidebar;
     private FeedRow? selected;
+    private BitmapSource? previewImage;
+    private int previewGeneration;
 
     public ObservableCollection<SidebarRow> Sidebar { get; } = [];
     public ObservableCollection<FeedRow> Rows { get; } = [];
@@ -153,11 +156,14 @@ internal sealed class ClipboardPanelViewModel : Observable
         library.FileChanged += path => Application.Current.Dispatcher.BeginInvoke(() =>
         {
             thumbnailCache.Remove(path);
+            loadingThumbnails.Remove(path);
             foreach (var r in allRows.Where(r => string.Equals(r.ThumbnailPath, path, StringComparison.OrdinalIgnoreCase)))
             {
                 r.Thumbnail = null;
                 LoadThumbnail(r);
             }
+            if (selected is not null && string.Equals(library.ImagePathOf(selected.Item), path, StringComparison.OrdinalIgnoreCase))
+                LoadPreviewImage(selected);
         });
     }
 
@@ -210,8 +216,8 @@ internal sealed class ClipboardPanelViewModel : Observable
         set
         {
             if (!Set(ref selected, value)) return;
+            LoadPreviewImage(value);
             Raise(nameof(PreviewText));
-            Raise(nameof(PreviewImage));
             Raise(nameof(PreviewSwatch));
             Raise(nameof(PreviewMeta));
             Raise(nameof(PreviewTags));
@@ -233,8 +239,36 @@ internal sealed class ClipboardPanelViewModel : Observable
         _ => null,
     };
 
-    public BitmapSource? PreviewImage => selected is null ? null
-        : library.ImagePathOf(selected.Item) is { } p ? ImageCodec.LoadThumbnail(p, 600) : null;
+    public BitmapSource? PreviewImage
+    {
+        get => previewImage;
+        private set => Set(ref previewImage, value);
+    }
+
+    private void LoadPreviewImage(FeedRow? row)
+    {
+        var gen = ++previewGeneration;
+        if (row is null || library.ImagePathOf(row.Item) is not { } path)
+        {
+            PreviewImage = null;
+            return;
+        }
+        EnsureThumbnailLoaded(row);
+        if (row.Thumbnail is { } thumb)
+            PreviewImage = thumb;
+        else if (row.ThumbnailPath is { } tp && thumbnailCache.TryGetValue(tp, out var cached))
+            PreviewImage = cached;
+        else
+            PreviewImage = null;
+
+        var ui = TaskScheduler.FromCurrentSynchronizationContext();
+        Task.Run(() => ImageCodec.LoadThumbnail(path, 600)).ContinueWith(t =>
+        {
+            if (gen != previewGeneration || !ReferenceEquals(selected, row)) return;
+            if (t.IsCompletedSuccessfully && t.Result is { } bmp)
+                PreviewImage = bmp;
+        }, ui);
+    }
 
     public Brush? PreviewSwatch => selected?.Swatch;
 
@@ -354,11 +388,16 @@ internal sealed class ClipboardPanelViewModel : Observable
         Selected = Rows.FirstOrDefault(r => r.Item.Id == keep) ?? Rows.FirstOrDefault();
     }
 
+    public void EnsureThumbnailLoaded(FeedRow row) => LoadThumbnail(row);
+
     public void TrimIdleCache()
     {
+        previewGeneration++;
+        PreviewImage = null;
         if (thumbnailCache.Count <= 32) return;
         thumbnailCache.Clear();
         thumbnailOrder.Clear();
+        loadingThumbnails.Clear();
         foreach (var row in allRows) row.Thumbnail = null;
     }
 
@@ -370,8 +409,11 @@ internal sealed class ClipboardPanelViewModel : Observable
             row.Thumbnail = cached;
             return;
         }
+        if (!loadingThumbnails.Add(path)) return;
+        var ui = TaskScheduler.FromCurrentSynchronizationContext();
         Task.Run(() => ImageCodec.LoadThumbnail(path, 160)).ContinueWith(t =>
         {
+            loadingThumbnails.Remove(path);
             if (!t.IsCompletedSuccessfully || t.Result is not { } bmp) return;
             if (!thumbnailCache.ContainsKey(path))
             {
@@ -380,8 +422,12 @@ internal sealed class ClipboardPanelViewModel : Observable
                 thumbnailOrder.Enqueue(path);
             }
             thumbnailCache[path] = bmp;
-            row.Thumbnail = bmp;
-        }, TaskScheduler.FromCurrentSynchronizationContext());
+            foreach (var r in allRows)
+            {
+                if (r.Thumbnail is null && string.Equals(r.ThumbnailPath, path, StringComparison.OrdinalIgnoreCase))
+                    r.Thumbnail = bmp;
+            }
+        }, ui);
     }
 
     private static string CategoryGlyph(FeedCategory c) => c switch

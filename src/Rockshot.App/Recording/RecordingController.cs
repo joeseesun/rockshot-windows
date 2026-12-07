@@ -219,7 +219,7 @@ internal sealed class RecordingController(AppServices services, CaptureService c
             if (!File.Exists(output) || new FileInfo(output).Length == 0) throw new InvalidOperationException("empty recording");
             ClipboardWriter.WriteFiles([output], ingest: true);
             notify(L10n.T("record.saved"), Path.GetFileName(output),
-                () => Process.Start("explorer.exe", $"/select,\"{output}\""));
+                () => ShellOpen.RevealFile(output));
             return (output, finish);
         }
         catch (Exception e)

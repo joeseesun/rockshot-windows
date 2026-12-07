@@ -123,6 +123,7 @@ internal static partial class Native
     public const int SW_HIDE = 0, SW_SHOWNA = 8;
     public const ushort VK_CONTROL = 0x11, VK_V = 0x56, VK_SHIFT = 0x10, VK_MENU = 0x12, VK_LWIN = 0x5B;
     public const int MONITOR_DEFAULTTONEAREST = 2;
+    public const int MDT_EFFECTIVE_DPI = 0;
     public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 
     // ============================================================
@@ -211,10 +212,30 @@ internal static partial class Native
     [DllImport("kernel32.dll")] public static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
     [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr handle);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern bool QueryFullProcessImageName(IntPtr process, int flags, StringBuilder name, ref int size);
+    [DllImport("shcore.dll")] public static extern int GetDpiForMonitor(IntPtr hMonitor, int dpiType, out uint dpiX, out uint dpiY);
 
     // ============================================================
     // MARK: - Helpers
     // ============================================================
+
+    /// <summary>查询指定显示器的有效 DPI 缩放比（96 DPI = 1.0）；失败时回退到 fallback。</summary>
+    public static (double ScaleX, double ScaleY) MonitorDpiScale(IntPtr hMonitor, double fallback = 1.0)
+    {
+        if (hMonitor != IntPtr.Zero)
+        {
+            try
+            {
+                if (GetDpiForMonitor(hMonitor, MDT_EFFECTIVE_DPI, out var dx, out var dy) == 0 && dx > 0 && dy > 0)
+                    return (dx / 96.0, dy / 96.0);
+            }
+            catch (Exception)
+            {
+                // 旧系统无 shcore.dll 时回退
+            }
+        }
+        var safe = fallback > 0 && double.IsFinite(fallback) ? fallback : 1.0;
+        return (safe, safe);
+    }
 
     /// <summary>窗口的可见边界（不含 Win10/11 的透明阴影边）。</summary>
     public static RECT VisibleBounds(IntPtr hWnd)

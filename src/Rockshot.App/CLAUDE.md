@@ -61,7 +61,8 @@ Settings/SettingsControls.cs: 设置行组件工厂（开关、选项、数字�
 Updates/UpdateService.cs: Velopack 从 GitHub Releases 后台检查并下载，通知点击后重启安装
 Onboarding/WelcomeWindow.cs: 首次启动引导，只出现一次
 Theme/Palette.cs: Rs.* 配色（浅/深）并跟随系统切换；Glyphs 图标码位
-Infrastructure/Native.cs: 全部 P/Invoke 与小工具（窗口边界、隐身判断、进程路径、滚轮、鼠标穿透、排除截屏 WDA_EXCLUDEFROMCAPTURE）
+Infrastructure/Native.cs: 全部 P/Invoke 与小工具（窗口边界、隐身判断、进程路径、滚轮、鼠标穿透、显示器 DPI 查询、排除截屏 WDA_EXCLUDEFROMCAPTURE）
+Infrastructure/ShellOpen.cs: 外部进程与资源管理器调用统一出口（路径加引号、.toml 记事本兜底、异常捕获记日志）
 Infrastructure/Log.cs: 按天滚动的文本日志
 Infrastructure/L10n.cs: 取文案、切换语言、XAML 的 {l:Loc key} 标记扩展
 Infrastructure/Strings.cs: 中英文案表，一行一个 key

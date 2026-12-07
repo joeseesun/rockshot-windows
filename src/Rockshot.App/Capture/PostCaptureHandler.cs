@@ -38,7 +38,21 @@ internal sealed class PostCaptureHandler
         this.library = library;
     }
 
-    public string ExportDirectory => AppPaths.Ensure(AppPaths.ExpandHome(config().General.ExportLocation));
+    public string ExportDirectory
+    {
+        get
+        {
+            var target = AppPaths.ExpandHome(config().General.ExportLocation);
+            try { return AppPaths.Ensure(target); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+            {
+                Log.Warn($"Export directory unavailable '{target}': {e.Message}");
+                return paths.TempCapturesDir;
+            }
+        }
+    }
+
+    public string InitialExportDirectory => AppPaths.ResolveInitialDirectory(config().General.ExportLocation);
 
     public SavedCapture Handle(CaptureResult capture)
     {

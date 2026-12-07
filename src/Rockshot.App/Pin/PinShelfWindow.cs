@@ -39,6 +39,9 @@ internal sealed class PinShelfManager
     private PinRect screenBounds;
     private PinRect workArea;
     private double? anchorY;
+    private double dpiScale = 1.0;
+
+    private static string TempDir => Path.Combine(Path.GetTempPath(), "RockshotPinShelf");
 
     public int Count => entries.Count;
     public bool IsExpanded => window?.IsExpanded ?? false;
@@ -46,18 +49,19 @@ internal sealed class PinShelfManager
     public Action<IReadOnlyList<(string Name, BitmapSource Image)>>? OpenInBento { get; set; }
     public Action<BitmapSource>? OpenInEditor { get; set; }
 
-    public void Tuck(PinShelfEntry entry, PinRect screen, PinRect visible, double? preferredAnchorY)
+    public void Tuck(PinShelfEntry entry, PinRect screen, PinRect visible, double? preferredAnchorY, double monitorDpiScale = 1.0)
     {
+        anchorY = PinShelfLayout.ClampAnchorY(anchorY, preferredAnchorY, workArea, visible);
         screenBounds = screen;
         workArea = visible;
-        anchorY ??= preferredAnchorY ?? visible.CenterY;
+        dpiScale = monitorDpiScale > 0 && double.IsFinite(monitorDpiScale) ? monitorDpiScale : 1.0;
 
         var idx = entries.FindIndex(e => e.Id == entry.Id);
         if (idx >= 0) entries[idx] = entry;
         else entries.Insert(0, entry);
 
         EnsureWindow();
-        window!.Refresh(entries, selection, screenBounds, workArea, anchorY);
+        window!.Refresh(entries, selection, screenBounds, workArea, anchorY, dpiScale);
     }
 
     public void Restore(Guid id)
@@ -94,13 +98,13 @@ internal sealed class PinShelfManager
     public void ToggleSelect(Guid id)
     {
         selection.Toggle(id);
-        window?.Refresh(entries, selection, screenBounds, workArea, anchorY);
+        window?.Refresh(entries, selection, screenBounds, workArea, anchorY, dpiScale);
     }
 
     public void ToggleSelectAll()
     {
         selection.ToggleSelectAll(entries.Select(e => e.Id).ToList());
-        window?.Refresh(entries, selection, screenBounds, workArea, anchorY);
+        window?.Refresh(entries, selection, screenBounds, workArea, anchorY, dpiScale);
     }
 
     public IReadOnlyList<PinShelfEntry> ResolveActionTargets()
@@ -119,8 +123,9 @@ internal sealed class PinShelfManager
 
     public string[] WriteTempFiles(IReadOnlyList<PinShelfEntry> targets, bool useClean)
     {
-        var dir = Path.Combine(Path.GetTempPath(), "RockshotPinShelf");
+        var dir = TempDir;
         Directory.CreateDirectory(dir);
+        PinShelfTempCleanup.Prune(dir, DateTime.UtcNow, PinShelfTempCleanup.StaleAge);
         var files = new List<string>();
         for (var i = 0; i < targets.Count; i++)
         {
@@ -137,6 +142,13 @@ internal sealed class PinShelfManager
             }
         }
         return [.. files];
+    }
+
+    public void Shutdown()
+    {
+        entries.Clear();
+        selection.Clear();
+        CloseWindow();
     }
 
     public void OpenTargetsInBento()
@@ -158,21 +170,28 @@ internal sealed class PinShelfManager
     private void EnsureWindow()
     {
         if (window is not null) return;
-        window = new PinShelfWindow(this);
-        window.Show();
+        var w = new PinShelfWindow(this);
+        w.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(window, w)) window = null;
+        };
+        window = w;
+        w.Show();
     }
 
     private void SyncOrClose()
     {
         if (entries.Count == 0) CloseWindow();
-        else window?.Refresh(entries, selection, screenBounds, workArea, anchorY);
+        else window?.Refresh(entries, selection, screenBounds, workArea, anchorY, dpiScale);
     }
 
     private void CloseWindow()
     {
-        window?.Close();
+        var w = window;
         window = null;
         anchorY = null;
+        w?.Close();
+        PinShelfTempCleanup.Prune(TempDir, DateTime.UtcNow, TimeSpan.Zero);
     }
 }
 
@@ -191,6 +210,9 @@ internal sealed class PinShelfWindow : Window
     private PinRect screen;
     private PinRect visible;
     private double? anchorY;
+    private double targetDpiScale = 1.0;
+    private bool isDragging;
+    private Point? dragOutOrigin;
 
     public bool IsExpanded { get; private set; }
 
@@ -234,9 +256,19 @@ internal sealed class PinShelfWindow : Window
         header.Children.Add(headerTitle);
 
         dragOutBtn = new Button { Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0, 0, 6, 0), Cursor = Cursors.Hand };
+        dragOutBtn.PreviewMouseLeftButtonDown += (_, e) => dragOutOrigin = e.GetPosition(dragOutBtn);
+        dragOutBtn.PreviewMouseLeftButtonUp += (_, _) => dragOutOrigin = null;
+        dragOutBtn.MouseLeave += (_, _) =>
+        {
+            if (!isDragging && Mouse.LeftButton != MouseButtonState.Pressed) dragOutOrigin = null;
+        };
         dragOutBtn.PreviewMouseMove += (_, e) =>
         {
-            if (e.LeftButton != MouseButtonState.Pressed) return;
+            if (dragOutOrigin is not { } origin || e.LeftButton != MouseButtonState.Pressed) return;
+            var cur = e.GetPosition(dragOutBtn);
+            if (Math.Abs(cur.X - origin.X) < SystemParameters.MinimumHorizontalDragDistance
+                && Math.Abs(cur.Y - origin.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+            dragOutOrigin = null;
             StartDrag(manager.ResolveActionTargets());
         };
         bentoBtn = new Button { Content = L10n.T("pin.shelf.bento"), Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0, 0, 6, 0) };
@@ -286,7 +318,10 @@ internal sealed class PinShelfWindow : Window
             Child = drawerGrid,
             Visibility = Visibility.Collapsed,
         };
-        expandedDrawer.MouseLeave += (_, _) => SetExpanded(false);
+        expandedDrawer.MouseLeave += (_, _) =>
+        {
+            if (!isDragging) SetExpanded(false);
+        };
 
         var root = new Grid();
         root.Children.Add(collapsedTab);
@@ -301,11 +336,13 @@ internal sealed class PinShelfWindow : Window
         PinShelfSelection<Guid> selection,
         PinRect screenBounds,
         PinRect workArea,
-        double? preferredAnchorY)
+        double? preferredAnchorY,
+        double monitorDpiScale = 1.0)
     {
         screen = screenBounds;
         visible = workArea;
         anchorY = preferredAnchorY;
+        targetDpiScale = monitorDpiScale > 0 && double.IsFinite(monitorDpiScale) ? monitorDpiScale : 1.0;
 
         collapsedStack.Children.Clear();
         foreach (var item in entries.Take(3))
@@ -353,6 +390,16 @@ internal sealed class PinShelfWindow : Window
     private void ApplyFrame(int count)
     {
         var rect = PinShelfLayout.PanelFrame(Math.Max(count, 1), IsExpanded, anchorY, screen, visible);
+        var handle = new WindowInteropHelper(this).Handle;
+        if (handle != IntPtr.Zero && targetDpiScale > 0)
+        {
+            Native.SetWindowPos(handle, IntPtr.Zero,
+                (int)Math.Round(rect.X * targetDpiScale),
+                (int)Math.Round(rect.Y * targetDpiScale),
+                Math.Max(1, (int)Math.Round(rect.Width * targetDpiScale)),
+                Math.Max(1, (int)Math.Round(rect.Height * targetDpiScale)),
+                Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
+        }
         Left = rect.X;
         Top = rect.Y;
         Width = rect.Width;
@@ -435,13 +482,23 @@ internal sealed class PinShelfWindow : Window
 
     private void StartDrag(IReadOnlyList<PinShelfEntry> targets)
     {
+        if (isDragging) return;
         var files = manager.WriteTempFiles(targets, useClean: false);
         if (files.Length == 0) return;
         var list = new StringCollection();
         list.AddRange(files);
         var data = new DataObject();
         data.SetFileDropList(list);
-        DragDrop.DoDragDrop(this, data, DragDropEffects.Copy);
+        isDragging = true;
+        try
+        {
+            DragDrop.DoDragDrop(this, data, DragDropEffects.Copy);
+        }
+        finally
+        {
+            isDragging = false;
+            if (!expandedDrawer.IsMouseOver) SetExpanded(false);
+        }
     }
 
     private static Button IconBtn(string glyph, string tip, Action click)

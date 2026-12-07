@@ -21,14 +21,18 @@ internal sealed class ClipboardImagePickerDialog : Window
 {
     private enum FilterMode { All, Captures, Clips }
 
-    private sealed record Entry(Guid Id, string Name, BitmapSource Thumbnail, Func<BitmapSource?> LoadFull, bool IsCapture, string Meta);
+    private sealed record Entry(string Key, string Name, BitmapSource Thumbnail, Func<BitmapSource?> LoadFull, bool IsCapture, string Meta);
+    private sealed record TileVisual(Border Card, Border Badge, TextBlock BadgeText);
 
     private readonly ClipLibrary library;
     private readonly bool allowsMultiple;
     private readonly int maxSelection;
     private readonly WrapPanel grid = new();
-    private readonly List<Guid> selectedOrder = [];
-    private readonly Dictionary<Guid, Entry> entryById = [];
+    private readonly List<string> selectedOrder = [];
+    private readonly Dictionary<string, Entry> selectedEntries = [];
+    private readonly Dictionary<string, BitmapSource> thumbCache = [];
+    private readonly Dictionary<string, TileVisual> visibleTiles = [];
+    private readonly Dictionary<FilterMode, Button> filterButtons = [];
     private readonly Button confirmButton;
     private FilterMode filter = FilterMode.All;
     private IReadOnlyList<(string Name, BitmapSource Image)> picked = [];
@@ -66,7 +70,13 @@ internal sealed class ClipboardImagePickerDialog : Window
                 Padding = new Thickness(12, 5, 12, 5),
                 Margin = new Thickness(0, 0, 8, 0),
             };
-            btn.Click += (_, _) => { filter = mode; Reload(); };
+            btn.Click += (_, _) =>
+            {
+                if (filter == mode) return;
+                filter = mode;
+                Reload();
+            };
+            filterButtons[mode] = btn;
             topBar.Children.Add(btn);
         }
         DockPanel.SetDock(topBar, Dock.Top);
@@ -125,21 +135,23 @@ internal sealed class ClipboardImagePickerDialog : Window
     private void Reload()
     {
         grid.Children.Clear();
-        entryById.Clear();
+        visibleTiles.Clear();
+        UpdateFilterTabs();
 
         var feed = library.Feed();
         var entries = new List<Entry>();
         foreach (var item in feed)
         {
             if (entries.Count >= 48) break;
-            if (item is CaptureFeedItem cap && filter != FilterMode.Clips)
+            if (item is CaptureFeedItem cap && cap.Record.CaptureType == CaptureType.Screenshot && filter != FilterMode.Clips)
             {
                 if (!File.Exists(cap.Record.FilePath)) continue;
                 var path = cap.Record.FilePath;
-                var thumb = TryLoadThumb(path);
+                var key = $"cap:{cap.Id:N}";
+                var thumb = GetOrLoadThumb(key, path);
                 if (thumb is null) continue;
                 var meta = cap.Record.Width is > 0 && cap.Record.Height is > 0 ? $"{cap.Record.Width}×{cap.Record.Height}" : "";
-                entries.Add(new Entry(cap.Id, Path.GetFileName(path), thumb, () => TryLoadFull(path), true, meta));
+                entries.Add(new Entry(key, Path.GetFileName(path), thumb, () => TryLoadFull(path), true, meta));
             }
             else if (item is ClipFeedItem clip && clip.Record.Kind == ClipKind.Image && filter != FilterMode.Captures)
             {
@@ -150,10 +162,11 @@ internal sealed class ClipboardImagePickerDialog : Window
                     if (first is null || !File.Exists(first)) continue;
                     path = first;
                 }
-                var thumb = TryLoadThumb(path);
+                var key = $"clip:{clip.Id:N}";
+                var thumb = GetOrLoadThumb(key, path);
                 if (thumb is null) continue;
                 var meta = clip.Record.ImageWidth is > 0 && clip.Record.ImageHeight is > 0 ? $"{clip.Record.ImageWidth}×{clip.Record.ImageHeight}" : "";
-                entries.Add(new Entry(clip.Id, clip.Record.Title, thumb, () => TryLoadFull(path), false, meta));
+                entries.Add(new Entry(key, clip.Record.Title, thumb, () => TryLoadFull(path), false, meta));
             }
         }
 
@@ -165,22 +178,37 @@ internal sealed class ClipboardImagePickerDialog : Window
                 Foreground = Palette.Brush("Rs.TextMuted"),
                 Margin = new Thickness(8, 24, 8, 24),
             });
+            SyncConfirm();
             return;
         }
 
         foreach (var entry in entries)
         {
-            entryById[entry.Id] = entry;
-            grid.Children.Add(BuildTile(entry));
+            var tile = BuildTile(entry);
+            visibleTiles[entry.Key] = tile;
+            ApplyTileSelection(tile, entry.Key);
+            grid.Children.Add(tile.Card);
         }
         SyncConfirm();
     }
 
-    private UIElement BuildTile(Entry entry)
+    private void UpdateFilterTabs()
     {
-        var idx = selectedOrder.IndexOf(entry.Id);
-        var selected = idx >= 0;
+        var accentStyle = (Style)Application.Current.Resources["Rs.AccentButton"];
+        foreach (var (mode, btn) in filterButtons)
+            btn.Style = mode == filter ? accentStyle : null;
+    }
 
+    private BitmapSource? GetOrLoadThumb(string key, string path)
+    {
+        if (thumbCache.TryGetValue(key, out var cached)) return cached;
+        var loaded = TryLoadThumb(path);
+        if (loaded is not null) thumbCache[key] = loaded;
+        return loaded;
+    }
+
+    private TileVisual BuildTile(Entry entry)
+    {
         var imgBox = new Grid { Width = 128, Height = 86, ClipToBounds = true };
         imgBox.Children.Add(new Border { CornerRadius = new CornerRadius(6), Background = Palette.Brush("Rs.ChipBg") });
         imgBox.Children.Add(new Image
@@ -190,29 +218,27 @@ internal sealed class ClipboardImagePickerDialog : Window
             Margin = new Thickness(4),
         });
 
-        if (selected)
+        var badgeText = new TextBlock
         {
-            var badge = new Border
-            {
-                Width = 22,
-                Height = 22,
-                CornerRadius = new CornerRadius(11),
-                Background = Palette.Brush("Rs.Accent"),
-                HorizontalAlignment = HorizontalAlignment.Left,
-                VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(5),
-                Child = new TextBlock
-                {
-                    Text = $"{idx + 1}",
-                    Foreground = Brushes.White,
-                    FontSize = 11,
-                    FontWeight = FontWeights.Bold,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center,
-                },
-            };
-            imgBox.Children.Add(badge);
-        }
+            Foreground = Brushes.White,
+            FontSize = 11,
+            FontWeight = FontWeights.Bold,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var badge = new Border
+        {
+            Width = 22,
+            Height = 22,
+            CornerRadius = new CornerRadius(11),
+            Background = Palette.Brush("Rs.Accent"),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(5),
+            Visibility = Visibility.Collapsed,
+            Child = badgeText,
+        };
+        imgBox.Children.Add(badge);
 
         var stack = new StackPanel();
         stack.Children.Add(imgBox);
@@ -232,13 +258,31 @@ internal sealed class ClipboardImagePickerDialog : Window
             Margin = new Thickness(0, 0, 10, 10),
             CornerRadius = new CornerRadius(10),
             Background = Palette.Brush("Rs.CardBg"),
-            BorderBrush = selected ? Palette.Brush("Rs.Accent") : Palette.Brush("Rs.Stroke"),
-            BorderThickness = new Thickness(selected ? 2 : 1),
+            BorderBrush = Palette.Brush("Rs.Stroke"),
+            BorderThickness = new Thickness(1),
             Cursor = System.Windows.Input.Cursors.Hand,
             Child = stack,
         };
         card.MouseLeftButtonUp += (_, _) => HandleTileClick(entry);
-        return card;
+        return new TileVisual(card, badge, badgeText);
+    }
+
+    private void ApplyTileSelection(TileVisual tile, string key)
+    {
+        var idx = selectedOrder.IndexOf(key);
+        var selected = idx >= 0;
+        tile.Card.BorderBrush = selected ? Palette.Brush("Rs.Accent") : Palette.Brush("Rs.Stroke");
+        tile.Card.BorderThickness = new Thickness(selected ? 2 : 1);
+        tile.Card.Padding = new Thickness(selected ? 4 : 5);
+        tile.Badge.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
+        tile.BadgeText.Text = selected ? $"{idx + 1}" : "";
+    }
+
+    private void UpdateSelectionVisuals()
+    {
+        foreach (var (key, tile) in visibleTiles)
+            ApplyTileSelection(tile, key);
+        SyncConfirm();
     }
 
     private void HandleTileClick(Entry entry)
@@ -253,9 +297,16 @@ internal sealed class ClipboardImagePickerDialog : Window
             }
             return;
         }
-        if (selectedOrder.Contains(entry.Id)) selectedOrder.Remove(entry.Id);
-        else if (selectedOrder.Count < maxSelection) selectedOrder.Add(entry.Id);
-        Reload();
+        if (selectedEntries.Remove(entry.Key))
+        {
+            selectedOrder.Remove(entry.Key);
+        }
+        else if (selectedOrder.Count < maxSelection)
+        {
+            selectedOrder.Add(entry.Key);
+            selectedEntries[entry.Key] = entry;
+        }
+        UpdateSelectionVisuals();
     }
 
     private void SyncConfirm()
@@ -267,9 +318,9 @@ internal sealed class ClipboardImagePickerDialog : Window
     private void CommitSelection()
     {
         var result = new List<(string Name, BitmapSource Image)>();
-        foreach (var id in selectedOrder)
+        foreach (var key in selectedOrder)
         {
-            if (entryById.TryGetValue(id, out var entry) && entry.LoadFull() is { } full)
+            if (selectedEntries.TryGetValue(key, out var entry) && entry.LoadFull() is { } full)
                 result.Add((entry.Name, full));
         }
         picked = result;

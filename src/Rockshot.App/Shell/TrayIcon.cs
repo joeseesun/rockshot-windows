@@ -21,22 +21,35 @@ internal enum TrayCommand
 internal sealed class TrayIcon : IDisposable
 {
     private readonly NotifyIcon icon;
+    private readonly System.Drawing.Icon trayIcon;
+    private readonly ContextMenuStrip menu;
     private readonly ToolStripMenuItem pauseItem;
     private Action? balloonClick;
 
     public event Action<TrayCommand>? Command;
 
-    public TrayIcon(Func<RockshotConfig> config)
+    public TrayIcon(Func<RockshotConfig> config, Func<(bool Paused, int? RemainingMinutes)>? pauseState = null)
     {
-        var stream = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/Assets/Rockshot.ico"))!.Stream;
+        using (var stream = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/Assets/Rockshot.ico"))!.Stream)
+        {
+            trayIcon = new System.Drawing.Icon(stream, System.Windows.Forms.SystemInformation.SmallIconSize);
+        }
         icon = new NotifyIcon
         {
-            Icon = new System.Drawing.Icon(stream, System.Windows.Forms.SystemInformation.SmallIconSize),
+            Icon = trayIcon,
             Text = "Rockshot",
             Visible = true,
         };
 
-        var menu = new ContextMenuStrip { ShowImageMargin = false };
+        menu = new ContextMenuStrip { ShowImageMargin = false };
+        if (pauseState is not null)
+        {
+            menu.Opening += (_, _) =>
+            {
+                var (paused, remaining) = pauseState();
+                SetClipboardPaused(paused, remaining);
+            };
+        }
         ToolStripMenuItem Item(string key, TrayCommand cmd, ShortcutAction? shortcut = null)
         {
             var item = new ToolStripMenuItem(L10n.T(key)) { Tag = cmd };
@@ -113,6 +126,10 @@ internal sealed class TrayIcon : IDisposable
     public void Dispose()
     {
         icon.Visible = false;
+        icon.ContextMenuStrip = null;
+        icon.Icon = null;
         icon.Dispose();
+        menu.Dispose();
+        trayIcon.Dispose();
     }
 }

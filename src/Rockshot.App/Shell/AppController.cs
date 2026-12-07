@@ -5,7 +5,6 @@
  *        这里只编排，不画界面、不读写数据库。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
-using System.Diagnostics;
 using System.Windows;
 using Rockshot.App.Annotate;
 using Rockshot.App.Capture;
@@ -23,6 +22,7 @@ using Rockshot.Core.Clips;
 using Rockshot.Core.Config;
 using Rockshot.Core.Input;
 using Rockshot.Core.Ocr;
+using Rockshot.Core.Storage;
 using Rockshot.Core.Translate;
 
 namespace Rockshot.App.Shell;
@@ -70,7 +70,7 @@ internal sealed class AppController : IQuickAccessActions
             services.Library.NotifyFileChanged(path);
             QuickAccess.RefreshFile(path);
         };
-        AnnotateWindow.DefaultDirectory = () => PostCapture.ExportDirectory;
+        AnnotateWindow.DefaultDirectory = () => PostCapture.InitialExportDirectory;
         AnnotateWindow.WatermarkText = () => services.Config.Annotate.WatermarkText is { Length: > 0 } t ? t : "Rockshot";
         AnnotateWindow.WatermarkTextUsed = text =>
         {
@@ -94,7 +94,7 @@ internal sealed class AppController : IQuickAccessActions
 
     public void Start(bool background)
     {
-        tray = new TrayIcon(() => services.Config);
+        tray = new TrayIcon(() => services.Config, () => (services.ClipboardMonitor.Paused, services.ClipboardMonitor.RemainingPauseMinutes));
         tray.Command += cmd => _ = RunAsync(cmd);
         services.ClipboardMonitor.PauseStateChanged += () =>
             tray.SetClipboardPaused(services.ClipboardMonitor.Paused, services.ClipboardMonitor.RemainingPauseMinutes);
@@ -114,7 +114,11 @@ internal sealed class AppController : IQuickAccessActions
             tray.Notify(L10n.T("update.readyTitle"), string.Format(L10n.T("update.readyBody"), version), UpdateService.ApplyAndRestart)));
     }
 
-    public void Stop() => tray?.Dispose();
+    public void Stop()
+    {
+        PinShelfManager.Shared.Shutdown();
+        tray?.Dispose();
+    }
 
     /// <summary>第二个实例启动时的参数。无参数时打开设置。</summary>
     /// <summary>第二实例转来的参数：先按 rockshot:// 路由（含命令行动词），再看旧开关，都不是就打开设置。</summary>
@@ -239,7 +243,7 @@ internal sealed class AppController : IQuickAccessActions
                 SettingsWindow.ShowSingle(services, "about");
                 break;
             case TrayCommand.OpenDataFolder:
-                Process.Start("explorer.exe", services.Paths.DataDir);
+                ShellOpen.OpenFolder(services.Paths.DataDir);
                 break;
             case TrayCommand.Quit:
                 Application.Current.Shutdown();
@@ -355,8 +359,11 @@ internal sealed class AppController : IQuickAccessActions
         }
     }
 
-    private static Action? OpenIfLink(string text) =>
-        ClipClassifier.IsLink(text.Trim()) ? () => Process.Start(new ProcessStartInfo(text.Trim()) { UseShellExecute = true }) : null;
+    private static Action? OpenIfLink(string text)
+    {
+        var trimmed = text.Trim();
+        return ClipClassifier.IsLink(trimmed) ? () => ShellOpen.OpenUrl(trimmed) : null;
+    }
 
     /// <summary>先框选区域，再自动滚动拼长图，最后走与普通截图相同的保存、复制、快速访问流程。</summary>
     private async Task ScrollingCaptureAsync()
@@ -397,13 +404,25 @@ internal sealed class AppController : IQuickAccessActions
 
     private void OpenAnnotateFromClipboardOrFile()
     {
-        if (System.Windows.Clipboard.ContainsImage() && ClipboardReader.Retry(System.Windows.Clipboard.GetImage) is { } image)
+        var image = ClipboardReader.Retry(() => System.Windows.Clipboard.ContainsImage() ? System.Windows.Clipboard.GetImage() : null);
+        if (image is not null)
         {
             AnnotateWindow.Open(image, null);
             return;
         }
+        var initialDir = AppPaths.ResolveInitialDirectory(services.Config.General.ExportLocation);
         var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "Images|*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif" };
-        if (dialog.ShowDialog() == true) AnnotateWindow.OpenFile(dialog.FileName);
+        if (!string.IsNullOrEmpty(initialDir)) dialog.InitialDirectory = initialDir;
+        var owner = Application.Current.Windows.OfType<Window>().FirstOrDefault(w => w.IsActive && w.IsVisible);
+        try
+        {
+            var accepted = owner is not null ? dialog.ShowDialog(owner) : dialog.ShowDialog();
+            if (accepted == true) AnnotateWindow.OpenFile(dialog.FileName);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"OpenAnnotate file dialog failed: {ex.Message}");
+        }
     }
 
     // ============================================================

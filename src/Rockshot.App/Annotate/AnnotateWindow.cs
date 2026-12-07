@@ -21,6 +21,7 @@ using Rockshot.App.Infrastructure;
 using Rockshot.App.Pin;
 using Rockshot.App.Theme;
 using Rockshot.Core.Privacy;
+using Rockshot.Core.Storage;
 
 namespace Rockshot.App.Annotate;
 
@@ -328,7 +329,7 @@ internal sealed class AnnotateWindow : Window
         actions.Children.Add(zoomLabel);
         actions.Children.Add(GlyphButton(Glyphs.ZoomIn, "annotate.zoomIn", () => SetZoom(zoom * 1.25)));
         actions.Children.Add(Divider());
-        actions.Children.Add(TextButton("annotate.pin", () => PinWindow.Open(AnnotateRenderer.Export(canvas.Document))));
+        actions.Children.Add(TextButton("annotate.pin", () => PinWindow.Open(Render())));
         actions.Children.Add(TextButton("annotate.copy", Copy));
         actions.Children.Add(TextButton("annotate.saveAs", () => SaveAs()));
         var done = TextButton("annotate.done", () =>
@@ -609,13 +610,22 @@ internal sealed class AnnotateWindow : Window
 
     public bool SaveAs()
     {
+        var initialDir = AppPaths.ResolveInitialDirectory(FilePath is null ? DefaultDirectory?.Invoke() : System.IO.Path.GetDirectoryName(FilePath));
         var dialog = new SaveFileDialog
         {
             Filter = "PNG|*.png|JPEG|*.jpg;*.jpeg|WebP|*.webp",
             FileName = FilePath is null ? $"Rockshot_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.png" : System.IO.Path.GetFileName(FilePath),
-            InitialDirectory = FilePath is null ? DefaultDirectory?.Invoke() : System.IO.Path.GetDirectoryName(FilePath),
         };
-        if (dialog.ShowDialog(this) != true) return false;
+        if (!string.IsNullOrEmpty(initialDir)) dialog.InitialDirectory = initialDir;
+        try
+        {
+            if (dialog.ShowDialog(this) != true) return false;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Annotate SaveFileDialog failed: {ex.Message}");
+            return false;
+        }
         if (!WriteTo(dialog.FileName)) return false;
         FilePath = dialog.FileName;
         Title = $"{System.IO.Path.GetFileName(FilePath)} — Rockshot";

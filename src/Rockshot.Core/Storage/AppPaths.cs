@@ -37,11 +37,77 @@ public sealed class AppPaths
     /// <summary>未保存到导出目录的截图。保留策略清理这里的文件。</summary>
     public string TempCapturesDir => Ensure(Path.Combine(DataDir, "Captures"));
 
-    /// <summary>把 ~ 展开为用户主目录。两端配置文件都这样写导出目录。</summary>
-    public static string ExpandHome(string path) =>
-        path == "~" ? HomeDir
-        : path.StartsWith("~/") || path.StartsWith("~\\") ? Path.Combine(HomeDir, path[2..])
-        : path;
+    /// <summary>默认截图导出位置（与 macOS 约定保持一致）。</summary>
+    public const string DefaultExportLocation = "~/Pictures/Rockshot";
+
+    /// <summary>清洗配置中的导出目录文本（去首尾空白与引号，空串回退默认值）。</summary>
+    public static string NormalizeExportLocation(string? path)
+    {
+        var trimmed = (path ?? "").Trim().Trim('"').Trim();
+        if (trimmed.Length == 0) return DefaultExportLocation;
+        if (trimmed == "~" || trimmed.StartsWith("~/") || trimmed.StartsWith("~\\"))
+        {
+            var suffix = trimmed.Length <= 2 ? "" : trimmed[2..].Replace('\\', '/').Trim('/');
+            return suffix.Length == 0 ? "~" : "~/" + suffix;
+        }
+        var normalized = trimmed
+            .Replace('/', Path.DirectorySeparatorChar)
+            .Replace('\\', Path.DirectorySeparatorChar);
+        var root = Path.GetPathRoot(normalized);
+        if (!string.IsNullOrEmpty(root) && normalized.Length > root.Length)
+            normalized = normalized.TrimEnd(Path.DirectorySeparatorChar);
+        return normalized;
+    }
+
+    /// <summary>把 ~ 展开为用户主目录并规范为当前系统分隔符，避免混合斜杠导致 Windows 文件夹对话框失败。</summary>
+    public static string ExpandHome(string path)
+    {
+        var trimmed = (path ?? "").Trim().Trim('"').Trim();
+        if (trimmed.Length == 0) trimmed = DefaultExportLocation;
+        if (trimmed == "~") return HomeDir;
+        if (trimmed.StartsWith("~/") || trimmed.StartsWith("~\\"))
+        {
+            var sub = trimmed[2..]
+                .Replace('/', Path.DirectorySeparatorChar)
+                .Replace('\\', Path.DirectorySeparatorChar)
+                .TrimStart(Path.DirectorySeparatorChar);
+            return sub.Length == 0 ? HomeDir : Path.Combine(HomeDir, sub);
+        }
+        return trimmed
+            .Replace('/', Path.DirectorySeparatorChar)
+            .Replace('\\', Path.DirectorySeparatorChar);
+    }
+
+    /// <summary>
+    /// 为 OpenFolderDialog 解析安全可用的 InitialDirectory：
+    /// 先展开 ~ 并统一分隔符，若目标目录尚未创建则向上回退到最近的已存在父目录，
+    /// 彻底避免 IFileOpenDialog 因目录不存在或含正斜杠抛 COMException。
+    /// </summary>
+    public static string ResolveInitialDirectory(string? configuredPath)
+    {
+        var expanded = ExpandHome(NormalizeExportLocation(configuredPath));
+        try
+        {
+            var current = Path.GetFullPath(expanded);
+            while (!string.IsNullOrEmpty(current))
+            {
+                if (Directory.Exists(current)) return current;
+                var parent = Path.GetDirectoryName(current);
+                if (string.IsNullOrEmpty(parent) || string.Equals(parent, current, StringComparison.OrdinalIgnoreCase))
+                    break;
+                current = parent;
+            }
+        }
+        catch (Exception)
+        {
+            // 非法字符或不可解析路径时回退到系统图片目录或用户主目录。
+        }
+
+        var pictures = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
+        if (!string.IsNullOrEmpty(pictures) && Directory.Exists(pictures)) return pictures;
+        if (!string.IsNullOrEmpty(HomeDir) && Directory.Exists(HomeDir)) return HomeDir;
+        return "";
+    }
 
     public static string Ensure(string dir)
     {

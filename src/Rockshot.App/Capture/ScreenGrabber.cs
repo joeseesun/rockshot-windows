@@ -38,9 +38,20 @@ internal static class Monitors
     public static MonitorInfo AtCursor()
     {
         Native.GetCursorPos(out var pt);
-        var all = All();
-        return all.FirstOrDefault(m => Contains(m.Bounds, pt.X, pt.Y)) ?? all.First(m => m.IsPrimary);
+        return AtPoint(pt.X, pt.Y);
     }
+
+    public static MonitorInfo AtPoint(int x, int y)
+    {
+        var all = All();
+        return all.FirstOrDefault(m => Contains(m.Bounds, x, y)) ?? all.FirstOrDefault(m => m.IsPrimary) ?? all[0];
+    }
+
+    public static MonitorInfo ForRect(Int32Rect rect) =>
+        AtPoint(rect.X + rect.Width / 2, rect.Y + rect.Height / 2);
+
+    public static double DpiScale(MonitorInfo monitor, double fallback = 1.0) =>
+        Native.MonitorDpiScale(monitor.Handle, fallback).ScaleX;
 
     public static Int32Rect VirtualBounds(IEnumerable<MonitorInfo> monitors)
     {

@@ -1,7 +1,8 @@
 /**
- * [INPUT]: 无依赖，纯数值
+ * [INPUT]: 无依赖，纯数值与临时文件清理规则
  * [OUTPUT]: PinRect、PinOpacity（范围、步长、取整）、PinGhostSession（穿透临摹的进出账本）、PinGhostMetrics（解锁热区）、
- *           PinLoupe（最近邻与像素网格阈值）、PinScrollZoom（滚轮对数步进）、PinEdge 与 PinEdgeLayout（贴边折叠几何）、
+ *           PinLoupe（最近邻与像素网格阈值）、PinScrollZoom（滚轮对数步进）、PinZoomLayout（等比最小尺寸与工作区夹紧）、
+ *           PinEdge 与 PinEdgeLayout（贴边折叠几何）、PinShelfLayout（暂存架几何与锚点夹紧）、PinShelfSelection、PinShelfTempCleanup、
  *           PinKey 与 PinKeys（单键命令）、PinHud（浮层提示与时长）
  * [POS]: 超级钉图的纯规则层，照抄 macOS QuickAccessSuperPinModels 的数值。App/Pin 下的窗口、折叠条、浮层都从这里取数值与判定。
  *        坐标换成 Windows 惯例：原点左上、Y 向下，单位是 WPF 的设备无关像素。mac 的「顶边」对应可见区的 Top。
@@ -100,7 +101,7 @@ public static class PinScrollZoom
     public const double WheelStepRatio = 1.12;
     /// <summary>单次滚轮事件最多计入的格数，加速滚轮不会一下跳到边界。</summary>
     public const double MaximumNotches = 3;
-    public const double MinZoom = 0.1;
+    public const double MinZoom = 0.05;
     public const double MaxZoom = 16;
 
     /// <summary>WPF 的 Delta（一格 120，正为向上）→ 新倍率。</summary>
@@ -109,6 +110,59 @@ public static class PinScrollZoom
         if (wheelDelta == 0) return zoom;
         var notches = Math.Clamp(wheelDelta / 120.0, -MaximumNotches, MaximumNotches);
         return Math.Clamp(zoom * Math.Pow(WheelStepRatio, notches), MinZoom, MaxZoom);
+    }
+}
+
+/// <summary>钉图缩放尺寸与工作区夹紧规则：缩小时按原图长宽比守住最小可见尺寸，缩放后不推出工作区。</summary>
+public static class PinZoomLayout
+{
+    public const double MinContentWidth = 48;
+    public const double MinContentHeight = 32;
+    public const double MaxWorkAreaFraction = 0.9;
+
+    /// <summary>按原图长宽比计算有效缩放倍率：不低于 PinScrollZoom.MinZoom，且不把窄/矮图缩成失真条。</summary>
+    public static double ClampZoom(double requestedZoom, double baseWidth, double baseHeight, PinRect workArea)
+    {
+        if (!double.IsFinite(requestedZoom) || baseWidth <= 0 || baseHeight <= 0)
+            return PinScrollZoom.MinZoom;
+
+        var maxW = Math.Max(MinContentWidth, workArea.Width * MaxWorkAreaFraction);
+        var maxH = Math.Max(MinContentHeight, workArea.Height * MaxWorkAreaFraction);
+        var fitMax = Math.Min(maxW / baseWidth, maxH / baseHeight);
+        var minForBounds = Math.Min(1.0, Math.Max(MinContentWidth / baseWidth, MinContentHeight / baseHeight));
+        var effectiveMin = Math.Max(PinScrollZoom.MinZoom, Math.Min(minForBounds, fitMax));
+        return Math.Clamp(requestedZoom, effectiveMin, PinScrollZoom.MaxZoom);
+    }
+
+    /// <summary>计算包含阴影边距 inset 的窗口总尺寸：不大于工作区 90%，缩小时保持图像长宽比。</summary>
+    public static (double Width, double Height) WindowSize(
+        double baseWidth,
+        double baseHeight,
+        double zoom,
+        PinRect workArea,
+        double inset)
+    {
+        var maxW = Math.Max(MinContentWidth, workArea.Width * MaxWorkAreaFraction);
+        var maxH = Math.Max(MinContentHeight, workArea.Height * MaxWorkAreaFraction);
+        var contentW = Math.Clamp(baseWidth * zoom, Math.Min(MinContentWidth, maxW), maxW);
+        var contentH = Math.Clamp(baseHeight * zoom, Math.Min(MinContentHeight, maxH), maxH);
+        return (contentW + 2 * inset, contentH + 2 * inset);
+    }
+
+    /// <summary>把缩放后的窗口左上角夹回工作区内（允许透明阴影边距 inset 贴边，图像主体完全可见）。</summary>
+    public static (double Left, double Top) ClampOrigin(
+        double left,
+        double top,
+        double width,
+        double height,
+        PinRect workArea,
+        double inset)
+    {
+        var minLeft = workArea.X - inset;
+        var maxLeft = Math.Max(minLeft, workArea.Right - width + inset);
+        var minTop = workArea.Y - inset;
+        var maxTop = Math.Max(minTop, workArea.Bottom - height + inset);
+        return (Math.Clamp(left, minLeft, maxLeft), Math.Clamp(top, minTop, maxTop));
     }
 }
 
@@ -292,6 +346,20 @@ public static class PinShelfLayout
         return new PinRect(Math.Round(screen.Right - width), Math.Round(minY), Math.Round(width), Math.Round(height));
     }
 
+    /// <summary>屏幕或工作区变化时，将暂存架垂直锚点夹紧到目标工作区范围内。</summary>
+    public static double ClampAnchorY(double? currentAnchorY, double? preferredAnchorY, PinRect previousWorkArea, PinRect nextWorkArea)
+    {
+        var changed = previousWorkArea != nextWorkArea;
+        var candidate = currentAnchorY is null
+            ? (preferredAnchorY ?? nextWorkArea.CenterY)
+            : changed
+                ? (preferredAnchorY ?? currentAnchorY.Value)
+                : currentAnchorY.Value;
+        var minY = nextWorkArea.Y + ScreenVerticalMargin;
+        var maxY = Math.Max(minY, nextWorkArea.Bottom - ScreenVerticalMargin);
+        return Math.Clamp(candidate, minY, maxY);
+    }
+
     /// <summary>拖动钉图结束时判断是否磁吸收纳进右侧暂存架；右侧紧挨副屏时不误触发。</summary>
     public static bool ShouldSnapToRightShelf(PinRect frame, PinRect screen, PinRect visible, IReadOnlyList<PinRect>? otherScreens = null)
     {
@@ -299,6 +367,42 @@ public static class PinShelfLayout
         var others = otherScreens ?? [];
         var hasRightNeighbor = others.Any(o => Math.Abs(o.X - screen.Right) <= 1 && o.Bottom > frame.Y && o.Y < frame.Bottom);
         return !hasRightNeighbor && frame.Right >= screen.Right - RightSnapTolerance;
+    }
+}
+
+/// <summary>清理暂存架拖出时留在临时目录的过期 PNG；正在被外部应用占用的文件静默跳过。</summary>
+public static class PinShelfTempCleanup
+{
+    public static readonly TimeSpan StaleAge = TimeSpan.FromMinutes(10);
+
+    public static int Prune(string directory, DateTime utcNow, TimeSpan maxAge)
+    {
+        if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory)) return 0;
+        var cutoff = maxAge <= TimeSpan.Zero ? DateTime.MaxValue : utcNow - maxAge;
+        var deleted = 0;
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(directory, "*.png"))
+            {
+                try
+                {
+                    if (maxAge <= TimeSpan.Zero || File.GetLastWriteTimeUtc(file) < cutoff)
+                    {
+                        File.Delete(file);
+                        deleted++;
+                    }
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    // 目标应用仍在读取拖拽文件时跳过
+                }
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return deleted;
+        }
+        return deleted;
     }
 }
 

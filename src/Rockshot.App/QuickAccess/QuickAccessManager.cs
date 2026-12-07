@@ -31,6 +31,7 @@ internal sealed class QuickAccessManager
     private readonly IQuickAccessActions actions;
     private readonly Window window;
     private readonly StackPanel stack = new();
+    private MonitorInfo? activeMonitor;
     private bool chromeHidden;
 
     public IReadOnlyList<QuickAccessCard> Cards => stack.Children.OfType<QuickAccessCard>().ToList();
@@ -58,6 +59,9 @@ internal sealed class QuickAccessManager
 
     public void Add(SavedCapture capture)
     {
+        activeMonitor = capture.Capture.ScreenRect is { Width: > 0, Height: > 0 } sr
+            ? Monitors.ForRect(sr)
+            : Monitors.AtCursor();
         var card = new QuickAccessCard(capture, config().QuickAccess, actions);
         card.Dismissed += () =>
         {
@@ -67,10 +71,11 @@ internal sealed class QuickAccessManager
         var bottom = config().QuickAccess.Position is QuickAccessPosition.BottomLeading or QuickAccessPosition.BottomTrailing;
         // 新卡片贴着角落：底部位置时放在栈底，顶部位置时放在栈顶
         if (bottom) stack.Children.Add(card); else stack.Children.Insert(0, card);
-        // 最多 5 张，挤掉最旧的
+        // 最多 5 张，挤掉最旧的并停掉其倒计时
         while (stack.Children.Count > 5)
         {
             var oldest = bottom ? stack.Children[0] : stack.Children[^1];
+            if (oldest is QuickAccessCard evicted) evicted.StopCountdown();
             stack.Children.Remove(oldest);
         }
         if (!chromeHidden && !window.IsVisible) window.Show();
@@ -93,11 +98,29 @@ internal sealed class QuickAccessManager
 
     private void Place()
     {
-        var area = SystemParameters.WorkArea;
+        var monitor = activeMonitor ?? Monitors.AtCursor();
+        var (scaleX, scaleY) = Native.MonitorDpiScale(monitor.Handle, VisualTreeHelper.GetDpi(window).DpiScaleX);
+        var area = new Rect(
+            monitor.WorkArea.X / scaleX,
+            monitor.WorkArea.Y / scaleY,
+            monitor.WorkArea.Width / scaleX,
+            monitor.WorkArea.Height / scaleY);
         var pos = config().QuickAccess.Position;
         var w = window.ActualWidth;
         var h = window.ActualHeight;
-        window.Left = pos is QuickAccessPosition.TopLeading or QuickAccessPosition.BottomLeading ? area.Left + Margin : area.Right - w - Margin;
-        window.Top = pos is QuickAccessPosition.TopLeading or QuickAccessPosition.TopTrailing ? area.Top + Margin : area.Bottom - h - Margin;
+        var left = pos is QuickAccessPosition.TopLeading or QuickAccessPosition.BottomLeading ? area.Left + Margin : area.Right - w - Margin;
+        var top = pos is QuickAccessPosition.TopLeading or QuickAccessPosition.TopTrailing ? area.Top + Margin : area.Bottom - h - Margin;
+        var handle = new WindowInteropHelper(window).Handle;
+        if (handle != IntPtr.Zero && w > 0 && h > 0)
+        {
+            Native.SetWindowPos(handle, IntPtr.Zero,
+                (int)Math.Round(left * scaleX),
+                (int)Math.Round(top * scaleY),
+                Math.Max(1, (int)Math.Round(w * scaleX)),
+                Math.Max(1, (int)Math.Round(h * scaleY)),
+                Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
+        }
+        window.Left = left;
+        window.Top = top;
     }
 }

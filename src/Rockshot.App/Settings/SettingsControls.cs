@@ -5,6 +5,8 @@
  *        所有页面都用这些构造器，保证一致的间距与字号。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
+using System.Diagnostics;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -127,17 +129,110 @@ internal static class SettingsControls
 
     public static Grid Folder(string title, string value, Action<string> onChange)
     {
-        var label = new TextBlock { Text = AppPaths.ExpandHome(value), FontSize = 12, Foreground = Palette.Brush("Rs.TextMuted"), TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 3, 0, 0) };
-        var button = new Button { Content = L10n.T("settings.choose"), Padding = new Thickness(14, 5, 14, 5) };
-        button.Click += (_, _) =>
+        var current = AppPaths.NormalizeExportLocation(value);
+        var pathBox = new TextBox
         {
-            var dialog = new OpenFolderDialog { InitialDirectory = AppPaths.ExpandHome(value) };
-            if (dialog.ShowDialog() != true) return;
-            value = dialog.FolderName;
-            label.Text = value;
-            onChange(value);
+            Text = AppPaths.ExpandHome(current),
+            FontSize = 12,
+            Margin = new Thickness(0, 6, 0, 0),
         };
-        return Row(title, null, button, label);
+        void CommitTyped()
+        {
+            var normalized = AppPaths.NormalizeExportLocation(pathBox.Text);
+            var expanded = AppPaths.ExpandHome(normalized);
+            try
+            {
+                AppPaths.Ensure(expanded);
+            }
+            catch (Exception e)
+            {
+                Log.Warn($"Invalid folder path '{pathBox.Text}': {e.Message}");
+                pathBox.Text = AppPaths.ExpandHome(current);
+                return;
+            }
+            if (!string.Equals(normalized, current, StringComparison.Ordinal))
+            {
+                current = normalized;
+                onChange(current);
+            }
+            pathBox.Text = expanded;
+        }
+        pathBox.LostKeyboardFocus += (_, _) => CommitTyped();
+        pathBox.KeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Enter) return;
+            CommitTyped();
+            Keyboard.ClearFocus();
+        };
+
+        var openButton = new Button
+        {
+            Content = L10n.T("settings.open"),
+            Padding = new Thickness(12, 5, 12, 5),
+            Margin = new Thickness(0, 0, 8, 0),
+        };
+        openButton.Click += (_, _) =>
+        {
+            try
+            {
+                var dir = AppPaths.Ensure(AppPaths.ExpandHome(current));
+                Process.Start(new ProcessStartInfo(dir) { UseShellExecute = true });
+            }
+            catch (Exception e)
+            {
+                Log.Warn($"Open export folder failed: {e.Message}");
+            }
+        };
+
+        var chooseButton = new Button
+        {
+            Content = L10n.T("settings.choose"),
+            Padding = new Thickness(14, 5, 14, 5),
+        };
+        chooseButton.Click += (_, _) =>
+        {
+            var owner = Window.GetWindow(chooseButton);
+            var picked = ShowFolderPicker(owner, title, current);
+            if (picked is null) return;
+            var normalized = AppPaths.NormalizeExportLocation(picked);
+            current = normalized;
+            pathBox.Text = AppPaths.ExpandHome(current);
+            onChange(current);
+        };
+
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        actions.Children.Add(openButton);
+        actions.Children.Add(chooseButton);
+        return Row(title, null, actions, pathBox);
+    }
+
+    internal static string? ShowFolderPicker(Window? owner, string title, string? currentPath)
+    {
+        var initialDir = AppPaths.ResolveInitialDirectory(currentPath);
+        try
+        {
+            var dialog = new OpenFolderDialog { Title = title };
+            if (!string.IsNullOrEmpty(initialDir)) dialog.InitialDirectory = initialDir;
+            var accepted = owner is not null ? dialog.ShowDialog(owner) : dialog.ShowDialog();
+            return accepted == true ? dialog.FolderName : null;
+        }
+        catch (Exception e)
+        {
+            Log.Warn($"OpenFolderDialog with InitialDirectory='{initialDir}' failed: {e.Message}");
+        }
+
+        // 若系统 Shell 对特定 InitialDirectory 报错，去掉初始目录兜底再弹一次，确保始终可选文件夹。
+        try
+        {
+            var fallback = new OpenFolderDialog { Title = title };
+            var accepted = owner is not null ? fallback.ShowDialog(owner) : fallback.ShowDialog();
+            return accepted == true ? fallback.FolderName : null;
+        }
+        catch (Exception e)
+        {
+            Log.Error("OpenFolderDialog fallback failed", e);
+            return null;
+        }
     }
 
     public static Grid Action(string title, string? hint, string buttonText, Action onClick, FrameworkElement? below = null)
@@ -159,14 +254,20 @@ internal static class SettingsControls
             TextAlignment = TextAlignment.Center,
             Cursor = Cursors.Hand,
         };
+        var capturing = false;
         box.GotKeyboardFocus += (_, _) =>
         {
+            capturing = true;
             hotkeys.Suspend();
             box.Text = L10n.T("settings.pressKeys");
         };
         box.LostKeyboardFocus += (_, _) =>
         {
-            hotkeys.Resume();
+            if (capturing)
+            {
+                capturing = false;
+                hotkeys.Resume();
+            }
             box.Text = value.Length == 0 ? L10n.T("settings.unbound") : value;
         };
         box.PreviewKeyDown += (_, e) =>
@@ -175,6 +276,7 @@ internal static class SettingsControls
             var key = e.Key == Key.System ? e.SystemKey : e.Key;
             if (key is Key.Back or Key.Delete && Keyboard.Modifiers == ModifierKeys.None)
             {
+                capturing = false;
                 value = "";
                 onChange(value);
                 Keyboard.ClearFocus();
@@ -194,6 +296,7 @@ internal static class SettingsControls
             if (Keyboard.Modifiers.HasFlag(ModifierKeys.Windows)) mods |= HotkeyModifiers.Win;
             var gesture = HotkeyGesture.Parse(new HotkeyGesture(mods, name).ToString());
             if (gesture is null) return;
+            capturing = false;
             value = gesture.ToString();
             onChange(value);
             Keyboard.ClearFocus();

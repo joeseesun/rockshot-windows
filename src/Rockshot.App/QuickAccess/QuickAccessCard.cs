@@ -31,6 +31,7 @@ internal sealed class QuickAccessCard : Border
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(50) };
     private double remaining;
     private Point? dragOrigin;
+    private bool dismissed;
 
     public SavedCapture Capture { get; private set; }
     public event Action? Dismissed;
@@ -128,12 +129,16 @@ internal sealed class QuickAccessCard : Border
             var path = actions.Save(Capture);
             Capture = Capture with { Path = path, IsTemporary = false };
         }
-        System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{Capture.Path}\"");
+        ShellOpen.RevealFile(Capture.Path);
         Dismiss();
     }
 
+    public void StopCountdown() => timer.Stop();
+
     public void Dismiss()
     {
+        if (dismissed) return;
+        dismissed = true;
         timer.Stop();
         var fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(140));
         fade.Completed += (_, _) => Dismissed?.Invoke();

@@ -5,6 +5,7 @@
  *        马赛克按块取平均色，结果与缩放方式无关；聚光灯把所有聚光区从一层暗幕里挖掉。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
+using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -30,7 +31,7 @@ internal sealed record BackgroundStyle(bool Enabled, int Preset, int Padding, do
 
 internal static class AnnotateRenderer
 {
-    private static readonly Dictionary<(BitmapSource, Rect), BitmapSource> PixelateCache = new();
+    private static readonly ConditionalWeakTable<BitmapSource, Dictionary<Rect, BitmapSource>> PixelateCache = new();
 
     /// <summary>
     /// 画整份文档。原点是导出图左上角；底图像素 (x, y) 落在 (x - crop.X + pad, y - crop.Y + pad)。
@@ -209,15 +210,16 @@ internal static class AnnotateRenderer
     {
         var r = Rect.Intersect(b.Rect, new Rect(0, 0, source.PixelWidth, source.PixelHeight));
         if (r.IsEmpty || r.Width < 2 || r.Height < 2) return;
-        var key = (source, new Rect(Math.Floor(r.X), Math.Floor(r.Y), Math.Floor(r.Width), Math.Floor(r.Height)));
-        if (!PixelateCache.TryGetValue(key, out var pixelated))
+        var key = new Rect(Math.Floor(r.X), Math.Floor(r.Y), Math.Floor(r.Width), Math.Floor(r.Height));
+        var cache = PixelateCache.GetOrCreateValue(source);
+        if (!cache.TryGetValue(key, out var pixelated))
         {
-            pixelated = Pixelate(source, new Int32Rect((int)key.Item2.X, (int)key.Item2.Y, (int)key.Item2.Width, (int)key.Item2.Height),
+            pixelated = Pixelate(source, new Int32Rect((int)key.X, (int)key.Y, (int)key.Width, (int)key.Height),
                 BlockSize(r));
-            if (PixelateCache.Count > 64) PixelateCache.Clear();
-            PixelateCache[key] = pixelated;
+            if (cache.Count > 64) cache.Clear();
+            cache[key] = pixelated;
         }
-        dc.DrawImage(pixelated, key.Item2);
+        dc.DrawImage(pixelated, key);
     }
 
     /// <summary>

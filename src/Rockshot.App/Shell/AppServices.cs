@@ -51,6 +51,7 @@ internal sealed class AppServices : IDisposable
 
     public void SaveConfig()
     {
+        L10n.SetLanguage(Config.General.Language);
         try
         {
             ConfigStore.Save(Config);

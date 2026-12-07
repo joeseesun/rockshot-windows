@@ -23,6 +23,7 @@ using Rockshot.App.Infrastructure;
 using Rockshot.App.Ocr;
 using Rockshot.Core.Config;
 using Rockshot.Core.Pin;
+using Rockshot.Core.Storage;
 
 namespace Rockshot.App.Pin;
 
@@ -80,7 +81,7 @@ internal sealed class PinWindow : Window
         ResizeMode = ResizeMode.NoResize;
         Title = "Rockshot Pin";
 
-        img = new Image { Source = image, Stretch = Stretch.Fill };
+        img = new Image { Source = this.image, Stretch = Stretch.Fill };
         RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
         viewport.Children.Add(img);
         unlock = new PinUnlockPill(() => Perform(PinKey.ToggleGhost));
@@ -153,39 +154,61 @@ internal sealed class PinWindow : Window
 
     private void PlaceInitially()
     {
-        var dpi = VisualTreeHelper.GetDpi(this);
-        baseWidth = image.PixelWidth / dpi.DpiScaleX;
-        baseHeight = image.PixelHeight / dpi.DpiScaleY;
-        var area = WorkArea();
+        var monitor = screenRect is { } sr ? Monitors.ForRect(sr) : Monitors.AtCursor();
+        var (scaleX, scaleY) = Native.MonitorDpiScale(monitor.Handle, Scale);
+        baseWidth = image.PixelWidth / scaleX;
+        baseHeight = image.PixelHeight / scaleY;
+        var area = Dips(monitor.WorkArea, monitor);
         // 太大的图先缩到工作区的 80%
         zoom = Math.Min(1, Math.Min(area.Width * 0.8 / baseWidth, area.Height * 0.8 / baseHeight));
-        ApplySize();
+        var (w, h) = PinZoomLayout.WindowSize(baseWidth, baseHeight, zoom, area, Inset);
+        double targetLeft, targetTop;
         if (screenRect is { } r && zoom >= 1)
         {
-            Left = r.X / dpi.DpiScaleX - Inset;
-            Top = r.Y / dpi.DpiScaleY - Inset;
+            targetLeft = r.X / scaleX - Inset;
+            targetTop = r.Y / scaleY - Inset;
         }
         else
         {
-            Left = area.X + (area.Width - Width) / 2;
-            Top = area.Y + (area.Height - Height) / 2;
+            targetLeft = area.X + (area.Width - w) / 2;
+            targetTop = area.Y + (area.Height - h) / 2;
         }
+        if (hwnd != IntPtr.Zero)
+        {
+            Native.SetWindowPos(hwnd, IntPtr.Zero,
+                (int)Math.Round(targetLeft * scaleX),
+                (int)Math.Round(targetTop * scaleY),
+                Math.Max(1, (int)Math.Round(w * scaleX)),
+                Math.Max(1, (int)Math.Round(h * scaleY)),
+                Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
+        }
+        Width = w;
+        Height = h;
+        Left = targetLeft;
+        Top = targetTop;
+        Layout();
     }
 
     /// <summary>窗口所在显示器（没有句柄时取光标所在）的可见区，设备无关像素。</summary>
-    private PinRect WorkArea() => Dips(MonitorHere().WorkArea);
+    private PinRect WorkArea()
+    {
+        var monitor = MonitorHere();
+        return Dips(monitor.WorkArea, monitor);
+    }
 
     private MonitorInfo MonitorHere()
     {
         if (hwnd == IntPtr.Zero || !IsVisible) return Monitors.AtCursor();
+        if (Native.GetWindowRect(hwnd, out var rect))
+            return Monitors.AtPoint(rect.Left + rect.Width / 2, rect.Top + rect.Height / 2);
         var s = Scale;
         int cx = (int)((Left + Width / 2) * s), cy = (int)((Top + Height / 2) * s);
-        return Monitors.All().FirstOrDefault(m => Monitors.Contains(m.Bounds, cx, cy)) ?? Monitors.AtCursor();
+        return Monitors.AtPoint(cx, cy);
     }
 
-    private PinRect Dips(Int32Rect r)
+    private PinRect Dips(Int32Rect r, MonitorInfo? monitor = null)
     {
-        var s = Scale;
+        var s = monitor is not null ? Monitors.DpiScale(monitor, Scale) : Scale;
         return new PinRect(r.X / s, r.Y / s, r.Width / s, r.Height / s);
     }
 
@@ -193,10 +216,13 @@ internal sealed class PinWindow : Window
     private void ApplySize()
     {
         var area = WorkArea();
-        var w = Math.Max(48, Math.Min(baseWidth * zoom, area.Width * 0.9));
-        var h = Math.Max(32, Math.Min(baseHeight * zoom, area.Height * 0.9));
-        Width = w + 2 * Inset;
-        Height = h + 2 * Inset;
+        zoom = PinZoomLayout.ClampZoom(zoom, baseWidth, baseHeight, area);
+        var (w, h) = PinZoomLayout.WindowSize(baseWidth, baseHeight, zoom, area, Inset);
+        var (clampedLeft, clampedTop) = PinZoomLayout.ClampOrigin(Left, Top, w, h, area, Inset);
+        Width = w;
+        Height = h;
+        Left = clampedLeft;
+        Top = clampedTop;
         Layout();
     }
 
@@ -233,17 +259,22 @@ internal sealed class PinWindow : Window
     /// <summary>以视口内 anchor 点为锚缩放：锚点下的图像像素缩放后仍在光标下。</summary>
     public void ZoomAt(double next, Point? anchor = null)
     {
-        if (baseWidth <= 0 || next == zoom) return;
+        if (baseWidth <= 0 || baseHeight <= 0) return;
+        var area = WorkArea();
+        var clamped = PinZoomLayout.ClampZoom(next, baseWidth, baseHeight, area);
+        if (Math.Abs(clamped - zoom) < 1e-9) return;
         var view = ViewportSize;
         var a = anchor ?? new Point(view.Width / 2, view.Height / 2);
         var u = new Point((a.X - offset.X) / zoom, (a.Y - offset.Y) / zoom);
         var screenAnchor = new Point(Left + Inset + 1 + a.X, Top + Inset + 1 + a.Y);
         double oldW = Width, oldH = Height;
-        zoom = next;
-        Width = Math.Max(48, Math.Min(baseWidth * zoom, WorkArea().Width * 0.9)) + 2 * Inset;
-        Height = Math.Max(32, Math.Min(baseHeight * zoom, WorkArea().Height * 0.9)) + 2 * Inset;
-        Left -= (Width - oldW) / 2;
-        Top -= (Height - oldH) / 2;
+        zoom = clamped;
+        var (newW, newH) = PinZoomLayout.WindowSize(baseWidth, baseHeight, zoom, area, Inset);
+        var (newLeft, newTop) = PinZoomLayout.ClampOrigin(Left - (newW - oldW) / 2, Top - (newH - oldH) / 2, newW, newH, area, Inset);
+        Width = newW;
+        Height = newH;
+        Left = newLeft;
+        Top = newTop;
         var local = new Point(screenAnchor.X - Left - Inset - 1, screenAnchor.Y - Top - Inset - 1);
         offset = new Point(local.X - u.X * zoom, local.Y - u.Y * zoom);
         Layout();
@@ -256,13 +287,78 @@ internal sealed class PinWindow : Window
 
     private void OnKey(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape) { Close(); return; }
-        if (e.Key == Key.C && Keyboard.Modifiers == ModifierKeys.Control) { ClipboardWriter.WriteImage(image, null, ingest: true); return; }
+        if (e.Key == Key.Escape) { Close(); e.Handled = true; return; }
         var mods = Keyboard.Modifiers;
+        if (mods == ModifierKeys.Control)
+        {
+            switch (e.Key)
+            {
+                case Key.C:
+                    ClipboardWriter.WriteImage(image, null, ingest: true);
+                    e.Handled = true;
+                    return;
+                case Key.S:
+                    SaveImage();
+                    e.Handled = true;
+                    return;
+                case Key.OemPlus or Key.Add:
+                    ZoomAt(PinScrollZoom.Apply(zoom, 120));
+                    e.Handled = true;
+                    return;
+                case Key.OemMinus or Key.Subtract:
+                    ZoomAt(PinScrollZoom.Apply(zoom, -120));
+                    e.Handled = true;
+                    return;
+                case Key.D0 or Key.NumPad0:
+                    ZoomAt(1);
+                    e.Handled = true;
+                    return;
+            }
+        }
+        if (mods is ModifierKeys.None or ModifierKeys.Shift && e.Key is Key.OemPlus or Key.Add)
+        {
+            ZoomAt(PinScrollZoom.Apply(zoom, 120));
+            e.Handled = true;
+            return;
+        }
+        if (mods == ModifierKeys.None)
+        {
+            switch (e.Key)
+            {
+                case Key.OemMinus or Key.Subtract:
+                    ZoomAt(PinScrollZoom.Apply(zoom, -120));
+                    e.Handled = true;
+                    return;
+                case Key.D0 or Key.NumPad0:
+                    ZoomAt(1);
+                    e.Handled = true;
+                    return;
+            }
+        }
         if (PinKeys.Resolve(e.Key.ToString(), mods.HasFlag(ModifierKeys.Control), mods.HasFlag(ModifierKeys.Alt)) is { } key)
         {
             Perform(key);
             e.Handled = true;
+        }
+    }
+
+    private void SaveImage()
+    {
+        var initialDir = AppPaths.ResolveInitialDirectory(AnnotateWindow.DefaultDirectory?.Invoke());
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            Filter = "PNG|*.png|JPEG|*.jpg;*.jpeg|WebP|*.webp",
+            FileName = $"Rockshot_Pin_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.png",
+        };
+        if (!string.IsNullOrEmpty(initialDir)) dialog.InitialDirectory = initialDir;
+        try
+        {
+            if (dialog.ShowDialog(this) != true) return;
+            File.WriteAllBytes(dialog.FileName, ImageCodec.Encode(image, ImageCodec.FormatFor(dialog.FileName)));
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Pin save failed: {ex.Message}");
         }
     }
 
@@ -289,9 +385,9 @@ internal sealed class PinWindow : Window
         }
         image = isBeautified ? RenderBeautified(cleanImage) : cleanImage;
         img.Source = image;
-        var dpi = VisualTreeHelper.GetDpi(this);
-        baseWidth = image.PixelWidth / dpi.DpiScaleX;
-        baseHeight = image.PixelHeight / dpi.DpiScaleY;
+        var (scaleX, scaleY) = Native.MonitorDpiScale(MonitorHere().Handle, Scale);
+        baseWidth = image.PixelWidth / scaleX;
+        baseHeight = image.PixelHeight / scaleY;
         ApplySize();
         hud.Show(new PinHud(PinHudKind.Beautify, Flag: isBeautified));
     }
@@ -351,6 +447,7 @@ internal sealed class PinWindow : Window
     /// <summary>穿透时窗口收不到鼠标，所以轮询指针：在右上角热区里或按住 Alt 时临时不穿透，药丸才点得到。</summary>
     private void UpdateGhostHitTest()
     {
+        if (!IsVisible || PresentationSource.FromVisual(this) is null) return;
         if (!ghost.IsActive || hwnd == IntPtr.Zero || !Native.GetCursorPos(out var pt)) return;
         var local = PointFromScreen(new Point(pt.X, pt.Y));
         var zone = PinGhostMetrics.HotZone(new PinRect(Inset, Inset, Width - 2 * Inset, Height - 2 * Inset));
@@ -393,8 +490,8 @@ internal sealed class PinWindow : Window
         DragMove();
         if (Math.Abs(Left - x) + Math.Abs(Top - y) < DragThreshold) return;
         var monitor = MonitorHere();
-        var others = Monitors.All().Where(m => m.Handle != monitor.Handle).Select(m => Dips(m.Bounds)).ToList();
-        if (PinShelfLayout.ShouldSnapToRightShelf(ImageFrame(), Dips(monitor.Bounds), Dips(monitor.WorkArea), others))
+        var others = Monitors.All().Where(m => m.Handle != monitor.Handle).Select(m => Dips(m.Bounds, monitor)).ToList();
+        if (PinShelfLayout.ShouldSnapToRightShelf(ImageFrame(), Dips(monitor.Bounds, monitor), Dips(monitor.WorkArea, monitor), others))
             TuckToRightShelf();
     }
 
@@ -403,9 +500,10 @@ internal sealed class PinWindow : Window
         if (isTuckedInShelf) return;
         SetGhost(false);
         var monitor = MonitorHere();
+        var dpiScale = Monitors.DpiScale(monitor, Scale);
         var pin = ImageFrame();
-        var screen = Dips(monitor.Bounds);
-        var visible = Dips(monitor.WorkArea);
+        var screen = Dips(monitor.Bounds, monitor);
+        var visible = Dips(monitor.WorkArea, monitor);
         isTuckedInShelf = true;
         Hide();
         PinShelfManager.Shared.Tuck(
@@ -418,7 +516,8 @@ internal sealed class PinWindow : Window
                 ClosePin: () => { isTuckedInShelf = false; Close(); }),
             screen,
             visible,
-            pin.CenterY);
+            pin.CenterY,
+            dpiScale);
     }
 
     private void RestoreFromShelf(PinRect pin, PinRect visible)
