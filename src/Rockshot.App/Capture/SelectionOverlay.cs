@@ -383,9 +383,18 @@ internal sealed class SelectionOverlayWindow : Window
             return;
         }
 
-        const double gap = 18.0;
-        var w = root.ActualWidth;
-        var h = root.ActualHeight;
+        // 像素对齐并排双对比连续细线：暗衬底 2 DIP 覆盖 [pos, pos+2]，亮白芯 1 DIP 覆盖 [pos, pos+1]，
+        // 在 1×/HiDPI 纯白底上稳稳露出 1px 锐利深灰线（绝不被白芯冲淡），纯黑底上露出 1px 亮白线，且在光标周围留 ±18 DIP 呼吸空窗
+        var shadowGeom = BuildGuideGeometry(Math.Round(dip.X) + 1.0, Math.Round(dip.Y) + 1.0, root.ActualWidth, root.ActualHeight, gap: 18.0);
+        var lightGeom = BuildGuideGeometry(Math.Round(dip.X) + 0.5, Math.Round(dip.Y) + 0.5, root.ActualWidth, root.ActualHeight, gap: 18.0);
+        crossGuidesShadow.Data = shadowGeom;
+        crossGuidesLight.Data = lightGeom;
+        crossGuidesShadow.Visibility = Visibility.Visible;
+        crossGuidesLight.Visibility = Visibility.Visible;
+    }
+
+    private static StreamGeometry BuildGuideGeometry(double x, double y, double w, double h, double gap)
+    {
         var geom = new StreamGeometry();
         using (var ctx = geom.Open())
         {
@@ -411,10 +420,7 @@ internal sealed class SelectionOverlayWindow : Window
             }
         }
         geom.Freeze();
-        crossGuidesShadow.Data = geom;
-        crossGuidesLight.Data = geom;
-        crossGuidesShadow.Visibility = Visibility.Visible;
-        crossGuidesLight.Visibility = Visibility.Visible;
+        return geom;
     }
 
     private void SetCrosshairVisible(bool visible)
@@ -435,9 +441,9 @@ internal sealed class SelectionOverlayWindow : Window
     private static Path MakeCrossGuidePath(bool shadow) => new()
     {
         Stroke = shadow
-            ? new SolidColorBrush(Color.FromArgb(0x48, 0x00, 0x00, 0x00))
-            : new SolidColorBrush(Color.FromArgb(0xA6, 0xFF, 0xFF, 0xFF)),
-        StrokeThickness = shadow ? 1.5 : 0.75,
+            ? new SolidColorBrush(Color.FromArgb(0x78, 0x00, 0x00, 0x00))
+            : new SolidColorBrush(Color.FromArgb(0xD8, 0xFF, 0xFF, 0xFF)),
+        StrokeThickness = shadow ? 2.0 : 1.0,
         IsHitTestVisible = false,
         Visibility = Visibility.Collapsed,
     };
