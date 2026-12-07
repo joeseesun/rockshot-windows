@@ -16,6 +16,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using Path = System.Windows.Shapes.Path;
 using Rockshot.App.Infrastructure;
+using Rockshot.Core.Capture;
 
 namespace Rockshot.App.Capture;
 
@@ -113,10 +114,8 @@ internal sealed class SelectionOverlayWindow : Window
 
     public MonitorInfo Monitor { get; }
 
-    private Point? dragStart;      // 物理像素，虚拟屏坐标
-    private Int32Rect? selection;  // 物理像素，虚拟屏坐标
-    private WindowCandidate? hovered;
-    private bool dragging;
+    private readonly AreaSelectionStateMachine state;
+    private bool pickColorPressed;
     private bool pointerActive;
     private bool seededCursor;
 
@@ -129,6 +128,7 @@ internal sealed class SelectionOverlayWindow : Window
         this.mode = mode;
         wantsMagnifier = showMagnifier || mode == SelectionMode.PickColor;
         Monitor = monitor;
+        state = new AreaSelectionStateMachine(ToPixelRect(monitor.Bounds), DragThreshold);
 
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
@@ -190,12 +190,16 @@ internal sealed class SelectionOverlayWindow : Window
         MouseLeftButtonDown += OnDown;
         MouseMove += OnMove;
         MouseLeftButtonUp += OnUp;
+        LostMouseCapture += OnLostCapture;
         MouseRightButtonUp += (_, _) => session.Cancel();
         KeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape) session.Cancel();
         };
-        MouseEnter += (_, _) => Activate();
+        MouseEnter += (_, _) =>
+        {
+            if (session.DragOwner is null) Activate();
+        };
     }
 
     private void Place() =>
@@ -206,13 +210,27 @@ internal sealed class SelectionOverlayWindow : Window
     // 坐标：DIP（本窗口）⇄ 物理像素（虚拟屏）
     // ------------------------------------------------------------
 
-    private double Scale => root.ActualWidth > 0 ? Monitor.Bounds.Width / root.ActualWidth : 1;
+    private double ScaleX => root.ActualWidth > 0 ? Monitor.Bounds.Width / root.ActualWidth : 1;
+    private double ScaleY => root.ActualHeight > 0 ? Monitor.Bounds.Height / root.ActualHeight : 1;
 
     private Point ToScreen(Point dip) =>
-        new(Monitor.Bounds.X + dip.X * Scale, Monitor.Bounds.Y + dip.Y * Scale);
+        new(Monitor.Bounds.X + dip.X * ScaleX, Monitor.Bounds.Y + dip.Y * ScaleY);
 
     private Rect ToDip(Int32Rect r) =>
-        new((r.X - Monitor.Bounds.X) / Scale, (r.Y - Monitor.Bounds.Y) / Scale, r.Width / Scale, r.Height / Scale);
+        new((r.X - Monitor.Bounds.X) / ScaleX, (r.Y - Monitor.Bounds.Y) / ScaleY, r.Width / ScaleX, r.Height / ScaleY);
+
+    private static PixelRect ToPixelRect(Int32Rect r) => new(r.X, r.Y, r.Width, r.Height);
+    private static Int32Rect ToInt32Rect(PixelRect r) => new(r.X, r.Y, r.Width, r.Height);
+
+    private (PixelRect? Bounds, int? Index) HitTestWindow(int screenX, int screenY)
+    {
+        for (var i = 0; i < windows.Count; i++)
+        {
+            if (Monitors.Contains(windows[i].Bounds, screenX, screenY))
+                return (ToPixelRect(windows[i].Bounds), i);
+        }
+        return (null, null);
+    }
 
     // ------------------------------------------------------------
     // 鼠标
@@ -220,10 +238,18 @@ internal sealed class SelectionOverlayWindow : Window
 
     private void OnDown(object sender, MouseButtonEventArgs e)
     {
-        dragStart = ToScreen(e.GetPosition(root));
-        dragging = false;
+        Activate();
+        var p = ToScreen(e.GetPosition(root));
         session.DragOwner = this;
         session.RefreshOthers(this);
+        if (mode == SelectionMode.PickColor)
+        {
+            pickColorPressed = true;
+        }
+        else
+        {
+            state.OnPointerDown(p.X, p.Y);
+        }
         CaptureMouse();
     }
 
@@ -241,30 +267,16 @@ internal sealed class SelectionOverlayWindow : Window
             Math.Clamp(dip.Y, 0, Math.Max(0, root.ActualHeight - 1)));
 
         pointerActive = true;
+        if (mode != SelectionMode.PickColor)
+        {
+            var (winBounds, winIndex) = state.Phase == AreaSelectionPhase.Hovering
+                ? HitTestWindow((int)clampedX, (int)clampedY)
+                : (null, null);
+            state.OnPointerMove(p.X, p.Y, e.LeftButton == MouseButtonState.Pressed, winBounds, winIndex);
+            UpdateDim();
+        }
         UpdateCrosshair(clampedDip);
         UpdateMagnifier((int)clampedX, (int)clampedY, clampedDip);
-
-        if (dragStart is { } start && e.LeftButton == MouseButtonState.Pressed && mode != SelectionMode.PickColor)
-        {
-            if (!dragging && (Math.Abs(p.X - start.X) > DragThreshold || Math.Abs(p.Y - start.Y) > DragThreshold)) dragging = true;
-            if (dragging)
-            {
-                hovered = null;
-                var x1 = Math.Clamp(Math.Min(start.X, p.X), Monitor.Bounds.X, Monitor.Bounds.X + Monitor.Bounds.Width);
-                var y1 = Math.Clamp(Math.Min(start.Y, p.Y), Monitor.Bounds.Y, Monitor.Bounds.Y + Monitor.Bounds.Height);
-                var x2 = Math.Clamp(Math.Max(start.X, p.X), Monitor.Bounds.X, Monitor.Bounds.X + Monitor.Bounds.Width);
-                var y2 = Math.Clamp(Math.Max(start.Y, p.Y), Monitor.Bounds.Y, Monitor.Bounds.Y + Monitor.Bounds.Height);
-                selection = new Int32Rect((int)x1, (int)y1, Math.Max(1, (int)(x2 - x1)), Math.Max(1, (int)(y2 - y1)));
-                UpdateDim();
-                return;
-            }
-        }
-
-        if (mode == SelectionMode.PickColor) return;
-        // 悬停：吸附鼠标下最上层的窗口；没有窗口时为整个显示器
-        hovered = windows.FirstOrDefault(w => Monitors.Contains(w.Bounds, (int)clampedX, (int)clampedY));
-        selection = hovered is not null ? Monitors.Intersect(hovered.Bounds, Monitor.Bounds) : null;
-        UpdateDim();
     }
 
     private void SeedCursorIfNeeded()
@@ -276,56 +288,74 @@ internal sealed class SelectionOverlayWindow : Window
         InspectAtScreenPoint(pt.X, pt.Y);
     }
 
-    /// <summary>按虚拟屏物理像素位置刷新本窗口的十字虚线、放大镜与悬停窗口（用于初始光标预热与自检）。</summary>
+    /// <summary>按虚拟屏物理像素位置刷新本窗口的十字引导线、放大镜与悬停窗口（用于初始光标预热与自检）。</summary>
     internal void InspectAtScreenPoint(int screenX, int screenY)
     {
         if (root.ActualWidth <= 0 || root.ActualHeight <= 0) return;
         var clampedX = Math.Clamp(screenX, Monitor.Bounds.X, Monitor.Bounds.X + Monitor.Bounds.Width - 1);
         var clampedY = Math.Clamp(screenY, Monitor.Bounds.Y, Monitor.Bounds.Y + Monitor.Bounds.Height - 1);
-        var dip = new Point((clampedX - Monitor.Bounds.X) / Scale, (clampedY - Monitor.Bounds.Y) / Scale);
+        var dip = new Point((clampedX - Monitor.Bounds.X) / ScaleX, (clampedY - Monitor.Bounds.Y) / ScaleY);
 
         pointerActive = true;
-        UpdateCrosshair(dip);
-        UpdateMagnifier(clampedX, clampedY, dip);
-
-        if (mode != SelectionMode.PickColor && !dragging)
+        if (mode != SelectionMode.PickColor && state.Phase == AreaSelectionPhase.Hovering)
         {
-            hovered = windows.FirstOrDefault(w => Monitors.Contains(w.Bounds, clampedX, clampedY));
-            selection = hovered is not null ? Monitors.Intersect(hovered.Bounds, Monitor.Bounds) : null;
+            var (winBounds, winIndex) = HitTestWindow(clampedX, clampedY);
+            state.UpdateHover(winBounds, winIndex);
             UpdateDim();
         }
+        UpdateCrosshair(dip);
+        UpdateMagnifier(clampedX, clampedY, dip);
     }
 
     private void OnUp(object sender, MouseButtonEventArgs e)
     {
-        ReleaseMouseCapture();
         var p = ToScreen(e.GetPosition(root));
         if (mode == SelectionMode.PickColor)
         {
+            var wasPressed = pickColorPressed;
+            pickColorPressed = false;
+            session.DragOwner = null;
+            if (IsMouseCaptured) ReleaseMouseCapture();
+            if (!wasPressed) return;
             var color = screen.PixelAt((int)p.X, (int)p.Y);
             session.Finish(new SelectionResult(new Int32Rect((int)p.X, (int)p.Y, 1, 1), null, color));
             return;
         }
-        if (dragging && selection is { } rect && rect.Width >= 2 && rect.Height >= 2)
+        // 先结算状态机再 ReleaseMouseCapture，避免同步触发 OnLostCapture 重置 PendingDrag 导致快拖丢选区
+        var outcome = state.OnPointerUp(p.X, p.Y);
+        session.DragOwner = null;
+        if (IsMouseCaptured) ReleaseMouseCapture();
+        if (outcome is { } resolved)
         {
-            session.Finish(new SelectionResult(rect, null, null));
-            return;
+            FinishOutcome(resolved);
         }
-        if (hovered is not null && selection is { } snapped && !snapped.IsEmpty)
+    }
+
+    private void OnLostCapture(object sender, MouseEventArgs e)
+    {
+        if (mode == SelectionMode.PickColor) return;
+        var leftPressed = Mouse.LeftButton == MouseButtonState.Pressed;
+        if (state.OnCaptureLost(leftPressed) is { } outcome)
         {
-            session.Finish(new SelectionResult(snapped, hovered, null));
-            return;
+            session.DragOwner = null;
+            FinishOutcome(outcome);
         }
-        // 单击桌面：整个显示器
-        session.Finish(new SelectionResult(Monitor.Bounds, null, null));
+    }
+
+    private void FinishOutcome(AreaSelectionOutcome outcome)
+    {
+        var window = outcome.Kind == AreaSelectionOutcomeKind.SnappedWindow &&
+                     outcome.WindowIndex is { } idx && idx >= 0 && idx < windows.Count
+            ? windows[idx]
+            : null;
+        session.Finish(new SelectionResult(ToInt32Rect(outcome.Rect), window, null));
     }
 
     internal void ClearHover()
     {
-        if (!pointerActive && hovered is null && selection is null) return;
+        if (!pointerActive && state.ActiveVisualRect is null) return;
         pointerActive = false;
-        hovered = null;
-        selection = null;
+        state.ClearHover();
         SetCrosshairVisible(false);
         magnifier.Visibility = Visibility.Collapsed;
         UpdateDim();
@@ -338,13 +368,14 @@ internal sealed class SelectionOverlayWindow : Window
     private void UpdateDim()
     {
         var full = new RectangleGeometry(new Rect(0, 0, root.ActualWidth, root.ActualHeight));
-        if (selection is not { } sel || sel.IsEmpty)
+        if (state.ActiveVisualRect is not { IsEmpty: false } active)
         {
             dim.Data = full;
             frame.Visibility = Visibility.Collapsed;
             sizeLabel.Visibility = Visibility.Collapsed;
             return;
         }
+        var sel = ToInt32Rect(active);
         var r = ToDip(sel);
         var group = new GeometryGroup { FillRule = FillRule.EvenOdd };
         group.Children.Add(full);
@@ -376,7 +407,7 @@ internal sealed class SelectionOverlayWindow : Window
         pointerReticle.Visibility = Visibility.Visible;
 
         // 拖拽选区时隐藏全屏参考线（选框边线接管对齐），悬停时保持无闪烁连续双对比细线并在光标周围留 ±18 DIP 呼吸空窗
-        if (dragging)
+        if (state.IsDragging)
         {
             crossGuidesShadow.Visibility = Visibility.Collapsed;
             crossGuidesLight.Visibility = Visibility.Collapsed;

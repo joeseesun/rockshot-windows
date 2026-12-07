@@ -22,6 +22,7 @@ Clips/CfHtml.cs: HTML 片段包成 CF_HTML，偏移按 UTF-8 字节；表格粘�
 Storage/AppPaths.cs: 数据目录与配置路径，支持 ROCKSHOT_DATA_DIR / ROCKSHOT_CONFIG 覆盖
 Storage/LibraryStore.cs: SQLite 资料库（clipRecord、captureHistory、captureFavorite、captureText），支持条数/天数/磁盘配额修剪与仅清理图片，写后发 Changed
 Storage/PayloadStore.cs: 剪贴载荷目录 <uuid>/manifest.json + N.bin / image.png + thumb.png（PNG 表示与原图共用同一文件消除双份落盘），统计占用与清理孤儿
+Capture/AreaSelectionStateMachine.cs: 区域截图选区纯状态机（Hovering / PendingDrag / Dragging 隔离），防止松手瞬间 MouseMove(Released)、快拖、孤立 MouseUp 或捕获丢失把拖拽选区覆写成下方整窗
 Capture/CaptureNaming.cs: 文件名模板渲染与重名追加 _2
 Capture/ScrollStitcher.cs: 滚动长截图拼接：行签名找位移、原像素复核、吸顶栏与底栏只留一份、高度上限；PixelFrame 是 BGRA 帧的通用载体
 Media/GifEncoder.cs: 流式 GIF 编码：只写变化的外接矩形、未变像素透明、静止帧并入上一帧；中位切分调色板与变长 LZW

@@ -121,7 +121,7 @@ internal sealed class CaptureService
                 Log.Info("Area selection cancelled");
                 return null;
             }
-            Log.Info($"Area selection completed {result.Rect.Width}x{result.Rect.Height}");
+            Log.Info($"Area selection completed mode={mode} snapped={result.Window is not null} rect={result.Rect.X},{result.Rect.Y} {result.Rect.Width}x{result.Rect.Height}");
             var img = screen.Crop(result.Rect);
             if (img is null) return null;
             if (mode == SelectionMode.Area) lastArea = result.Rect;
