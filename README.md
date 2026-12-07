@@ -8,7 +8,7 @@ A screenshot tool and clipboard history in one small Windows app. It is the Wind
 
 | 功能 | 说明 |
 |---|---|
-| 区域 / 全屏 / 窗口截图 | 多显示器、混合 DPI；悬停自动吸附窗口；双层高对比十字准星（纯白底清晰可见）与像素网格放大镜；可重复上次区域、延时截图 |
+| 区域 / 全屏 / 窗口截图 | 多显示器、混合 DPI；悬停自动吸附窗口；**无闪烁全屏双对比连续光学引导线**、手术刀级黑外框白内芯镂空靶环准星与**无色相亮度自适应 8× 像素放大镜**；可重复上次区域、延时截图 |
 | 滚动长截图 | 框选区域后自动滚动并拼接，吸顶栏只留一份 |
 | 零翻车录屏 | MP4（可录系统声音与麦克风）或 GIF；录前实时麦克风电平、5 秒静音提醒、可选倒数、一键重录、录制期自动隐藏桌面图标；录完自动复制文件 |
 | 快速访问卡片 | 截图后在角落出现：复制、保存、编辑、贴图、删除，可直接拖进聊天软件 |
@@ -25,7 +25,7 @@ A screenshot tool and clipboard history in one small Windows app. It is the Wind
 
 | Feature | Notes |
 |---|---|
-| Area / fullscreen / window capture | Multi-monitor and mixed DPI, window snapping, dual-layer high-contrast crosshairs and pixel-grid loupe, repeat last area, delayed capture |
+| Area / fullscreen / window capture | Multi-monitor and mixed DPI, window snapping, **shimmer-free continuous dual-contrast full-screen hairlines**, surgical dual-stroke hollow reticle, and **achromatic luminance-adaptive 8× pixel loupe**; repeat last area, delayed capture |
 | Scrolling capture | Select an area; Rockshot scrolls and stitches it, keeping sticky headers once |
 | Screen recording with guardrails | MP4 with system audio and microphone, or GIF; live pre-record mic meter, 5s mute alert, optional countdown, 1-click redo, auto-hide desktop icons; file copied when done |
 | Quick Access card | Copy, save, edit, pin, delete, or drag the shot straight into another app |

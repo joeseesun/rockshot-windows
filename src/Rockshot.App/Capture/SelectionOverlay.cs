@@ -103,10 +103,9 @@ internal sealed class SelectionOverlayWindow : Window
     private readonly Path dim = new() { Fill = new SolidColorBrush(Color.FromArgb(0x70, 0, 0, 0)), IsHitTestVisible = false };
     private readonly Rectangle frame = new() { Stroke = new SolidColorBrush(Color.FromRgb(0x3B, 0x82, 0xF6)), StrokeThickness = 1.5, IsHitTestVisible = false, Visibility = Visibility.Collapsed };
     private readonly Border sizeLabel = MakeLabel(out _);
-    private readonly Line crossHShadow = MakeCrossShadowLine();
-    private readonly Line crossVShadow = MakeCrossShadowLine();
-    private readonly Line crossH = MakeCrossLightLine();
-    private readonly Line crossV = MakeCrossLightLine();
+    private readonly Path crossGuidesShadow = MakeCrossGuidePath(shadow: true);
+    private readonly Path crossGuidesLight = MakeCrossGuidePath(shadow: false);
+    private readonly Canvas pointerReticle = MakePointerReticle();
     private readonly Magnifier magnifier;
     private readonly Border hint;
     private readonly bool wantsMagnifier;
@@ -137,7 +136,7 @@ internal sealed class SelectionOverlayWindow : Window
         Topmost = true;
         Background = Brushes.Black;
         ShowActivated = false;
-        Cursor = Cursors.Cross;
+        Cursor = Cursors.None;
         // 先放到目标显示器附近；SourceInitialized 里按物理像素精确摆放
         Left = monitor.Bounds.X;
         Top = monitor.Bounds.Y;
@@ -148,16 +147,21 @@ internal sealed class SelectionOverlayWindow : Window
         RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.NearestNeighbor);
         root.Children.Add(image);
         root.Children.Add(dim);
-        root.Children.Add(crossHShadow);
-        root.Children.Add(crossVShadow);
-        root.Children.Add(crossH);
-        root.Children.Add(crossV);
+        Panel.SetZIndex(crossGuidesShadow, 5);
+        Panel.SetZIndex(crossGuidesLight, 5);
+        root.Children.Add(crossGuidesShadow);
+        root.Children.Add(crossGuidesLight);
         root.Children.Add(frame);
+        Panel.SetZIndex(sizeLabel, 30);
         root.Children.Add(sizeLabel);
         magnifier = new Magnifier(screen) { Visibility = Visibility.Collapsed };
+        Panel.SetZIndex(magnifier, 20);
         root.Children.Add(magnifier);
         hint = MakeHint(mode);
+        Panel.SetZIndex(hint, 40);
         root.Children.Add(hint);
+        Panel.SetZIndex(pointerReticle, 1000);
+        root.Children.Add(pointerReticle);
         Content = root;
 
         root.SizeChanged += (_, _) =>
@@ -364,23 +368,61 @@ internal sealed class SelectionOverlayWindow : Window
 
     private void UpdateCrosshair(Point dip)
     {
-        SetCrosshairVisible(true);
-        var x = Math.Round(dip.X);
-        var y = Math.Round(dip.Y);
+        var x = Math.Round(dip.X) + 0.5;
+        var y = Math.Round(dip.Y) + 0.5;
 
-        // 2 DIP 深色细衬底覆盖 [pos, pos+2]，1 DIP 亮白虚线覆盖 [pos, pos+1]：
-        // 纯白背景下露出 1 DIP 深色虚线，纯黑背景下露出 1 DIP 亮白虚线，分屏与任意缩放比均无缝对齐。
-        crossHShadow.X1 = 0; crossHShadow.X2 = root.ActualWidth; crossHShadow.Y1 = crossHShadow.Y2 = y + 1.0;
-        crossVShadow.Y1 = 0; crossVShadow.Y2 = root.ActualHeight; crossVShadow.X1 = crossVShadow.X2 = x + 1.0;
-        crossH.X1 = 0; crossH.X2 = root.ActualWidth; crossH.Y1 = crossH.Y2 = y + 0.5;
-        crossV.Y1 = 0; crossV.Y2 = root.ActualHeight; crossV.X1 = crossV.X2 = x + 0.5;
+        Canvas.SetLeft(pointerReticle, x - 17);
+        Canvas.SetTop(pointerReticle, y - 17);
+        pointerReticle.Visibility = Visibility.Visible;
+
+        // 拖拽选区时隐藏全屏参考线（选框边线接管对齐），悬停时保持无闪烁连续双对比细线并在光标周围留 ±18 DIP 呼吸空窗
+        if (dragging)
+        {
+            crossGuidesShadow.Visibility = Visibility.Collapsed;
+            crossGuidesLight.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        const double gap = 18.0;
+        var w = root.ActualWidth;
+        var h = root.ActualHeight;
+        var geom = new StreamGeometry();
+        using (var ctx = geom.Open())
+        {
+            if (x - gap > 0)
+            {
+                ctx.BeginFigure(new Point(0, y), false, false);
+                ctx.LineTo(new Point(x - gap, y), true, false);
+            }
+            if (x + gap < w)
+            {
+                ctx.BeginFigure(new Point(x + gap, y), false, false);
+                ctx.LineTo(new Point(w, y), true, false);
+            }
+            if (y - gap > 0)
+            {
+                ctx.BeginFigure(new Point(x, 0), false, false);
+                ctx.LineTo(new Point(x, y - gap), true, false);
+            }
+            if (y + gap < h)
+            {
+                ctx.BeginFigure(new Point(x, y + gap), false, false);
+                ctx.LineTo(new Point(x, h), true, false);
+            }
+        }
+        geom.Freeze();
+        crossGuidesShadow.Data = geom;
+        crossGuidesLight.Data = geom;
+        crossGuidesShadow.Visibility = Visibility.Visible;
+        crossGuidesLight.Visibility = Visibility.Visible;
     }
 
     private void SetCrosshairVisible(bool visible)
     {
         var v = visible ? Visibility.Visible : Visibility.Collapsed;
-        crossHShadow.Visibility = crossVShadow.Visibility = v;
-        crossH.Visibility = crossV.Visibility = v;
+        crossGuidesShadow.Visibility = v;
+        crossGuidesLight.Visibility = v;
+        pointerReticle.Visibility = v;
     }
 
     private void UpdateMagnifier(int screenX, int screenY, Point dip)
@@ -390,24 +432,80 @@ internal sealed class SelectionOverlayWindow : Window
         magnifier.Update(screenX, screenY, dip, new Size(root.ActualWidth, root.ActualHeight));
     }
 
-    // WPF 的 StrokeDashArray 以 StrokeThickness 为单位：2 * [2, 2] 与 1 * [4, 4] 同为 4 DIP 实线段 + 4 DIP 间隔
-    private static Line MakeCrossShadowLine() => new()
+    private static Path MakeCrossGuidePath(bool shadow) => new()
     {
-        Stroke = new SolidColorBrush(Color.FromArgb(0x8C, 0x11, 0x18, 0x27)),
-        StrokeThickness = 2,
-        StrokeDashArray = [2, 2],
+        Stroke = shadow
+            ? new SolidColorBrush(Color.FromArgb(0x48, 0x00, 0x00, 0x00))
+            : new SolidColorBrush(Color.FromArgb(0xA6, 0xFF, 0xFF, 0xFF)),
+        StrokeThickness = shadow ? 1.5 : 0.75,
         IsHitTestVisible = false,
         Visibility = Visibility.Collapsed,
     };
 
-    private static Line MakeCrossLightLine() => new()
+    /// <summary>手术刀级双对比度镂空十字准星（2.4 DIP 黑外框 + 1.0 DIP 白内芯 + 8 DIP 镂空靶环），纯白/纯黑底均 0.05 秒锁定。</summary>
+    private static Canvas MakePointerReticle()
     {
-        Stroke = new SolidColorBrush(Color.FromArgb(0xEB, 0xFF, 0xFF, 0xFF)),
-        StrokeThickness = 1,
-        StrokeDashArray = [4, 4],
-        IsHitTestVisible = false,
-        Visibility = Visibility.Collapsed,
-    };
+        const double center = 17.0;
+        const double ringRadius = 4.0;
+        const double armInner = 4.0;
+        const double armOuter = 14.5;
+        const double haloExtra = 0.6;
+
+        static Path MakeArms(double inner, double outer, double thickness, Color color)
+        {
+            var geom = new StreamGeometry();
+            using (var ctx = geom.Open())
+            {
+                ctx.BeginFigure(new Point(center, center - outer), false, false);
+                ctx.LineTo(new Point(center, center - inner), true, false);
+                ctx.BeginFigure(new Point(center, center + inner), false, false);
+                ctx.LineTo(new Point(center, center + outer), true, false);
+                ctx.BeginFigure(new Point(center - outer, center), false, false);
+                ctx.LineTo(new Point(center - inner, center), true, false);
+                ctx.BeginFigure(new Point(center + inner, center), false, false);
+                ctx.LineTo(new Point(center + outer, center), true, false);
+            }
+            geom.Freeze();
+            return new Path
+            {
+                Data = geom,
+                Stroke = new SolidColorBrush(color),
+                StrokeThickness = thickness,
+                StrokeStartLineCap = PenLineCap.Flat,
+                StrokeEndLineCap = PenLineCap.Flat,
+                IsHitTestVisible = false,
+            };
+        }
+
+        static Ellipse MakeRing(double thickness, Color color)
+        {
+            var diameter = ringRadius * 2;
+            var ring = new Ellipse
+            {
+                Width = diameter,
+                Height = diameter,
+                Stroke = new SolidColorBrush(color),
+                StrokeThickness = thickness,
+                IsHitTestVisible = false,
+            };
+            Canvas.SetLeft(ring, center - ringRadius);
+            Canvas.SetTop(ring, center - ringRadius);
+            return ring;
+        }
+
+        var canvas = new Canvas
+        {
+            Width = 34,
+            Height = 34,
+            IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed,
+        };
+        canvas.Children.Add(MakeArms(armInner - haloExtra, armOuter + haloExtra, 2.4, Color.FromArgb(0xE0, 0x00, 0x00, 0x00)));
+        canvas.Children.Add(MakeRing(2.0, Color.FromArgb(0xB8, 0x00, 0x00, 0x00)));
+        canvas.Children.Add(MakeArms(armInner, armOuter, 1.0, Color.FromArgb(0xFA, 0xFF, 0xFF, 0xFF)));
+        canvas.Children.Add(MakeRing(0.85, Color.FromArgb(0xEB, 0xFF, 0xFF, 0xFF)));
+        return canvas;
+    }
 
     private static Border MakeLabel(out TextBlock text)
     {
@@ -452,6 +550,8 @@ internal sealed class Magnifier : Border
     private readonly ScreenImage screen;
     private readonly Image image = new() { Width = PreviewSize, Height = PreviewSize, Stretch = Stretch.Fill };
     private readonly SolidColorBrush swatchBrush = new(Colors.Black);
+    private readonly SolidColorBrush centerOuterStroke = new(Color.FromArgb(0xBF, 0x00, 0x00, 0x00));
+    private readonly SolidColorBrush centerInnerStroke = new(Color.FromArgb(0xE6, 0xFF, 0xFF, 0xFF));
     private readonly TextBlock coordText = new()
     {
         Foreground = new SolidColorBrush(Color.FromArgb(0xCC, 0xFF, 0xFF, 0xFF)),
@@ -483,21 +583,21 @@ internal sealed class Magnifier : Border
         grid.Children.Add(MakePixelGrid());
         grid.Children.Add(MakeReticle(shadow: true));
         grid.Children.Add(MakeReticle(shadow: false));
-        // 外黑内白双层中心框：纯白、纯黑与高饱和纯色上都能一眼锁定目标像素，内部 6×6 保留原始色值不遮挡
+        // 像素外侧亮度自适应双层无色相空心框：纯白/纯黑/高饱和纯色均清晰，且 100% 保留中心像素原色不遮挡
         grid.Children.Add(new Rectangle
         {
-            Width = Zoom + 2,
-            Height = Zoom + 2,
-            Stroke = new SolidColorBrush(Color.FromArgb(0xDD, 0x11, 0x18, 0x27)),
+            Width = Zoom + 4,
+            Height = Zoom + 4,
+            Stroke = centerOuterStroke,
             StrokeThickness = 1,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
         });
         grid.Children.Add(new Rectangle
         {
-            Width = Zoom,
-            Height = Zoom,
-            Stroke = Brushes.White,
+            Width = Zoom + 2,
+            Height = Zoom + 2,
+            Stroke = centerInnerStroke,
             StrokeThickness = 1,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
@@ -549,6 +649,13 @@ internal sealed class Magnifier : Border
         image.Source = SamplePatch(x - half, y - half);
         var c = screen.PixelAt(x, y);
         swatchBrush.Color = c;
+        var isLight = 0.299 * c.R + 0.587 * c.G + 0.114 * c.B >= 160;
+        centerInnerStroke.Color = isLight
+            ? Color.FromArgb(0xD1, 0x00, 0x00, 0x00)
+            : Color.FromArgb(0xE6, 0xFF, 0xFF, 0xFF);
+        centerOuterStroke.Color = isLight
+            ? Color.FromArgb(0xD9, 0xFF, 0xFF, 0xFF)
+            : Color.FromArgb(0xBF, 0x00, 0x00, 0x00);
         coordText.Text = $"{x}, {y}";
         hexText.Text = $"#{c.R:X2}{c.G:X2}{c.B:X2}";
 
@@ -624,12 +731,12 @@ internal sealed class Magnifier : Border
         };
     }
 
-    /// <summary>围绕外层中心像素框留出 1 DIP 呼吸间隙的十字准星（深色衬底 + 亮白细线）。</summary>
+    /// <summary>围绕外层中心像素框留出 3 DIP 呼吸间隙的极克制双对比细引导线，不抢主光标视觉焦点。</summary>
     private static Path MakeReticle(bool shadow)
     {
-        const double halfStart = (Span / 2) * Zoom - 2;
-        const double halfEnd = (Span / 2 + 1) * Zoom + 2;
-        var axis = (Span / 2) * Zoom + (shadow ? 4.0 : 3.5);
+        const double halfStart = (Span / 2) * Zoom - 5;
+        const double halfEnd = (Span / 2 + 1) * Zoom + 5;
+        var axis = (Span / 2) * Zoom + 4.0;
 
         var geom = new StreamGeometry();
         using (var ctx = geom.Open())
@@ -648,9 +755,9 @@ internal sealed class Magnifier : Border
         {
             Data = geom,
             Stroke = shadow
-                ? new SolidColorBrush(Color.FromArgb(0x88, 0x11, 0x18, 0x27))
-                : new SolidColorBrush(Color.FromArgb(0xE6, 0xFF, 0xFF, 0xFF)),
-            StrokeThickness = shadow ? 2 : 1,
+                ? new SolidColorBrush(Color.FromArgb(0x38, 0x00, 0x00, 0x00))
+                : new SolidColorBrush(Color.FromArgb(0x6B, 0xFF, 0xFF, 0xFF)),
+            StrokeThickness = shadow ? 1.25 : 0.6,
             IsHitTestVisible = false,
         };
     }
