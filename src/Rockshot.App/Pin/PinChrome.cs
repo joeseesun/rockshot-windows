@@ -7,7 +7,9 @@
  */
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Shapes;
 using System.Windows.Threading;
 using Rockshot.App.Infrastructure;
 using Rockshot.Core.Pin;
@@ -82,8 +84,8 @@ internal sealed class PinHudPill : Border
         CornerRadius = new CornerRadius(12);
         Padding = new Thickness(12, 4, 12, 4);
         HorizontalAlignment = HorizontalAlignment.Center;
-        VerticalAlignment = VerticalAlignment.Top;
-        Margin = new Thickness(0, 10, 0, 0);
+        VerticalAlignment = VerticalAlignment.Bottom;
+        Margin = new Thickness(0, 0, 0, 10);
         IsHitTestVisible = false;
         Visibility = Visibility.Collapsed;
         Child = text;
@@ -144,5 +146,173 @@ internal sealed class PinUnlockPill : Border
             e.Handled = true;
             onUnlock();
         };
+    }
+}
+
+/// <summary>悬停浮现的顶部移动控制条：按钉图尺寸自动切换 Full / Compact / Micro 三档密度。</summary>
+internal sealed class PinMoveControlBar : Grid
+{
+    private readonly Border bar;
+    private readonly StackPanel row;
+    private readonly Button closeBtn;
+    private readonly FrameworkElement grip;
+    private readonly Button zoomBtn;
+    private readonly Button beautifyBtn;
+    private readonly Button shelfBtn;
+    private readonly Button microCloseBtn;
+    private PinChromeDensity density = PinChromeDensity.Full;
+
+    public PinMoveControlBar(Action onDragStart, Action onClose, Action onResetZoom, Action onToggleBeautify, Action onCollapse)
+    {
+        VerticalAlignment = VerticalAlignment.Top;
+        HorizontalAlignment = HorizontalAlignment.Stretch;
+        Visibility = Visibility.Collapsed;
+
+        closeBtn = MakeMiniButton("✕", onClose);
+        grip = MakeGrip(onDragStart);
+        zoomBtn = MakePillButton("100%", onResetZoom);
+        beautifyBtn = MakeMiniButton("▣", onToggleBeautify);
+        shelfBtn = MakeMiniButton("⇥", onCollapse);
+
+        row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        row.Children.Add(closeBtn);
+        row.Children.Add(grip);
+        row.Children.Add(zoomBtn);
+        row.Children.Add(beautifyBtn);
+        row.Children.Add(shelfBtn);
+
+        bar = new Border
+        {
+            Background = new SolidColorBrush(Color.FromArgb(0xCC, 0x18, 0x18, 0x1B)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x38, 0xFF, 0xFF, 0xFF)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(14),
+            Padding = new Thickness(4, 2, 4, 2),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, 8, 0, 0),
+            Cursor = Cursors.Hand,
+            Child = row,
+        };
+        bar.MouseLeftButtonDown += (_, e) =>
+        {
+            if (e.OriginalSource is DependencyObject d && IsInsideButton(d)) return;
+            e.Handled = true;
+            onDragStart();
+        };
+
+        microCloseBtn = MakeMiniButton("✕", onClose);
+        microCloseBtn.Width = 18;
+        microCloseBtn.Height = 18;
+        microCloseBtn.FontSize = 9;
+        microCloseBtn.HorizontalAlignment = HorizontalAlignment.Left;
+        microCloseBtn.VerticalAlignment = VerticalAlignment.Top;
+        microCloseBtn.Margin = new Thickness(4, 4, 0, 0);
+        microCloseBtn.Background = new SolidColorBrush(Color.FromArgb(0xCC, 0x18, 0x18, 0x1B));
+
+        Children.Add(bar);
+        Children.Add(microCloseBtn);
+    }
+
+    public void SetHovered(bool isHovered, bool isGhost)
+    {
+        Visibility = isHovered && !isGhost ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    public void UpdateLayout(double viewportWidth, double viewportHeight, int zoomPercent, bool isBeautified)
+    {
+        density = PinChromeLayout.Resolve(viewportWidth, viewportHeight);
+        zoomBtn.Content = $"{zoomPercent}%";
+        beautifyBtn.Foreground = isBeautified ? new SolidColorBrush(Color.FromRgb(0x60, 0xA5, 0xFA)) : Brushes.White;
+
+        if (density == PinChromeDensity.Micro)
+        {
+            bar.Visibility = Visibility.Collapsed;
+            microCloseBtn.Visibility = Visibility.Visible;
+            return;
+        }
+
+        microCloseBtn.Visibility = Visibility.Collapsed;
+        bar.Visibility = Visibility.Visible;
+        var compact = density == PinChromeDensity.Compact;
+        bar.Margin = new Thickness(0, compact ? 5 : 8, 0, 0);
+        closeBtn.Width = closeBtn.Height = compact ? 20 : 22;
+        zoomBtn.FontSize = compact ? 10.5 : 11.5;
+        beautifyBtn.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        shelfBtn.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private static bool IsInsideButton(DependencyObject source)
+    {
+        DependencyObject? cur = source;
+        while (cur is not null)
+        {
+            if (cur is Button) return true;
+            cur = VisualTreeHelper.GetParent(cur);
+        }
+        return false;
+    }
+
+    private static FrameworkElement MakeGrip(Action onDragStart)
+    {
+        var panel = new StackPanel
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(6, 0, 6, 0),
+            Cursor = Cursors.Hand,
+            Background = Brushes.Transparent,
+        };
+        for (var i = 0; i < 2; i++)
+        {
+            panel.Children.Add(new Rectangle
+            {
+                Width = 14,
+                Height = 1.5,
+                RadiusX = 0.75,
+                RadiusY = 0.75,
+                Fill = new SolidColorBrush(Color.FromArgb(0x88, 0xFF, 0xFF, 0xFF)),
+                Margin = new Thickness(0, 1.2, 0, 1.2),
+            });
+        }
+        panel.MouseLeftButtonDown += (_, e) => { e.Handled = true; onDragStart(); };
+        return panel;
+    }
+
+    private static Button MakeMiniButton(string glyph, Action onClick)
+    {
+        var btn = new Button
+        {
+            Content = glyph,
+            Width = 22,
+            Height = 22,
+            FontSize = 10.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = Brushes.White,
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(0),
+            Cursor = Cursors.Hand,
+            Focusable = false,
+        };
+        btn.Click += (_, _) => onClick();
+        return btn;
+    }
+
+    private static Button MakePillButton(string text, Action onClick)
+    {
+        var btn = new Button
+        {
+            Content = text,
+            FontSize = 11.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = Brushes.White,
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(6, 1, 6, 1),
+            Cursor = Cursors.Hand,
+            Focusable = false,
+        };
+        btn.Click += (_, _) => onClick();
+        return btn;
     }
 }

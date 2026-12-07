@@ -59,6 +59,18 @@ public class PinAndRecordingGuardTests
     }
 
     [Fact]
+    public void PinChromeLayoutResolvesFullCompactAndMicro()
+    {
+        Assert.Equal(PinChromeDensity.Full, PinChromeLayout.Resolve(240, 220));
+        Assert.Equal(PinChromeDensity.Full, PinChromeLayout.Resolve(600, 400));
+        Assert.Equal(PinChromeDensity.Compact, PinChromeLayout.Resolve(239, 220));
+        Assert.Equal(PinChromeDensity.Compact, PinChromeLayout.Resolve(140, 100));
+        Assert.Equal(PinChromeDensity.Micro, PinChromeLayout.Resolve(139, 100));
+        Assert.Equal(PinChromeDensity.Micro, PinChromeLayout.Resolve(160, 99));
+        Assert.Equal(PinChromeDensity.Micro, PinChromeLayout.Resolve(80, 48));
+    }
+
+    [Fact]
     public void CollapseEdgeRules()
     {
         Assert.Equal(PinEdge.Left, PinEdgeLayout.CollapseEdge(new PinRect(-20, 300, 400, 300), Screen, Visible));

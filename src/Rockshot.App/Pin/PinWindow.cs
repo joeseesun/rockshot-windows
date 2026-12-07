@@ -42,6 +42,7 @@ internal sealed class PinWindow : Window
     private readonly PixelGridLayer grid = new();
     private readonly PinHudPill hud = new();
     private readonly PinUnlockPill unlock;
+    private readonly PinMoveControlBar moveBar;
     private readonly DispatcherTimer ghostTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
     private PinGhostSession ghost;
     private bool isBeautified;
@@ -85,9 +86,16 @@ internal sealed class PinWindow : Window
         RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
         viewport.Children.Add(img);
         unlock = new PinUnlockPill(() => Perform(PinKey.ToggleGhost));
+        moveBar = new PinMoveControlBar(
+            onDragStart: BeginWindowDrag,
+            onClose: Close,
+            onResetZoom: () => ZoomAt(1),
+            onToggleBeautify: () => Perform(PinKey.ToggleBeautify),
+            onCollapse: () => Perform(PinKey.Collapse));
         var stage = new Grid();
         stage.Children.Add(viewport);
         stage.Children.Add(grid);
+        stage.Children.Add(moveBar);
         stage.Children.Add(hud);
         stage.Children.Add(unlock);
         Content = new Border
@@ -127,6 +135,8 @@ internal sealed class PinWindow : Window
             ReleaseMouseCapture();
         };
         MouseWheel += OnWheel;
+        MouseEnter += (_, _) => moveBar.SetHovered(true, ghost.IsActive);
+        MouseLeave += (_, _) => moveBar.SetHovered(false, ghost.IsActive);
         KeyDown += OnKey;
         ghostTimer.Tick += (_, _) => UpdateGhostHitTest();
         Closed += (_, _) =>
@@ -244,6 +254,14 @@ internal sealed class PinWindow : Window
         // 网格按屏幕点数判断：一个图像像素至少占 5 个设备无关像素才画
         var cell = PinLoupe.CellSize(cw, image.PixelWidth);
         grid.Update(new Rect(offset.X, offset.Y, cw, ch), image.PixelWidth, image.PixelHeight, PinLoupe.ShowsGrid(zoom, cell));
+        moveBar.UpdateLayout(view.Width, view.Height, (int)Math.Round(zoom * 100), isBeautified);
+    }
+
+    private void BeginWindowDrag()
+    {
+        if (ghost.IsActive) return;
+        try { DragMove(); }
+        catch (InvalidOperationException) { }
     }
 
     private void OnWheel(object sender, MouseWheelEventArgs e)

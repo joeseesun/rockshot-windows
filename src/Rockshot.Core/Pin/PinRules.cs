@@ -459,6 +459,23 @@ public sealed class PinShelfSelection<TId> where TId : notnull
 }
 
 // ============================================================
+// MARK: - Responsive Chrome Density
+// ============================================================
+
+/// <summary>钉图根据当前显示尺寸自动切换的三档控件密度（与 macOS 保持一致）。</summary>
+public enum PinChromeDensity { Full, Compact, Micro }
+
+public static class PinChromeLayout
+{
+    public static PinChromeDensity Resolve(double viewportWidth, double viewportHeight)
+    {
+        if (viewportWidth >= 240 && viewportHeight >= 220) return PinChromeDensity.Full;
+        if (viewportWidth >= 140 && viewportHeight >= 100) return PinChromeDensity.Compact;
+        return PinChromeDensity.Micro;
+    }
+}
+
+// ============================================================
 // MARK: - Keys & HUD
 // ============================================================
 
