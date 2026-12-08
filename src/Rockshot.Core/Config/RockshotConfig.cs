@@ -109,15 +109,13 @@ public sealed class RockshotConfig
         public bool HideDesktopIcons { get; set; }
     }
 
-    /// <summary>
-    /// [capture.translate] 段。target_language 与 selected_engine 与 mac 同名；
-    /// selected_engine 原样保存（mac 的 custom:UUID 等值不会被改写），Windows 只认 free:google、free:bilibili、endpoint。
-    /// endpoint_base_url、endpoint_model 为 Windows 独有，API Key 存在 Windows 凭据管理器里，不进配置文件。
-    /// </summary>
     public sealed class TranslateSection
     {
+        public string SelectedEngine { get; set; } = "free:google";
+        public List<string> EnabledEngines { get; set; } = ["free:google"];
+        public string PrimaryLanguage { get; set; } = "system";
+        public string SecondaryLanguage { get; set; } = "en";
         public string TargetLanguage { get; set; } = "";
-        public string SelectedEngine { get; set; } = "builtin";
         public string EndpointBaseUrl { get; set; } = "";
         public string EndpointModel { get; set; } = "";
     }

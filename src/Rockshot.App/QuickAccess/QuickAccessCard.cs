@@ -22,7 +22,7 @@ namespace Rockshot.App.QuickAccess;
 
 internal sealed class QuickAccessCard : Border
 {
-    private const double CardWidth = 248;
+    private const double CardWidth = 268;
     private readonly IQuickAccessActions actions;
     private readonly RockshotConfig.QuickAccessSection settings;
     private readonly Image thumbnail = new() { Stretch = Stretch.Uniform };
@@ -66,6 +66,7 @@ internal sealed class QuickAccessCard : Border
         buttons.Children.Add(dim);
         var center = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         center.Children.Add(PillButton(L10n.T("qa.copy"), () => { actions.Copy(Capture); Dismiss(); }));
+        center.Children.Add(PillButton(L10n.T("qa.translate"), () => { actions.Translate(Capture); Dismiss(); }));
         center.Children.Add(PillButton(capture.IsTemporary ? L10n.T("qa.save") : L10n.T("qa.showInFolder"), SaveOrReveal));
         buttons.Children.Add(center);
         buttons.Children.Add(CornerButton(Glyphs.Close, L10n.T("qa.dismiss"), HorizontalAlignment.Left, VerticalAlignment.Top, Dismiss));
@@ -175,8 +176,8 @@ internal sealed class QuickAccessCard : Border
         var b = new Button
         {
             Content = text,
-            Margin = new Thickness(4),
-            Padding = new Thickness(12, 5, 12, 5),
+            Margin = new Thickness(3),
+            Padding = new Thickness(10, 5, 10, 5),
             Cursor = Cursors.Hand,
             FontSize = 12,
             FontWeight = FontWeights.SemiBold,

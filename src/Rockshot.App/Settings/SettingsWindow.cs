@@ -1,6 +1,6 @@
 /**
- * [INPUT]: 依赖 Shell/AppServices（Config、SaveConfig、Hotkeys）、Settings/SettingsControls、Rockshot.Core（CaptureNaming、ShortcutAction）、Infrastructure/L10n、Updates/UpdateService
- * [OUTPUT]: SettingsWindow（左侧分页导航：通用、截图、快速访问、剪贴板、快捷键、高级、关于）
+ * [INPUT]: 依赖 Shell/AppServices（Config、SaveConfig、Hotkeys）、Settings/SettingsControls 与 SettingsTranslateControls、Rockshot.Core（CaptureNaming、ShortcutAction）、Infrastructure/L10n、Updates/UpdateService
+ * [OUTPUT]: SettingsWindow（左侧分页导航：通用、截图、快速访问、剪贴板、快捷键、高级、关于；支持直接定位到「截图翻译」分段）
  * [POS]: 全部设置的界面。每个控件改动即写入 AppServices.Config 并 SaveConfig，没有「应用」按钮。
  *        卡片式布局，不常用的块放在「高级」页；对应 macOS 性能规则第 4 条（不用分组 Form 与常驻动画）。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -9,12 +9,12 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using Rockshot.App.Infrastructure;
 using Rockshot.App.Shell;
 using Rockshot.App.Theme;
 using Rockshot.App.Updates;
-using Rockshot.Core.Translate;
 using Rockshot.Core.Capture;
 using Rockshot.Core.Config;
 using Rockshot.Core.Storage;
@@ -28,6 +28,7 @@ internal sealed class SettingsWindow : Window
     private readonly ContentControl page = new();
     private readonly ListBox nav = new();
     private readonly (string Key, Func<FrameworkElement> Build)[] pages;
+    private FrameworkElement? translateSectionAnchor;
     private RockshotConfig C => services.Config;
 
     public static void ShowSingle(AppServices services, string? section = null)
@@ -35,7 +36,9 @@ internal sealed class SettingsWindow : Window
         instance ??= new SettingsWindow(services);
         instance.Show();
         if (instance.WindowState == WindowState.Minimized) instance.WindowState = WindowState.Normal;
+        instance.Topmost = true;
         instance.Activate();
+        instance.Topmost = false;
         if (section is not null) instance.Navigate(section);
     }
 
@@ -96,14 +99,20 @@ internal sealed class SettingsWindow : Window
 
     public void Navigate(string key)
     {
+        var scrollToTranslate = key.Equals("translate", StringComparison.OrdinalIgnoreCase);
+        var targetPage = scrollToTranslate ? "capture" : key;
         foreach (ListBoxItem item in nav.Items)
         {
-            if ((string)item.Tag == key)
+            if ((string)item.Tag == targetPage)
             {
-                if (ReferenceEquals(nav.SelectedItem, item)) RenderPage(key);
+                if (ReferenceEquals(nav.SelectedItem, item)) RenderPage(targetPage);
                 else nav.SelectedItem = item;
                 break;
             }
+        }
+        if (scrollToTranslate)
+        {
+            Dispatcher.BeginInvoke(() => translateSectionAnchor?.BringIntoView(), DispatcherPriority.Loaded);
         }
     }
 
@@ -198,21 +207,11 @@ internal sealed class SettingsWindow : Window
                 v => { C.Recording.CountdownSeconds = int.Parse(v); Save(); }),
             SettingsControls.Toggle(L10n.T("settings.rec.hideIcons"), L10n.T("settings.rec.hideIconsHint"), C.Recording.HideDesktopIcons, v => { C.Recording.HideDesktopIcons = v; Save(); })));
 
-        p.Children.Add(SettingsControls.SectionLabel(L10n.T("settings.translate")));
-        (string, string)[] targets = [("", L10n.T("settings.tr.auto")), .. TranslationLanguage.All.Select(l => (l.Code, l.NativeName))];
-        p.Children.Add(SettingsControls.Card(
-            SettingsControls.Choice(L10n.T("settings.tr.target"), L10n.T("settings.tr.targetHint"), targets, C.Translate.TargetLanguage,
-                v => { C.Translate.TargetLanguage = v; Save(); }),
-            SettingsControls.Choice(L10n.T("settings.tr.engine"), L10n.T("settings.tr.engineHint"),
-                [("free:google", L10n.T("settings.tr.google")), ("free:bilibili", L10n.T("settings.tr.bilibili")), ("endpoint", L10n.T("settings.tr.endpoint"))],
-                TranslationText.EngineKey(TranslationText.ParseEngine(C.Translate.SelectedEngine)),
-                v => { C.Translate.SelectedEngine = v; Save(); }),
-            SettingsControls.Text(L10n.T("settings.tr.baseUrl"), "https://api.openai.com/v1", C.Translate.EndpointBaseUrl,
-                v => { C.Translate.EndpointBaseUrl = v.Trim(); Save(); }),
-            SettingsControls.Text(L10n.T("settings.tr.model"), null, C.Translate.EndpointModel,
-                v => { C.Translate.EndpointModel = v.Trim(); Save(); }),
-            SettingsControls.Secret(L10n.T("settings.tr.apiKey"), L10n.T("settings.tr.apiKeyHint"), Translate.TranslationService.ApiKey is not null,
-                v => Translate.TranslationService.ApiKey = v)));
+        var translateGroup = new StackPanel();
+        translateGroup.Children.Add(SettingsControls.SectionLabel(L10n.T("settings.translate")));
+        translateGroup.Children.Add(SettingsTranslateControls.BuildCard(C.Translate, Save));
+        translateSectionAnchor = translateGroup;
+        p.Children.Add(translateGroup);
 
         p.Children.Add(SettingsControls.SectionLabel(L10n.T("settings.history")));
         p.Children.Add(SettingsControls.Card(

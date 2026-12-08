@@ -130,6 +130,12 @@ public class ConfigTests
         var c = new ConfigStore(System.IO.Path.Combine(dir.Path, "none.toml")).Load(out var issues);
         Assert.Empty(issues);
         Assert.Equal("Ctrl+Shift+4", c.Shortcuts[ShortcutAction.Area]);
+        Assert.Equal("Alt+Shift+2", c.Shortcuts[ShortcutAction.Translate]);
+        Assert.Equal("free:google", c.Translate.SelectedEngine);
+        Assert.Equal(["free:google"], c.Translate.EnabledEngines);
+        Assert.Equal("system", c.Translate.PrimaryLanguage);
+        Assert.Equal("en", c.Translate.SecondaryLanguage);
+        Assert.Equal("", c.Translate.TargetLanguage);
         Assert.True(c.AfterCapture.CopyFile);
     }
 
@@ -225,5 +231,48 @@ public class ConfigTests
         var reloaded = new ConfigStore(cfgPath).Load(out var reloadIssues);
         Assert.Empty(reloadIssues);
         Assert.Equal(AppPaths.NormalizeExportLocation(customDir), reloaded.General.ExportLocation);
+    }
+
+    [Fact]
+    public void TranslateSectionRoundTripsMultiEnginesAndLanguagePair()
+    {
+        using var dir = new TempDir();
+        var cfgPath = System.IO.Path.Combine(dir.Path, "config.toml");
+        var store = new ConfigStore(cfgPath);
+        var cfg = store.Load(out var issues);
+        Assert.Empty(issues);
+
+        cfg.Translate.SelectedEngine = "free:google";
+        cfg.Translate.EnabledEngines = ["free:google", "free:bilibili", "endpoint"];
+        cfg.Translate.PrimaryLanguage = "zh-CN";
+        cfg.Translate.SecondaryLanguage = "ja";
+        cfg.Translate.TargetLanguage = "";
+        cfg.Translate.EndpointBaseUrl = "https://api.example.com/v1";
+        cfg.Translate.EndpointModel = "gpt-4.1-mini";
+        store.Save(cfg);
+
+        var toml = File.ReadAllText(cfgPath);
+        Assert.Contains("enabled_engines", toml);
+        Assert.Contains("primary_language = \"zh-CN\"", toml);
+        Assert.Contains("secondary_language = \"ja\"", toml);
+
+        var reloaded = new ConfigStore(cfgPath).Load(out var reloadIssues);
+        Assert.Empty(reloadIssues);
+        Assert.Equal("free:google", reloaded.Translate.SelectedEngine);
+        Assert.Equal(["free:google", "free:bilibili", "endpoint"], reloaded.Translate.EnabledEngines);
+        Assert.Equal("zh-CN", reloaded.Translate.PrimaryLanguage);
+        Assert.Equal("ja", reloaded.Translate.SecondaryLanguage);
+        Assert.Equal("", reloaded.Translate.TargetLanguage);
+        Assert.Equal("https://api.example.com/v1", reloaded.Translate.EndpointBaseUrl);
+        Assert.Equal("gpt-4.1-mini", reloaded.Translate.EndpointModel);
+
+        // 旧配置未写 enabled_engines 或写了空数组时回退到 [selected_engine]
+        var (legacy, _, legacyIssues) = ConfigStore.Parse("""
+            [capture.translate]
+            selected_engine = "free:bilibili"
+            enabled_engines = []
+            """);
+        Assert.Empty(legacyIssues);
+        Assert.Equal(["free:bilibili"], legacy!.Translate.EnabledEngines);
     }
 }

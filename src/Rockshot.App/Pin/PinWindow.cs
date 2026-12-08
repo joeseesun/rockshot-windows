@@ -4,8 +4,8 @@
  * [OUTPUT]: PinWindow（Open 把图片钉在屏幕上；超级钉图命令 Perform）
  * [POS]: 钉图：置顶、无边框，左键拖动窗口、双击或 Esc 关闭。截图后钉图时放回原位，按物理像素 1:1 显示。
  *        滚轮缩放：窗口先随之变大，顶到工作区 90% 后改为窗口内放大（锚在光标处），中键拖动平移；≥300% 最近邻并叠像素网格。
- *        T 穿透临摹（半透明、点击落到下层，右上角热区或按住 Alt 可解锁）、[ ] 与 Ctrl+滚轮调透明度、
- *        E 或拖到屏幕边缘折叠成细条、O 识别文字并复制。数值全部来自 Core PinRules，与 macOS 超级钉图一致。
+ *        T 识别文字并在钉图旁打开 Bob 式悬浮翻译窗（不改动原钉图）、[ ] 与 Ctrl+滚轮调透明度、
+ *        E 或拖到屏幕边缘收纳至暂存架、O 识别文字并复制。数值全部来自 Core PinRules，与 macOS 超级钉图一致。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 using System.Windows;
@@ -56,6 +56,8 @@ internal sealed class PinWindow : Window
 
     /// <summary>需要用标注打开时回调（由 AppController 注入）。</summary>
     public static Action<BitmapSource>? OpenInEditor { get; set; }
+    /// <summary>钉图识别出文字后在钉图旁打开悬浮翻译窗（由 AppController 注入）。</summary>
+    public static Action<string, Int32Rect>? TranslateRecognizedText { get; set; }
     /// <summary>读取与保存配置（供边框美化记忆上次选择）。</summary>
     public static Func<RockshotConfig>? ConfigAccessor { get; set; }
     public static Action? SaveConfigAction { get; set; }
@@ -85,11 +87,12 @@ internal sealed class PinWindow : Window
         img = new Image { Source = this.image, Stretch = Stretch.Fill };
         RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
         viewport.Children.Add(img);
-        unlock = new PinUnlockPill(() => Perform(PinKey.ToggleGhost));
+        unlock = new PinUnlockPill(() => SetGhost(false));
         moveBar = new PinMoveControlBar(
             onDragStart: BeginWindowDrag,
             onClose: Close,
             onResetZoom: () => ZoomAt(1),
+            onTranslate: () => Perform(PinKey.TranslateText),
             onToggleBeautify: () => Perform(PinKey.ToggleBeautify),
             onCollapse: () => Perform(PinKey.Collapse));
         var stage = new Grid();
@@ -384,7 +387,7 @@ internal sealed class PinWindow : Window
     {
         switch (key)
         {
-            case PinKey.ToggleGhost: SetGhost(!ghost.IsActive); break;
+            case PinKey.TranslateText: _ = TranslateTextAsync(); break;
             case PinKey.OpacityDown: SetOpacity(PinOpacity.Adjust(Opacity, -PinOpacity.Step)); break;
             case PinKey.OpacityUp: SetOpacity(PinOpacity.Adjust(Opacity, PinOpacity.Step)); break;
             case PinKey.Collapse: TuckToRightShelf(); break;
@@ -494,6 +497,37 @@ internal sealed class PinWindow : Window
         hud.Show(new PinHud(PinHudKind.CopiedText, text.Split('\n').Length));
     }
 
+    private async Task TranslateTextAsync()
+    {
+        hud.Show(new PinHud(PinHudKind.Recognizing));
+        var text = "";
+        try
+        {
+            if (OcrService.IsAvailable) text = (await OcrService.RecognizeAsync(cleanImage)).Trim();
+        }
+        catch (Exception e)
+        {
+            Log.Warn($"Pin translate OCR failed: {e.Message}");
+        }
+        if (text.Length == 0)
+        {
+            hud.Show(new PinHud(PinHudKind.NoText));
+            return;
+        }
+        hud.Hide();
+        TranslateRecognizedText?.Invoke(text, PhysicalImageRect());
+    }
+
+    private Int32Rect PhysicalImageRect()
+    {
+        var s = Scale;
+        var pad = (int)Math.Round(Inset * s);
+        if (hwnd != IntPtr.Zero && Native.GetWindowRect(hwnd, out var wr))
+            return new Int32Rect(wr.Left + pad, wr.Top + pad, Math.Max(1, wr.Width - pad * 2), Math.Max(1, wr.Height - pad * 2));
+        var frame = ImageFrame();
+        return new Int32Rect((int)Math.Round(frame.X * s), (int)Math.Round(frame.Y * s), Math.Max(1, (int)Math.Round(frame.Width * s)), Math.Max(1, (int)Math.Round(frame.Height * s)));
+    }
+
     // ============================================================
     // MARK: - Edge collapse
     // ============================================================
@@ -575,6 +609,7 @@ internal sealed class PinWindow : Window
         }
         Add("pin.copy", () => ClipboardWriter.WriteImage(image, null, ingest: true));
         Add("pin.ocr", () => Perform(PinKey.RecognizeText));
+        Add("pin.translate", () => Perform(PinKey.TranslateText));
         Add("pin.edit", () => { OpenInEditor?.Invoke(image); Close(); });
         menu.Items.Add(new Separator());
         var beautifyItem = new MenuItem { Header = L10n.T("pin.beautify"), IsCheckable = true, IsChecked = isBeautified };

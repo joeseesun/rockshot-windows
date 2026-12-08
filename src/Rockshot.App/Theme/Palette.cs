@@ -26,6 +26,7 @@ internal static class Palette
         ["Rs.Stroke"] = ("#EAEAEA", "#262626"),
         ["Rs.Accent"] = ("#2563EB", "#3B82F6"),
         ["Rs.OnAccent"] = ("#FFFFFF", "#FFFFFF"),
+        ["Rs.Success"] = ("#16A34A", "#4ADE80"),
         ["Rs.Danger"] = ("#DC2626", "#F87171"),
         ["Rs.ChipBg"] = ("#F1F1F1", "#262626"),
         ["Rs.Overlay"] = ("#E6FFFFFF", "#E60A0A0A"),

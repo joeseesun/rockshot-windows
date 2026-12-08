@@ -1,11 +1,13 @@
 /**
- * [INPUT]: 依赖 System.Text.Json、Text/OcrText.IsCjk
- * [OUTPUT]: TranslationLanguage（目标语言表）、TranslationEngine、TranslationText（自动选目标语言、Google 语言码、
- *           gtx 响应解析、Chat Completions 请求与响应、提示词、按长度分块）
- * [POS]: 截图翻译的纯逻辑，网络请求在 App 层 TranslationService。规则与 macOS 版 FreeWebTranslator、
- *        RemoteTranslationProvider 一致：同一提示词、同一 Google 语言码规范、直连失败走 elon.qiaomu.ai 中转。
+ * [INPUT]: 依赖 System.Text.Json、Text/OcrText.IsCjk、Translate/TranslationProviderCatalog 的协议枚举
+ * [OUTPUT]: TranslationLanguage（语言表）、TranslationEngine、TranslationGuidanceKind、TranslationGuidance、
+ *           TranslationText（第一/第二语言对解析、30% 汉字混合中英双向目标判定与假名/谚文守卫、同语种目标引导判定、
+ *           PDF 硬回车合并 MergeLineBreaks、多服务解析、Google 语言码与 TTS 分片地址、gtx 响应解析、
+ *           OpenAI Chat Completions 与 Anthropic Messages 请求/响应、模型发现 URL 与 JSON 解析、句界优先无损分块）
+ * [POS]: Bob 式截图翻译的纯逻辑核心，网络与音频播放在 App 层 TranslationService / TranslationSpeechPlayer。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -30,22 +32,42 @@ public sealed record TranslationLanguage(string Code, string EnglishName, string
         All.FirstOrDefault(l => l.Code.Equals(code, StringComparison.OrdinalIgnoreCase)) ?? new(code, code, code);
 }
 
-/// <summary>config 里的 selected_engine。mac 的 builtin / global 在 Windows 上等同免费 Google。</summary>
 public enum TranslationEngine { FreeGoogle, FreeBilibili, Endpoint }
+
+public enum TranslationGuidanceKind
+{
+    None,
+    SameLanguageFixedTarget,
+    AutoPairPrimaryToSecondary,
+}
+
+public sealed record TranslationGuidance(
+    TranslationGuidanceKind Kind,
+    string LanguageCode,
+    IReadOnlyList<string> SuggestedTargets,
+    bool ShowEnableAutoPair = false)
+{
+    public static readonly TranslationGuidance None = new(TranslationGuidanceKind.None, string.Empty, []);
+}
 
 public static class TranslationText
 {
     public const string GoogleEndpoint = "https://translate.googleapis.com/translate_a/single";
+    public const string GoogleTtsEndpoint = "https://translate.googleapis.com/translate_tts";
     public const string RelayEndpoint = "https://elon.qiaomu.ai/api/tr";
     public const string BilibiliBaseUrl = "https://index-translate.bilibili.com/v1";
     public const string BilibiliModel = "Index-Translate-35B-A3B";
     public const int DirectChunkLimit = 3200;
     public const int RelayChunkLimit = 280;
+    public const int LlmChunkLimit = 4800;
+    public const int TtsChunkLimit = 180;
+    public const int AnthropicDefaultMaxTokens = 4096;
 
-    public static TranslationEngine ParseEngine(string persisted) => persisted switch
+    public static TranslationEngine ParseEngine(string persisted) => persisted.Trim().ToLowerInvariant() switch
     {
         "free:bilibili" => TranslationEngine.FreeBilibili,
         "endpoint" => TranslationEngine.Endpoint,
+        "free:google" or "builtin" or "global" => TranslationEngine.FreeGoogle,
         _ => TranslationEngine.FreeGoogle,
     };
 
@@ -56,25 +78,218 @@ public static class TranslationText
         _ => "free:google",
     };
 
-    /// <summary>
-    /// 目标语言。配置为空表示自动：原文以中文为主就译成英文，否则译成界面语言（中文界面 → 简体中文，其他 → 英文）。
-    /// </summary>
-    public static string ResolveTarget(string configured, string text, bool chineseUi)
+    public static IReadOnlyList<TranslationEngine> ResolveEnabledEngines(IReadOnlyList<string>? enabledEngines, string selectedEngine)
     {
-        if (!string.IsNullOrWhiteSpace(configured)) return configured;
-        var letters = text.Count(char.IsLetter);
-        var cjk = text.Count(Text.OcrText.IsCjk);
-        var mostlyChinese = letters > 0 && cjk * 2 >= letters;
-        if (mostlyChinese) return "en";
-        return chineseUi ? "zh-CN" : "en";
+        var resolved = new List<TranslationEngine>();
+        if (enabledEngines is not null)
+        {
+            foreach (var raw in enabledEngines)
+            {
+                if (string.IsNullOrWhiteSpace(raw)) continue;
+                var engine = ParseEngine(raw);
+                if (!resolved.Contains(engine)) resolved.Add(engine);
+            }
+        }
+        if (resolved.Count == 0) resolved.Add(ParseEngine(selectedEngine));
+        return resolved;
+    }
+
+    public static (string Primary, string Secondary) ResolveLanguagePair(string primaryConfig, string secondaryConfig, bool chineseUi)
+    {
+        var primary = string.IsNullOrWhiteSpace(primaryConfig) || primaryConfig.Trim().Equals("system", StringComparison.OrdinalIgnoreCase)
+            ? (chineseUi ? "zh-CN" : "en")
+            : CanonicalLanguageCode(primaryConfig.Trim());
+
+        var secondary = string.IsNullOrWhiteSpace(secondaryConfig) || secondaryConfig.Trim().Equals("system", StringComparison.OrdinalIgnoreCase)
+            ? "en"
+            : CanonicalLanguageCode(secondaryConfig.Trim());
+
+        if (secondary.Equals(primary, StringComparison.OrdinalIgnoreCase))
+            secondary = primary.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ? "en" : "zh-CN";
+
+        return (primary, secondary);
+    }
+
+    public static string ResolveTarget(
+        string configuredTarget,
+        string primaryConfig,
+        string secondaryConfig,
+        string sourceText,
+        bool chineseUi,
+        string? sourceOverride = null)
+    {
+        if (!string.IsNullOrWhiteSpace(configuredTarget)) return CanonicalLanguageCode(configuredTarget.Trim());
+
+        var (primary, secondary) = ResolveLanguagePair(primaryConfig, secondaryConfig, chineseUi);
+        if (!string.IsNullOrWhiteSpace(sourceOverride) && !sourceOverride.Trim().Equals("auto", StringComparison.OrdinalIgnoreCase))
+        {
+            var normalizedSource = CanonicalLanguageCode(sourceOverride.Trim());
+            return normalizedSource.Equals(primary, StringComparison.OrdinalIgnoreCase) ? secondary : primary;
+        }
+
+        return IsPredominantlyLanguage(primary, sourceText) ? secondary : primary;
+    }
+
+    public static TranslationGuidance EvaluateGuidance(
+        string sessionTarget,
+        string primaryConfig,
+        string secondaryConfig,
+        string sourceText,
+        bool chineseUi,
+        string? sourceOverride = null)
+    {
+        if (string.IsNullOrWhiteSpace(sourceText))
+            return TranslationGuidance.None;
+
+        var (primary, secondary) = ResolveLanguagePair(primaryConfig, secondaryConfig, chineseUi);
+        if (!string.IsNullOrWhiteSpace(sessionTarget))
+        {
+            var fixedTarget = CanonicalLanguageCode(sessionTarget.Trim());
+            var sameAsFixed = !string.IsNullOrWhiteSpace(sourceOverride) && !sourceOverride.Trim().Equals("auto", StringComparison.OrdinalIgnoreCase)
+                ? CanonicalLanguageCode(sourceOverride.Trim()).Equals(fixedTarget, StringComparison.OrdinalIgnoreCase)
+                : IsPredominantlyLanguage(fixedTarget, sourceText);
+
+            if (!sameAsFixed) return TranslationGuidance.None;
+
+            string[] candidates = ["en", "zh-CN", "ja", "ko", "zh-TW"];
+            var pills = candidates
+                .Where(c => !c.Equals(fixedTarget, StringComparison.OrdinalIgnoreCase)
+                            && !(fixedTarget.StartsWith("zh", StringComparison.OrdinalIgnoreCase) && c == "zh-CN"))
+                .Take(3)
+                .ToList();
+            return new TranslationGuidance(TranslationGuidanceKind.SameLanguageFixedTarget, fixedTarget, pills, ShowEnableAutoPair: true);
+        }
+
+        var effectiveTarget = ResolveTarget(string.Empty, primaryConfig, secondaryConfig, sourceText, chineseUi, sourceOverride);
+        if (effectiveTarget.Equals(secondary, StringComparison.OrdinalIgnoreCase))
+        {
+            string[] candidates = ["ja", "ko", "zh-TW", "en", "zh-CN", "fr", "de"];
+            var pills = candidates
+                .Where(c => !c.Equals(primary, StringComparison.OrdinalIgnoreCase)
+                            && !c.Equals(secondary, StringComparison.OrdinalIgnoreCase))
+                .Take(3)
+                .ToList();
+            return new TranslationGuidance(TranslationGuidanceKind.AutoPairPrimaryToSecondary, effectiveTarget, pills);
+        }
+
+        return TranslationGuidance.None;
+    }
+
+    public static bool IsPredominantlyLanguage(string langCode, string text)
+    {
+        int letters = 0, han = 0, kana = 0, hangul = 0, asciiLatin = 0, cyrillic = 0;
+        foreach (var c in text)
+        {
+            if (IsHan(c)) { han++; letters++; }
+            else if (IsKana(c)) { kana++; letters++; }
+            else if (IsHangul(c)) { hangul++; letters++; }
+            else if (IsAsciiLatin(c)) { asciiLatin++; letters++; }
+            else if (c is >= '\u0400' and <= '\u04FF' && char.IsLetter(c)) { cyrillic++; letters++; }
+            else if (char.IsLetter(c)) { letters++; }
+        }
+        if (letters == 0) return false;
+
+        var lower = langCode.ToLowerInvariant();
+        if (lower.StartsWith("zh"))
+            return han * 100 >= letters * 30 && (kana + hangul) * 100 < han * 15;
+        if (lower.StartsWith("en"))
+            return asciiLatin * 100 >= letters * 85;
+        if (lower.StartsWith("ja"))
+            return kana > 0 && (han + kana) * 100 >= letters * 80;
+        if (lower.StartsWith("ko"))
+            return hangul * 100 >= letters * 70;
+        if (lower.StartsWith("ru"))
+            return cyrillic * 100 >= letters * 80;
+        return false;
+    }
+
+    private static bool IsHan(char c) =>
+        c is (>= '\u4E00' and <= '\u9FFF')
+        or (>= '\u3400' and <= '\u4DBF')
+        or (>= '\uF900' and <= '\uFAFF');
+
+    private static bool IsKana(char c) =>
+        c is (>= '\u3040' and <= '\u309F')
+        or (>= '\u30A0' and <= '\u30FF')
+        or (>= '\u31F0' and <= '\u31FF')
+        or (>= '\uFF66' and <= '\uFF9F');
+
+    private static bool IsHangul(char c) =>
+        c is (>= '\uAC00' and <= '\uD7AF')
+        or (>= '\u1100' and <= '\u11FF')
+        or (>= '\u3130' and <= '\u318F');
+
+    private static bool IsAsciiLatin(char c) =>
+        c is (>= 'A' and <= 'Z') or (>= 'a' and <= 'z');
+
+    private static string CanonicalLanguageCode(string code)
+    {
+        var google = GoogleCode(code);
+        var match = TranslationLanguage.All.FirstOrDefault(l => l.Code.Equals(google, StringComparison.OrdinalIgnoreCase));
+        return match?.Code ?? google;
     }
 
     public static string GoogleCode(string code)
     {
-        var lower = code.ToLowerInvariant();
+        var lower = code.Trim().ToLowerInvariant();
         if (lower.StartsWith("zh-hant") || lower.StartsWith("zh-tw") || lower.StartsWith("zh-hk")) return "zh-TW";
         if (lower.StartsWith("zh")) return "zh-CN";
-        return code;
+        return code.Trim();
+    }
+
+    public static string GoogleTtsUrl(string chunk, string langCode)
+    {
+        var tl = GoogleCode(string.IsNullOrWhiteSpace(langCode) || langCode.Equals("auto", StringComparison.OrdinalIgnoreCase) ? "en" : langCode);
+        return $"{GoogleTtsEndpoint}?ie=UTF-8&client=tw-ob&tl={Uri.EscapeDataString(tl)}&q={Uri.EscapeDataString(chunk)}";
+    }
+
+    public static List<string> TtsChunks(string text, int maxChars = TtsChunkLimit)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return [];
+        return Chunk(text.Trim(), maxChars)
+            .Select(c => c.Trim())
+            .Where(c => c.Length > 0)
+            .ToList();
+    }
+
+    public static string MergeLineBreaks(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+        var normalized = text.Replace("\r\n", "\n").Replace('\r', '\n');
+        var lines = normalized.Split('\n');
+        var paragraphs = new List<string>();
+        var current = new StringBuilder();
+
+        void FlushParagraph()
+        {
+            if (current.Length == 0) return;
+            paragraphs.Add(current.ToString());
+            current.Clear();
+        }
+
+        foreach (var rawLine in lines)
+        {
+            var trimmed = rawLine.Trim();
+            if (trimmed.Length == 0)
+            {
+                FlushParagraph();
+                continue;
+            }
+            if (current.Length == 0)
+            {
+                current.Append(trimmed);
+                continue;
+            }
+            var prev = current[^1];
+            var next = trimmed[0];
+            var omitSpace = (Text.OcrText.IsCjk(prev) && Text.OcrText.IsCjk(next))
+                            || (prev == '-' && char.IsLetter(next))
+                            || prev is '/' or '(' or '[' or '“' or '‘';
+            if (!omitSpace) current.Append(' ');
+            current.Append(trimmed);
+        }
+        FlushParagraph();
+        return string.Join("\n\n", paragraphs);
     }
 
     /// <summary>gtx 响应形如 [[["译文","原文",...],...],...]，拼接第一层每段的第 0 项。</summary>
@@ -89,18 +304,50 @@ public static class TranslationText
         catch (JsonException) { return null; }
     }
 
-    /// <summary>与 macOS 版同一提示词。</summary>
-    public static string Prompt(string text, string targetCode)
+    public static string Prompt(string text, string targetCode, string? sourceAppName = null, string? sourceCode = null)
     {
         var target = TranslationLanguage.Find(targetCode);
-        return $"Translate the text between <text> tags into {target.EnglishName} ({target.Code}). " +
-               "Keep the original line breaks and paragraph structure. " +
-               "Output only the translation, with no explanation, no quotes, and no tags.\n<text>\n" + text + "\n</text>";
+        var sb = new StringBuilder();
+        sb.Append($"Translate the text between <text> tags into {target.EnglishName} ({target.Code}). ");
+        if (!string.IsNullOrWhiteSpace(sourceCode) && !sourceCode.Trim().Equals("auto", StringComparison.OrdinalIgnoreCase))
+        {
+            var source = TranslationLanguage.Find(sourceCode.Trim());
+            sb.Append($"The source language is {source.EnglishName} ({source.Code}). ");
+        }
+        if (!string.IsNullOrWhiteSpace(sourceAppName))
+            sb.Append($"Source application context: {sourceAppName.Trim()}. ");
+        sb.Append("Keep the original line breaks and paragraph structure. ");
+        sb.Append("Output only the translation, with no explanation, no quotes, and no tags.\n<text>\n");
+        sb.Append(text);
+        sb.Append("\n</text>");
+        return sb.ToString();
+    }
+
+    public static TranslationEndpointProtocol DetectProtocol(string? baseUrl)
+    {
+        if (string.IsNullOrWhiteSpace(baseUrl))
+            return TranslationEndpointProtocol.OpenAiCompatible;
+        var trimmed = baseUrl.Trim();
+        var qIndex = trimmed.IndexOf('?');
+        if (qIndex >= 0) trimmed = trimmed[..qIndex];
+        trimmed = trimmed.TrimEnd('/');
+        if (trimmed.Contains("api.anthropic.com", StringComparison.OrdinalIgnoreCase)
+            || trimmed.EndsWith("/messages", StringComparison.OrdinalIgnoreCase))
+            return TranslationEndpointProtocol.AnthropicMessages;
+        return TranslationEndpointProtocol.OpenAiCompatible;
     }
 
     public static string ChatRequest(string model, string prompt) => new JsonObject
     {
         ["model"] = model,
+        ["temperature"] = 0.2,
+        ["messages"] = new JsonArray(new JsonObject { ["role"] = "user", ["content"] = prompt }),
+    }.ToJsonString();
+
+    public static string AnthropicRequest(string model, string prompt, int maxTokens = AnthropicDefaultMaxTokens) => new JsonObject
+    {
+        ["model"] = model,
+        ["max_tokens"] = maxTokens,
         ["temperature"] = 0.2,
         ["messages"] = new JsonArray(new JsonObject { ["role"] = "user", ["content"] = prompt }),
     }.ToJsonString();
@@ -115,19 +362,134 @@ public static class TranslationText
         catch (Exception e) when (e is JsonException or InvalidOperationException) { return null; }
     }
 
-    /// <summary>按行切块，每块不超过 limit 个字符；超长的单行按 limit 硬切。</summary>
+    public static string? ParseAnthropic(string json)
+    {
+        try
+        {
+            if (JsonNode.Parse(json)?["content"] is not JsonArray blocks || blocks.Count == 0)
+                return null;
+            var sb = new StringBuilder();
+            foreach (var block in blocks.OfType<JsonObject>())
+            {
+                var type = block["type"]?.GetValue<string>();
+                if (type is not null && !type.Equals("text", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (block["text"]?.GetValue<string>() is { Length: > 0 } piece)
+                    sb.Append(piece);
+            }
+            var result = sb.ToString().Trim();
+            return result.Length == 0 ? null : result;
+        }
+        catch (Exception e) when (e is JsonException or InvalidOperationException) { return null; }
+    }
+
+    public static IReadOnlyList<string> ModelsDiscoveryUrls(string baseUrl)
+    {
+        if (string.IsNullOrWhiteSpace(baseUrl)) return [];
+        var trimmed = baseUrl.Trim().TrimEnd('/');
+        if (trimmed.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase))
+            trimmed = trimmed[..^"/chat/completions".Length];
+        else if (trimmed.EndsWith("/messages", StringComparison.OrdinalIgnoreCase))
+            trimmed = trimmed[..^"/messages".Length];
+        trimmed = trimmed.TrimEnd('/');
+
+        var urls = new List<string>();
+        if (trimmed.EndsWith("/models", StringComparison.OrdinalIgnoreCase))
+        {
+            urls.Add(trimmed);
+        }
+        else if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) && (string.IsNullOrEmpty(uri.AbsolutePath) || uri.AbsolutePath == "/"))
+        {
+            urls.Add(trimmed + "/v1/models");
+            urls.Add(trimmed + "/models");
+        }
+        else
+        {
+            urls.Add(trimmed + "/models");
+        }
+
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var parsed)
+            && (parsed.Port == 11434
+                || parsed.Host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase)
+                || parsed.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase)))
+        {
+            var origin = $"{parsed.Scheme}://{parsed.Authority}";
+            var ollamaTags = $"{origin}/api/tags";
+            if (!urls.Contains(ollamaTags, StringComparer.OrdinalIgnoreCase))
+                urls.Add(ollamaTags);
+        }
+
+        return urls;
+    }
+
+    public static IReadOnlyList<string> ParseDiscoveredModels(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return [];
+        try
+        {
+            var node = JsonNode.Parse(json);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var result = new List<string>();
+
+            void AddCandidate(string? raw)
+            {
+                if (string.IsNullOrWhiteSpace(raw)) return;
+                var clean = raw.Trim();
+                if (clean.StartsWith("models/", StringComparison.OrdinalIgnoreCase) && clean.Length > "models/".Length)
+                    clean = clean["models/".Length..];
+                if (clean.Length > 0 && seen.Add(clean))
+                    result.Add(clean);
+            }
+
+            void ReadArray(JsonArray arr)
+            {
+                foreach (var item in arr)
+                {
+                    if (item is JsonValue val && val.TryGetValue<string>(out var str))
+                    {
+                        AddCandidate(str);
+                    }
+                    else if (item is JsonObject obj)
+                    {
+                        var id = obj["id"]?.GetValue<string>()
+                                 ?? obj["name"]?.GetValue<string>()
+                                 ?? obj["model"]?.GetValue<string>();
+                        AddCandidate(id);
+                    }
+                }
+            }
+
+            if (node is JsonArray rootArr)
+            {
+                ReadArray(rootArr);
+            }
+            else if (node is JsonObject rootObj)
+            {
+                if (rootObj["data"] is JsonArray dataArr) ReadArray(dataArr);
+                if (rootObj["models"] is JsonArray modelsArr) ReadArray(modelsArr);
+            }
+
+            return result;
+        }
+        catch (Exception e) when (e is JsonException or InvalidOperationException)
+        {
+            return [];
+        }
+    }
+
     public static List<string> Chunk(string text, int limit)
     {
         var chunks = new List<string>();
-        var current = new System.Text.StringBuilder();
-        foreach (var raw in text.Split('\n'))
+        var current = new StringBuilder();
+        foreach (var raw in text.Replace("\r\n", "\n").Split('\n'))
         {
             var line = raw;
             while (line.Length > limit)
             {
                 if (current.Length > 0) { chunks.Add(current.ToString()); current.Clear(); }
-                chunks.Add(line[..limit]);
-                line = line[limit..];
+                var cut = FindSentenceBoundary(line, limit);
+                chunks.Add(line[..cut]);
+                line = line[cut..];
             }
             if (current.Length > 0 && current.Length + 1 + line.Length > limit)
             {
@@ -141,10 +503,33 @@ public static class TranslationText
         return chunks;
     }
 
-    /// <summary>OpenAI 兼容地址补成 …/chat/completions。</summary>
+    private static int FindSentenceBoundary(string line, int limit)
+    {
+        var minCut = Math.Max(1, limit / 2);
+        for (var i = limit - 1; i >= minCut; i--)
+        {
+            if (line[i] is '。' or '！' or '？' or '.' or '!' or '?' or '；' or ';')
+                return i + 1;
+        }
+        for (var i = limit - 1; i >= minCut; i--)
+        {
+            if (line[i] is '，' or ',' or ' ' or '、')
+                return i + 1;
+        }
+        return limit;
+    }
+
     public static string ChatUrl(string baseUrl)
     {
         var trimmed = baseUrl.Trim().TrimEnd('/');
         return trimmed.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase) ? trimmed : trimmed + "/chat/completions";
+    }
+
+    public static string MessagesUrl(string baseUrl)
+    {
+        var trimmed = baseUrl.Trim().TrimEnd('/');
+        if (trimmed.EndsWith("/messages", StringComparison.OrdinalIgnoreCase)) return trimmed;
+        if (trimmed.EndsWith("/v1", StringComparison.OrdinalIgnoreCase)) return trimmed + "/messages";
+        return trimmed + "/v1/messages";
     }
 }

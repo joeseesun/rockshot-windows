@@ -30,20 +30,22 @@ Clipboard/ClipboardMonitor.cs: AddClipboardFormatListener + 120 ms 去抖；支�
 Clipboard/ClipLibrary.cs: 资料库的应用侧门面：入库、按条数/天数/磁盘配额修剪、仅清理复制图片、截图历史、复制、粘贴（Paster 恢复焦点后 SendInput Ctrl+V）、图片 OCR 补全
 Clipboard/ClipboardPanelViewModel.cs: 面板状态：侧栏分类与标签计数、智能搜索与斜杠建议、按天分组、缩略图懒加载、预览
 Clipboard/PasteQueueService.cs: 连续粘贴栈的应用层：Core 状态机接真实剪贴板、低级键盘钩子（只认用户手按的 Ctrl+V）与屏幕底部胶囊
-Clipboard/ClipboardPanel.xaml(.cs): 三栏面板（侧栏、条目、详情），键盘操作，Ctrl+1..9 快速粘贴，右键菜单（含来源应用就地拉黑与仅屏蔽图片）与文本转换
-QuickAccess/QuickAccessManager.cs: 截图后右下角卡片栈，位置与自动关闭由配置决定；IQuickAccessActions 由控制器实现
-QuickAccess/QuickAccessCard.cs: 单张卡片：缩略图、悬停按钮、拖出文件、悬停暂停计时
+Clipboard/ClipboardPanel.xaml(.cs): 三栏面板（侧栏、条目、详情），键盘操作，Ctrl+1..9 快速粘贴，Ctrl+T 与右键翻译文本或图片条目，右键菜单（含来源应用就地拉黑与仅屏蔽图片）与文本转换
+QuickAccess/QuickAccessManager.cs: 截图后右下角卡片栈，位置与自动关闭由配置决定；IQuickAccessActions（含翻译入口）由控制器实现
+QuickAccess/QuickAccessCard.cs: 单张卡片：缩略图、悬停按钮（含复制、翻译、保存/定位、标注、贴图、删除）、拖出文件、悬停暂停计时
 Recording/RecordingController.cs: 录屏界面流程：框选 → 录前浮条（MP4/GIF、系统声音、麦克风实时电平）→ 可关的倒数 → 计时、暂停、重录、删除（长片段两次确认）、停止，5 秒静音提醒 → 保存并复制文件、通知；DesktopIcons 录制期间隐藏桌面图标
 Recording/MicProbe.cs: 录前麦克风电平探针，只测不录
 Recording/ScreenRecorder.cs: 录屏引擎：可暂停的录制时钟，按帧率抓帧送 MP4 或 GIF 编码器
 Recording/Mp4Writer.cs: MediaStreamSource + MediaTranscoder 编 H.264/AAC；编码器按需拉样本，音频按录制时钟节拍取
 Recording/AudioMixer.cs: NAudio WASAPI 系统声音（loopback）与麦克风，各自重采样到 48 kHz 立体声后相加，缺数据补静音；上报麦克风电平；AudioSamples 样本解码与 RMS
 Recording/RegionFrame.cs: 录制区域外圈虚线框，鼠标穿透、排除截屏
-Translate/TranslationService.cs: 翻译网络层：Google gtx 直连失败走中转（280 字一段）、Bilibili Index 与自定义接口走 OpenAI 兼容 chat；接口密钥存凭据管理器
-Translate/TranslationCard.cs: 选区旁的翻译卡片：先显示「正在翻译」，结果到了填入；可展开原文，复制译文或原文
+Translate/TranslationService.cs: 翻译与模型探测网络层：支持 TranslateWithEngineAsync 多服务并发与 64 条 LRU 缓存；Google gtx 直连失败按 280 字句界无损走中转、Index-Translate 35B、OpenAI 兼容 Chat 与 Anthropic 原生 /v1/messages（含 OpenCode 会话头、Magpie 本机免 Key、凭据管理器与环境变量 Key 回退）；DiscoverModelsAsync 与本机存活探测
+Translate/TranslationCard.cs: Bob 式轻量悬浮翻译窗：钉住常驻（Ctrl+P）/失焦即走、重新截图（Ctrl+R）、多服务并列卡片、译文自然语音朗读、展开原文编辑/合并换行/抽屉内朗读、会话级目标语言切换与全局互译对菜单、同语种目标引导横幅、Ctrl+Enter 复制首条译文并关闭
+Translate/TranslationCardChrome.cs: 悬浮翻译窗的视觉配件：单服务结果卡片视图（含朗读/复制）、会话目标与默认互译对浮层菜单、同语种目标引导胶囊横幅、零悬停抖动按钮构造器
+Translate/TranslationSpeechPlayer.cs: 自然神经语音朗读器：按句分片请求并缓存 Google Neural TTS MP3 经 WPF MediaPlayer 播放，离线或受阻回退本机 SpeechSynthesizer，关窗自动停止
 Composer/ComposerRenderer.cs: 拼图工作室像素层：拼接条带、Bento 卡片（阴影、角标、步骤箭头、前后分割线）、长图切页（渐变框与页码）、切片用灰度行
 Composer/ComposerWindow.cs: 拼图工作室窗口：拼接、对比与拼图、长图切片三模式；图片可添加、粘贴、拖入、排序；复制、保存、导出全部页、在编辑器中打开
-Pin/PinWindow.cs: 超级钉图：滚轮缩放（顶到工作区后窗口内放大、中键平移）、≥300% 像素网格、T 穿透临摹、[ ] 透明度、E 或拖到边缘折叠、O 识别文字复制
+Pin/PinWindow.cs: 超级钉图：滚轮缩放（顶到工作区后窗口内放大、中键平移）、≥300% 像素网格、T 识别文字并在旁弹出 Bob 式悬浮翻译窗（不改原图）、[ ] 透明度、E 或拖到边缘收纳至暂存架、O 识别文字复制、B 边框美化
 Pin/PinChrome.cs: 钉图视觉配件：像素网格层、顶部 HUD 胶囊、穿透模式解锁药丸
 Pin/PinEdgeTab.cs: 钉图折叠到屏幕边缘的细条，悬停探出缩略图，点击展开
 Annotate/AnnotateDocument.cs: 标注模型：框、线与箭头、画笔与荧光笔、文字、序号、模糊、聚光、裁剪、背景、底图调整（按参数缓存调整后的底图，进撤销快照）
@@ -56,7 +58,8 @@ Annotate/AnnotateWindow.cs: 标注窗口：工具栏、颜色、线宽、背景�
 Annotate/AutoRedactor.cs: 自动打码执行者：OCR 与人脸 → Core 算区域 → 一次 Commit 加模糊框，跳过已盖住的区域
 Ocr/OcrService.cs: Windows.Media.Ocr 识别（按系统语言选引擎），RecognizeLinesAsync 输出原图像素的单词框；ZXing 二维码解码
 Ocr/FaceService.cs: Windows.Media.FaceAnalysis 人脸检测，Gray8 输入，大图缩小后换算回原图
-Settings/SettingsWindow.cs: 单例设置窗口，七个页面，修改即保存；截图页含录屏与翻译两段
+Settings/SettingsWindow.cs: 单例设置窗口，七个页面，修改即保存；支持直接滚动定位到截图页「截图翻译」区域
+Settings/SettingsTranslateControls.cs: 截图页「截图翻译」渐进式披露卡片工厂：首屏互译语言行、默认服务单选、按需展开的常用推荐大模型快捷配置（免 Key 自动隐藏密钥框）与默认折叠的「高级翻译选项」抽屉
 Settings/SettingsControls.cs: 设置行组件工厂（开关、选项、数字、文本、密钥、文件夹、快捷键录入、按钮）
 Updates/UpdateService.cs: Velopack 从 GitHub Releases 后台检查并下载，通知点击后重启安装
 Onboarding/WelcomeWindow.cs: 首次启动引导，只出现一次
@@ -66,7 +69,7 @@ Infrastructure/ShellOpen.cs: 外部进程与资源管理器调用统一出口（
 Infrastructure/Log.cs: 按天滚动的文本日志
 Infrastructure/L10n.cs: 取文案、切换语言、XAML 的 {l:Loc key} 标记扩展
 Infrastructure/Strings.cs: 中英文案表，一行一个 key
-Diagnostics/SelfTest.Batch4.cs: 自检分部：超级钉图（像素网格、穿透、折叠展开）、静音提醒、丢弃录制、桌面图标、连续粘贴栈、斜杠搜索
+Diagnostics/SelfTest.Batch4.cs: 自检分部：超级钉图（像素网格、T 键翻译映射、边框美化、暂存架收纳展开）、静音提醒、丢弃录制、桌面图标、连续粘贴栈、斜杠搜索
 Diagnostics/SelfTest.Composer.cs: 自检分部：拼接、Bento、长图切片（切线须落在空白行）、Mockup、图片调整与撤销
 Diagnostics/SelfTest.cs: --selftest 真机自检：剪贴板入库、全屏截图、各窗口与纯白背景选区覆盖层对比度截图、超级钉图、OCR、表格还原、自动打码、第二批标注、二维码、滚动长截图、MP4 与 GIF 录屏与录制护栏、翻译卡片、rockshot:// 注册与分派、粘贴、快捷键，写 results.json
 Assets/: Rockshot.ico、Rockshot-256.png、shutter.wav（CC0）

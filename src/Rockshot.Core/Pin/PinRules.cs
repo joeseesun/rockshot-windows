@@ -479,14 +479,14 @@ public static class PinChromeLayout
 // MARK: - Keys & HUD
 // ============================================================
 
-public enum PinKey { ToggleGhost, OpacityDown, OpacityUp, Collapse, RecognizeText, ToggleBeautify }
+public enum PinKey { TranslateText, OpacityDown, OpacityUp, Collapse, RecognizeText, ToggleBeautify }
 
 public static class PinKeys
 {
-    /// <summary>钉图获得焦点时的单键命令：T 穿透、[ ] 透明度、E 收纳至右侧架、O 识别文字、B 边框美化。带 Ctrl/Alt 的组合不算。</summary>
+    /// <summary>钉图获得焦点时的单键命令：T 翻译文字、[ ] 透明度、E 收纳至右侧架、O 识别文字、B 边框美化。带 Ctrl/Alt 的组合不算。</summary>
     public static PinKey? Resolve(string key, bool ctrl, bool alt) => ctrl || alt ? null : key.ToUpperInvariant() switch
     {
-        "T" => PinKey.ToggleGhost,
+        "T" => PinKey.TranslateText,
         "OEMOPENBRACKETS" or "[" => PinKey.OpacityDown,
         "OEM6" or "OEMCLOSEBRACKETS" or "]" => PinKey.OpacityUp,
         "E" => PinKey.Collapse,

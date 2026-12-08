@@ -59,7 +59,7 @@ public partial class LocalizationCoverageTests
     [GeneratedRegex("""\("([a-z]+\.[A-Za-z0-9_.]+)",\s*"[^"]*",\s*"[^"]*"\)""")]
     private static partial Regex TableRow();
 
-    [GeneratedRegex("""(?:L10n\.T\(|Add\(|Item\(|GlyphButton\([^,]+,\s*)"((?:tray|overlay|countdown|qa|pin|annotate|panel|settings|shortcut|notify|update|welcome)\.[A-Za-z0-9_.]+)"|"((?:overlay|annotate\.tool)\.[A-Za-z0-9_.]+)"|l:Loc ([A-Za-z0-9_.]+)""")]
+    [GeneratedRegex("""(?:L10n\.T\(|Add\(|Item\(|GlyphButton\([^,]+,\s*)"((?:tray|overlay|countdown|qa|pin|annotate|panel|settings|shortcut|notify|update|welcome|translate)\.[A-Za-z0-9_.]+)"|"((?:overlay|annotate\.tool)\.[A-Za-z0-9_.]+)"|l:Loc ([A-Za-z0-9_.]+)""")]
     private static partial Regex UsedKey();
 
     private static HashSet<string> DefinedKeys() =>
@@ -94,6 +94,26 @@ public partial class LocalizationCoverageTests
             .Select(File.ReadAllText).ToList();
         var bad = keys.Where(k => sources.Any(s => s.Contains($"L10n.T(\"{k}\")") && s.Replace($"string.Format(L10n.T(\"{k}\")", "").Contains($"L10n.T(\"{k}\")")));
         Assert.Empty(bad);
+    }
+
+    [GeneratedRegex("""\("([a-z]+\.[A-Za-z0-9_.]+)",\s*"([^"]*)",\s*"([^"]*)"\)""")]
+    private static partial Regex FullTableRow();
+
+    [Fact]
+    public void EnAndZhHaveNonEmptyUniqueParity()
+    {
+        var rows = FullTableRow().Matches(File.ReadAllText(Path.Combine(AppDir(), "Infrastructure", "Strings.cs")));
+        Assert.True(rows.Count > 150);
+        var keys = new HashSet<string>();
+        foreach (Match row in rows)
+        {
+            var key = row.Groups[1].Value;
+            var en = row.Groups[2].Value;
+            var zh = row.Groups[3].Value;
+            Assert.True(keys.Add(key), $"Duplicate localization key: {key}");
+            Assert.False(string.IsNullOrWhiteSpace(en), $"Empty EN string for {key}");
+            Assert.False(string.IsNullOrWhiteSpace(zh), $"Empty ZH string for {key}");
+        }
     }
 
     [Fact]

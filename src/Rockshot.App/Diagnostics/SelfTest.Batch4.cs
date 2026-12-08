@@ -17,7 +17,7 @@ namespace Rockshot.App.Diagnostics;
 
 internal sealed partial class SelfTest
 {
-    /// <summary>像素放大（最近邻 + 网格）→ 穿透（半透明、WS_EX_TRANSPARENT、退出还原）→ 折叠到边缘再展开。</summary>
+    /// <summary>像素放大（最近邻 + 网格）→ 单键 T 映射为翻译文字 → 边框美化 → 收纳至右侧架再展开。</summary>
     private async Task<string> SuperPinAsync()
     {
         var w = PinWindow.Open(SampleImage(160, 96, "Px"));
@@ -29,15 +29,8 @@ internal sealed partial class SelfTest
             if (!w.IsGridVisible) throw new InvalidOperationException($"no pixel grid at {w.Zoom:0.##}x");
             SaveWindow(w, "pin-pixel");
 
-            w.Perform(PinKey.ToggleGhost);
-            await Idle(200);
-            var hwnd = new WindowInteropHelper(w).Handle;
-            var ex = Native.GetWindowLongPtr(hwnd, Native.GWL_EXSTYLE).ToInt64();
-            if (!w.IsGhost || Math.Abs(w.Opacity - PinOpacity.GhostDefault) > 0.001) throw new InvalidOperationException($"ghost opacity {w.Opacity}");
-            SaveScreen("pin-ghost");
-            w.Perform(PinKey.ToggleGhost);
-            if (w.IsGhost || w.Opacity < 0.999) throw new InvalidOperationException($"ghost exit opacity {w.Opacity}");
-            var transparent = (ex & Native.WS_EX_TRANSPARENT) != 0;
+            if (PinKeys.Resolve("T", ctrl: false, alt: false) != PinKey.TranslateText)
+                throw new InvalidOperationException("Pin T key did not resolve to TranslateText");
 
             w.ToggleBeautify();
             await Idle(200);
@@ -54,7 +47,7 @@ internal sealed partial class SelfTest
             w.RestoreForTest();
             await Idle(200);
             if (!w.IsVisible || w.IsTuckedInShelf) throw new InvalidOperationException("restore from shelf failed");
-            return $"grid at {w.Zoom:0.##}x, click-through={transparent}, beautify=ok, right-shelf=ok";
+            return $"grid at {w.Zoom:0.##}x, translate-key=T, beautify=ok, right-shelf=ok";
         }
         finally
         {

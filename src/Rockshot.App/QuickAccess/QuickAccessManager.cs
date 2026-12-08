@@ -21,6 +21,7 @@ internal interface IQuickAccessActions
     string Save(SavedCapture capture);
     void Edit(SavedCapture capture);
     void Pin(SavedCapture capture);
+    void Translate(SavedCapture capture);
     void Delete(SavedCapture capture);
 }
 

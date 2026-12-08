@@ -53,6 +53,7 @@ internal sealed class AppController : IQuickAccessActions
             OpenSettings = () => SettingsWindow.ShowSingle(services),
             EnqueuePaste = PasteQueue.Enqueue,
             Toast = text => tray?.Notify("Rockshot", text),
+            TranslateItem = (item, anchor) => _ = TranslateFeedItemAsync(item, anchor),
             // 剪贴图片的载荷不能被覆盖：以无路径方式打开，保存走另存为
             OpenEditor = (path, item) =>
             {
@@ -81,6 +82,7 @@ internal sealed class AppController : IQuickAccessActions
         AnnotateWindow.Library = services.Library;
         ComposerWindow.Library = services.Library;
         PinWindow.OpenInEditor = image => AnnotateWindow.Open(image, null);
+        PinWindow.TranslateRecognizedText = (text, rect) => OpenTranslationCard(text, rect);
         PinWindow.ConfigAccessor = () => services.Config;
         PinWindow.SaveConfigAction = services.SaveConfig;
         PinShelfManager.Shared.OpenInEditor = image => AnnotateWindow.Open(image, null);
@@ -375,30 +377,74 @@ internal sealed class AppController : IQuickAccessActions
         Handle(selection with { Image = image });
     }
 
-    /// <summary>框选文字 → OCR → 自动选目标语言 → 选区旁弹卡片，结果到了填入。</summary>
+    /// <summary>框选文字 → OCR → 在选区旁弹出 Bob 式多服务悬浮翻译窗。</summary>
     private async Task TranslateCaptureAsync()
     {
+        if (await CaptureForTranslationAsync() is not { } resnip) return;
+        OpenTranslationCard(resnip.Text, resnip.Region, resnip.SourceAppName);
+    }
+
+    private async Task<TranslationResnipResult?> CaptureForTranslationAsync()
+    {
         var shot = await Capture.SelectTextAsync();
-        if (shot is null) return;
-        var text = await OcrService.RecognizeAsync(shot.Image);
+        if (shot is null) return null;
+        var text = (await OcrService.RecognizeAsync(shot.Image)).Trim();
+        if (text.Length == 0)
+        {
+            tray?.Notify(L10n.T("notify.noText"), OcrService.IsAvailable ? L10n.T("notify.noTextBody") : L10n.T("notify.ocrUnavailable"));
+            return null;
+        }
+        return new TranslationResnipResult(text, shot.ScreenRect, shot.Context.AppName);
+    }
+
+    private void OpenTranslationCard(string text, Int32Rect region, string? sourceAppName = null) =>
+        TranslationCard.Open(
+            text,
+            region,
+            services.Config.Translate,
+            s => services.Library.CopyText(s),
+            saveConfig: services.SaveConfig,
+            resnipAsync: CaptureForTranslationAsync,
+            openSettings: () => SettingsWindow.ShowSingle(services, "translate"),
+            sourceAppName: sourceAppName);
+
+    private async Task TranslateImageAsync(System.Windows.Media.Imaging.BitmapSource image, Int32Rect anchor, string? sourceAppName = null, string? fallbackText = null)
+    {
+        var text = "";
+        try
+        {
+            if (OcrService.IsAvailable) text = (await OcrService.RecognizeAsync(image)).Trim();
+        }
+        catch (Exception e)
+        {
+            Log.Warn($"Image translation OCR failed: {e.Message}");
+        }
+        if (text.Length == 0 && !string.IsNullOrWhiteSpace(fallbackText))
+            text = fallbackText.Trim();
         if (text.Length == 0)
         {
             tray?.Notify(L10n.T("notify.noText"), OcrService.IsAvailable ? L10n.T("notify.noTextBody") : L10n.T("notify.ocrUnavailable"));
             return;
         }
-        var options = services.Config.Translate;
-        var target = TranslationText.ResolveTarget(options.TargetLanguage, text, L10n.IsChinese);
-        var targetName = TranslationLanguage.Find(target).NativeName;
-        var card = new TranslationCard(text, targetName, s => services.Library.CopyText(s));
-        card.ShowNear(shot.ScreenRect);
-        try
+        OpenTranslationCard(text, anchor, sourceAppName);
+    }
+
+    private async Task TranslateFeedItemAsync(FeedItem item, Int32Rect anchor)
+    {
+        if (item is ClipFeedItem { Record: { PlainText: { Length: > 0 } plain } rec } && services.Library.ImagePathOf(item) is null)
         {
-            card.ShowResult(await TranslationService.TranslateAsync(text, target, options), targetName);
+            OpenTranslationCard(plain, anchor, rec.SourceAppName ?? rec.SourceAppId);
+            return;
         }
-        catch (Exception e)
+        if (services.Library.ImagePathOf(item) is { } path && File.Exists(path))
         {
-            Log.Warn($"Translate failed: {e.Message}");
-            card.ShowError(e.Message);
+            var cachedOcr = item switch
+            {
+                ClipFeedItem clip => clip.Record.OcrText,
+                CaptureFeedItem cap => cap.RecognizedText,
+                _ => null,
+            };
+            await TranslateImageAsync(ImageCodec.Load(path), anchor, item.SourceAppName ?? item.SourceAppId, cachedOcr);
         }
     }
 
@@ -437,6 +483,14 @@ internal sealed class AppController : IQuickAccessActions
     public void Edit(SavedCapture capture) => AnnotateWindow.OpenFile(capture.Path);
 
     public void Pin(SavedCapture capture) => PinWindow.Open(ImageCodec.Load(capture.Path), capture.Capture.ScreenRect);
+
+    public void Translate(SavedCapture capture)
+    {
+        var anchor = capture.Capture.ScreenRect is { Width: > 0, Height: > 0 } sr
+            ? sr
+            : new Int32Rect(System.Windows.Forms.Cursor.Position.X - 16, System.Windows.Forms.Cursor.Position.Y - 16, 32, 32);
+        _ = TranslateImageAsync(ImageCodec.Load(capture.Path), anchor, capture.Capture.Context.AppName);
+    }
 
     public void Delete(SavedCapture capture)
     {

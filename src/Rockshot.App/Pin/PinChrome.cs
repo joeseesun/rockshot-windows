@@ -117,6 +117,12 @@ internal sealed class PinHudPill : Border
             timer.Start();
         }
     }
+
+    public void Hide()
+    {
+        timer.Stop();
+        Visibility = Visibility.Collapsed;
+    }
 }
 
 /// <summary>穿透模式右上角的解锁药丸。指针进入热区时窗口不再穿透，药丸可点。</summary>
@@ -157,12 +163,13 @@ internal sealed class PinMoveControlBar : Grid
     private readonly Button closeBtn;
     private readonly FrameworkElement grip;
     private readonly Button zoomBtn;
+    private readonly Button translateBtn;
     private readonly Button beautifyBtn;
     private readonly Button shelfBtn;
     private readonly Button microCloseBtn;
     private PinChromeDensity density = PinChromeDensity.Full;
 
-    public PinMoveControlBar(Action onDragStart, Action onClose, Action onResetZoom, Action onToggleBeautify, Action onCollapse)
+    public PinMoveControlBar(Action onDragStart, Action onClose, Action onResetZoom, Action onTranslate, Action onToggleBeautify, Action onCollapse)
     {
         VerticalAlignment = VerticalAlignment.Top;
         HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -171,6 +178,7 @@ internal sealed class PinMoveControlBar : Grid
         closeBtn = MakeMiniButton("✕", onClose);
         grip = MakeGrip(onDragStart);
         zoomBtn = MakePillButton("100%", onResetZoom);
+        translateBtn = MakeMiniButton("译", onTranslate);
         beautifyBtn = MakeMiniButton("▣", onToggleBeautify);
         shelfBtn = MakeMiniButton("⇥", onCollapse);
 
@@ -178,6 +186,7 @@ internal sealed class PinMoveControlBar : Grid
         row.Children.Add(closeBtn);
         row.Children.Add(grip);
         row.Children.Add(zoomBtn);
+        row.Children.Add(translateBtn);
         row.Children.Add(beautifyBtn);
         row.Children.Add(shelfBtn);
 
@@ -238,6 +247,7 @@ internal sealed class PinMoveControlBar : Grid
         bar.Margin = new Thickness(0, compact ? 5 : 8, 0, 0);
         closeBtn.Width = closeBtn.Height = compact ? 20 : 22;
         zoomBtn.FontSize = compact ? 10.5 : 11.5;
+        translateBtn.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         beautifyBtn.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         shelfBtn.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
     }

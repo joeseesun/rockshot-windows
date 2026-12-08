@@ -26,9 +26,10 @@ internal partial class ClipboardPanel : Window
     private bool reloadPending;
     private bool modal;
 
-    /// <summary>打开设置与标注由 AppController 注入。</summary>
+    /// <summary>打开设置、标注与悬浮翻译窗由 AppController 注入。</summary>
     public Action? OpenSettings { get; set; }
     public Action<string, FeedItem>? OpenEditor { get; set; }
+    public Action<FeedItem, Int32Rect>? TranslateItem { get; set; }
     /// <summary>加入连续粘贴栈与短提示由 AppController 注入。</summary>
     public Func<IEnumerable<FeedItem>, int>? EnqueuePaste { get; set; }
     public Action<string>? Toast { get; set; }
@@ -159,6 +160,9 @@ internal partial class ClipboardPanel : Window
             case Key.E when ctrl:
                 OnEdit(this, new RoutedEventArgs());
                 break;
+            case Key.T when ctrl:
+                TranslateSelected();
+                break;
             case Key.OemComma when ctrl:
                 OnSettings(this, new RoutedEventArgs());
                 break;
@@ -281,6 +285,18 @@ internal partial class ClipboardPanel : Window
         Hide();
     }
 
+    private bool CanTranslate(FeedItem item) =>
+        item is ClipFeedItem { Record.PlainText.Length: > 0 } || library.ImagePathOf(item) is not null;
+
+    private void TranslateSelected()
+    {
+        if (vm.Selected is not { } row || !CanTranslate(row.Item) || TranslateItem is null) return;
+        var cursor = System.Windows.Forms.Cursor.Position;
+        var anchor = new Int32Rect(cursor.X - 16, cursor.Y - 16, 32, 32);
+        Hide();
+        TranslateItem(row.Item, anchor);
+    }
+
     private void OnEdit(object sender, RoutedEventArgs e)
     {
         if (vm.Selected is not { } row || library.ImagePathOf(row.Item) is not { } path) return;
@@ -329,6 +345,7 @@ internal partial class ClipboardPanel : Window
         }
         Add("panel.paste", () => _ = PasteSelectedAsync());
         Add("panel.copy", CopySelected);
+        Add("panel.translate", TranslateSelected, CanTranslate(row.Item));
         Add("panel.enqueue", EnqueueSelected, EnqueuePaste is not null);
         Add("panel.copyAiImage", () => _ = CopyAiImageAsync(row.Item), ClipAiExport.CanCopyAsAiImage(row.Item));
         Add("panel.copyMarkdown", () => { if (library.CopyMarkdown(row.Item)) Hide(); });

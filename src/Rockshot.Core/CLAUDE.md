@@ -32,7 +32,7 @@ Media/RecordingGuards.cs: 录屏防翻车：麦克风 dBFS 与电平表、开录
 Media/RecordingMath.cs: 录屏码率公式（与 mac 同）、偶数尺寸、GIF 尺寸与帧率上限、计时格式
 Input/DeepLink.cs: rockshot:// 与命令行动词的唯一路由表，路由与别名照抄 mac 版；不支持的功能解析为 null
 Input/HotkeyGesture.cs: 快捷键文本 "Ctrl+Alt+Shift+4" 的解析与输出
-Config/RockshotConfig.cs: config.toml 的强类型模型与默认快捷键；[recording] 段与 mac 同名键（output_mode、quality、fps、capture_system_audio、capture_microphone、show_cursor）；Windows 独有键 [annotate] watermark_text、[recording] countdown_seconds 与 hide_desktop_icons、[clipboard] paste_queue_order
+Config/RockshotConfig.cs: config.toml 的强类型模型与默认快捷键；[capture.translate] 含 selected_engine、enabled_engines、primary_language、secondary_language、target_language；[recording] 段与 mac 同名键；Windows 独有键 [annotate] watermark_text、[recording] countdown_seconds 与 hide_desktop_icons、[clipboard] paste_queue_order
 Config/ConfigStore.cs: 读写 TOML；保留未知键；任一值非法则整份回退默认并报告问题
 Text/TextFold.cs: 搜索用的大小写与变音折叠（含纯 ASCII/CJK 单遍快路径）及 PngHeader 零解码读取 PNG 宽高
 Text/OcrText.cs: OCR 结果拼行，删去中日韩字间空格
@@ -41,12 +41,14 @@ Ocr/OcrRows.cs: 表格与代码共用的几何底座：按单词间距切单元�
 Ocr/OcrTable.cs: 表格还原（列间空白竖带、合并格、去空列、段落与编号列表排除、数字列修复、表头判定）与 TSV、CSV、Markdown、HTML 输出
 Ocr/OcrCode.cs: 代码还原（删行号单词、按左边缘量化缩进、按行距补空行、JSON 重排）与终端、JSON、YAML、源码分类
 Ocr/OcrStructuredAnalyzer.cs: 唯一裁决点：表格、代码还是文字；代码优先，YAML 与无块结构的多列源码让给表格
-Translate/TranslationText.cs: 翻译的纯规则：目标语言表、自动选目标（中文→英文，其余→界面语言）、引擎键与 mac 同名、gtx 解析、chat 请求与提示词、分段
+Translate/TranslationProviderCatalog.cs: SubCast / Capwise 常用推荐置顶、中转平台、本机免 Key（Magpie / Ollama / LM Studio / MLX / vLLM）、更多厂商与自定义接口预设表，含渐进式披露展开规则、协议区分（OpenAI / Anthropic Messages）、OpenCode / Magpie 请求头与 14 项环境变量 Key 回退
+Translate/TranslationText.cs: Bob 式翻译纯规则：目标语言表、第一/第二语言对解析、双向自动选目标（30% 汉字混合中英阈值 + 15% 假名/谚文守卫）、同语种目标引导判定、PDF 合并换行 MergeLineBreaks、多服务列表解析、Google 语言码与 TTS 分片地址、gtx / OpenAI Chat / Anthropic Messages 请求与解析、模型发现 URL 与 JSON 解析、句界无损分块
+Translate/TranslationResultCache.cs: 64 条线程安全 LRU 内存翻译缓存，按 (TextHash, EngineKey, SourceCode, TargetCode) 索引
 Annotate/AnnotateMath.cs: 标注第二批工具的纯规则：贴纸表（与 mac 同色同字）、水印平铺网格、放大镜倍率与外公切线、测量吸附与文案
 Composer/ComposerLayout.cs: 拼图工作室纯几何：多图条带（Smart 按 1.35 宽高比选方向）与六种前后对比/Bento 版式，照抄 mac 常量
 Composer/SmartSlicer.cs: 长图切片：逐行能量、目标页高、在空白谷里下刀，照抄 mac SmartImageSlicerService
 Composer/MockupPreset.cs: 八个 3D 倾斜预设（角度、透视、留白）与相机视角换算
-Pin/PinRules.cs: 超级钉图纯规则：透明度、穿透账本与解锁热区、像素网格阈值、滚轮缩放、等比缩放与工作区夹紧、贴边折叠与右侧暂存架锚点夹紧、过期临时文件清理、单键命令、HUD，照抄 mac QuickAccessSuperPinModels
+Pin/PinRules.cs: 超级钉图纯规则：透明度、穿透账本与解锁热区、像素网格阈值、滚轮缩放、等比缩放与工作区夹紧、贴边折叠与右侧暂存架锚点夹紧、过期临时文件清理、单键命令（T 翻译文字、O 识别文字、B 边框美化、E 收纳）、HUD，照抄 mac QuickAccessSuperPinModels
 Privacy/SensitiveDataDetector.cs: 敏感文字规则：邮箱、银行卡（Luhn）、手机号、身份证（校验位）、SSN、IPv4、凭据、令牌、链接
 Privacy/SensitiveRegions.cs: 字符区间 → 像素框，加边距、裁剪、合并；人脸框外扩规则
 

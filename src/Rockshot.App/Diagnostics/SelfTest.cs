@@ -214,15 +214,18 @@ internal sealed partial class SelfTest(AppServices services, AppController contr
         return "7 pages";
     }
 
-    /// <summary>免费 Google 引擎（含中转回退）译一句英文为中文，结果卡片截图。依赖网络，只记警告。</summary>
     private async Task<string> TranslateAsync()
     {
         const string source = "Screenshot translation works on Windows.";
-        var card = new TranslationCard(source, "简体中文", _ => { });
+        var options = new Rockshot.Core.Config.RockshotConfig.TranslateSection
+        {
+            SelectedEngine = "free:google",
+            EnabledEngines = ["free:google"],
+        };
+        var card = new TranslationCard(source, options, _ => { }, resnipAsync: () => Task.FromResult<TranslationResnipResult?>(null), openSettings: () => { }, autoStart: false);
         card.ShowNear(new Int32Rect(120, 120, 420, 80));
-        var options = new Rockshot.Core.Config.RockshotConfig.TranslateSection { SelectedEngine = "free:google" };
         var text = await TranslationService.TranslateAsync(source, "zh-CN", options);
-        card.ShowResult(text, "简体中文");
+        card.ShowResult(text);
         await Idle(300);
         SaveWindow(card, "translate");
         card.Close();

@@ -118,8 +118,21 @@ public sealed class ConfigStore
         r.Int("recording", "countdown_seconds", v => c.Recording.CountdownSeconds = v, 0, 10);
         r.Bool("recording", "hide_desktop_icons", v => c.Recording.HideDesktopIcons = v);
 
+        var hasEnabledEngines = false;
         r.String("capture.translate", "target_language", v => c.Translate.TargetLanguage = v);
+        r.String("capture.translate", "primary_language", v => c.Translate.PrimaryLanguage = v);
+        r.String("capture.translate", "secondary_language", v => c.Translate.SecondaryLanguage = v);
         r.String("capture.translate", "selected_engine", v => c.Translate.SelectedEngine = v);
+        r.StringList("capture.translate", "enabled_engines", v =>
+        {
+            hasEnabledEngines = true;
+            c.Translate.EnabledEngines = v.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        });
+        if (!hasEnabledEngines || c.Translate.EnabledEngines.Count == 0)
+        {
+            var fallback = string.IsNullOrWhiteSpace(c.Translate.SelectedEngine) ? "free:google" : c.Translate.SelectedEngine.Trim();
+            c.Translate.EnabledEngines = [fallback];
+        }
         r.String("capture.translate", "endpoint_base_url", v => c.Translate.EndpointBaseUrl = v);
         r.String("capture.translate", "endpoint_model", v => c.Translate.EndpointModel = v);
         r.String("annotate", "watermark_text", v => c.Annotate.WatermarkText = v);
@@ -208,8 +221,14 @@ public sealed class ConfigStore
         Set(doc, "recording", "countdown_seconds", (long)c.Recording.CountdownSeconds);
         Set(doc, "recording", "hide_desktop_icons", c.Recording.HideDesktopIcons);
 
-        Set(doc, "capture.translate", "target_language", c.Translate.TargetLanguage);
+        var enabledEngines = c.Translate.EnabledEngines.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (enabledEngines.Count == 0)
+            enabledEngines = [string.IsNullOrWhiteSpace(c.Translate.SelectedEngine) ? "free:google" : c.Translate.SelectedEngine.Trim()];
         Set(doc, "capture.translate", "selected_engine", c.Translate.SelectedEngine);
+        Set(doc, "capture.translate", "enabled_engines", ToTomlArray(enabledEngines));
+        Set(doc, "capture.translate", "primary_language", c.Translate.PrimaryLanguage);
+        Set(doc, "capture.translate", "secondary_language", c.Translate.SecondaryLanguage);
+        Set(doc, "capture.translate", "target_language", c.Translate.TargetLanguage);
         Set(doc, "capture.translate", "endpoint_base_url", c.Translate.EndpointBaseUrl);
         Set(doc, "capture.translate", "endpoint_model", c.Translate.EndpointModel);
         Set(doc, "annotate", "watermark_text", c.Annotate.WatermarkText);

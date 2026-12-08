@@ -105,7 +105,8 @@ public class PinAndRecordingGuardTests
     [Fact]
     public void SingleKeyCommands()
     {
-        Assert.Equal(PinKey.ToggleGhost, PinKeys.Resolve("T", false, false));
+        Assert.Equal(PinKey.TranslateText, PinKeys.Resolve("T", false, false));
+        Assert.Equal(PinKey.TranslateText, PinKeys.Resolve("t", false, false));
         Assert.Equal(PinKey.OpacityDown, PinKeys.Resolve("OemOpenBrackets", false, false));
         Assert.Equal(PinKey.OpacityUp, PinKeys.Resolve("Oem6", false, false));
         Assert.Equal(PinKey.Collapse, PinKeys.Resolve("E", false, false));
