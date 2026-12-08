@@ -135,6 +135,7 @@ public class TranslationTests
         Assert.Equal(
             [
                 TranslationPickerSection.Recommended,
+                TranslationPickerSection.Account,
                 TranslationPickerSection.Relay,
                 TranslationPickerSection.Local,
                 TranslationPickerSection.MoreProviders,

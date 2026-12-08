@@ -1,15 +1,16 @@
 /**
  * [INPUT]: 依赖 System.Net.Http、Windows.Security.Credentials.PasswordVault（API Key）、
- *          Rockshot.Core.Translate（TranslationText、TranslationProviderCatalog、TranslationResultCache）、
- *          Rockshot.Core.Config.TranslateSection、Infrastructure/Log 与 L10n
+ *          Rockshot.Core.Translate（TranslationText、TranslationProviderCatalog、TranslationOAuthProtocol、TranslationResultCache）、
+ *          Rockshot.Core.Config.TranslateSection、Translate/TranslationOAuthService、Infrastructure/Log 与 L10n
  * [OUTPUT]: TranslationService（TranslateWithEngineAsync 多服务并发与 64 条 LRU 缓存；TranslateAsync 主引擎快捷入口；
- *           DiscoverModelsAsync 支持 OpenAI / Anthropic / Gemini / Ollama 模型拉取；ProbeLocalServerAsync 本机服务存活探测；
- *           TestEndpointAsync 接口连通性实测；ApiKey 读写凭据管理器并回退环境变量）
+ *           DiscoverModelsAsync 支持 OpenAI / Anthropic / Gemini / Ollama 与 OAuth 账号模型拉取；
+ *           ProbeLocalServerAsync 1.2s 本机服务并发存活探测；TestEndpointAsync 接口连通性实测；ApiKey 读写凭据管理器）
  * [POS]: 截图翻译的网络层，全应用唯一的翻译与模型探测出口。支持 Google gtx（失败自动改走 elon.qiaomu.ai 中转）、
- *        Bilibili Index-Translate 35B（免 Key）、OpenAI 兼容 Chat Completions 与 Anthropic 原生 Messages 协议。
+ *        Bilibili Index-Translate 35B（免 Key）、OpenAI 兼容 Chat Completions、Anthropic 原生 Messages 与 Codex / ChatGPT OAuth Responses SSE 协议。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 using System.Diagnostics;
+using System.Net;
 using System.Net.Http;
 using System.Text;
 using Rockshot.App.Infrastructure;
@@ -59,7 +60,7 @@ internal static class TranslationService
             TranslationEngine.FreeBilibili => await ChatAsync(
                 TranslationText.BilibiliBaseUrl, TranslationText.BilibiliModel, null, text, target, sl, sourceAppName, token),
             TranslationEngine.Endpoint => await ChatAsync(
-                options.EndpointBaseUrl, options.EndpointModel, ApiKey, text, target, sl, sourceAppName, token),
+                options.EndpointBaseUrl, options.EndpointModel, ResolveStoredKeyForEndpoint(options.EndpointBaseUrl), text, target, sl, sourceAppName, token),
             _ => await GoogleAsync(text, sl, tl, token),
         };
 
@@ -67,17 +68,30 @@ internal static class TranslationService
         return result;
     }
 
-    public static async Task<IReadOnlyList<string>> DiscoverModelsAsync(
+    public static Task<IReadOnlyList<string>> DiscoverModelsAsync(
         string baseUrl,
         string? apiKeyOverride = null,
-        CancellationToken token = default)
+        CancellationToken token = default) =>
+        DiscoverModelsInternalAsync(baseUrl, apiKeyOverride, useVaultKey: true, token);
+
+    private static async Task<IReadOnlyList<string>> DiscoverModelsInternalAsync(
+        string baseUrl,
+        string? apiKeyOverride,
+        bool useVaultKey,
+        CancellationToken token)
     {
+        var storedKey = !string.IsNullOrWhiteSpace(apiKeyOverride)
+            ? apiKeyOverride
+            : (useVaultKey ? ResolveStoredKeyForEndpoint(baseUrl) : null);
+
+        if (ShouldUseOAuthAccountTransport(baseUrl, storedKey))
+            return await DiscoverOAuthAccountModelsAsync(storedKey!, token);
+
         var urls = TranslationText.ModelsDiscoveryUrls(baseUrl);
         if (urls.Count == 0)
             throw new InvalidOperationException(L10n.T("translate.endpointMissing"));
 
         var protocol = TranslationText.DetectProtocol(baseUrl);
-        var storedKey = !string.IsNullOrWhiteSpace(apiKeyOverride) ? apiKeyOverride : ApiKey;
         var headers = TranslationProviderCatalog.BuildEndpointHeaders(baseUrl, protocol, storedKey, OpenCodeSessionId);
 
         Exception? lastError = null;
@@ -118,8 +132,8 @@ internal static class TranslationService
         try
         {
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
-            cts.CancelAfter(TimeSpan.FromMilliseconds(1500));
-            var models = await DiscoverModelsAsync(baseUrl, null, cts.Token);
+            cts.CancelAfter(TimeSpan.FromMilliseconds(1200));
+            var models = await DiscoverModelsInternalAsync(baseUrl, apiKeyOverride: null, useVaultKey: false, cts.Token);
             return (true, models);
         }
         catch (Exception)
@@ -135,7 +149,7 @@ internal static class TranslationService
         string targetLangCode,
         CancellationToken token = default)
     {
-        var effectiveKey = !string.IsNullOrWhiteSpace(apiKeyOverride) ? apiKeyOverride : ApiKey;
+        var effectiveKey = !string.IsNullOrWhiteSpace(apiKeyOverride) ? apiKeyOverride : ResolveStoredKeyForEndpoint(baseUrl);
         var sw = Stopwatch.StartNew();
         var sample = await ChatAsync(baseUrl, model, effectiveKey, "Hello world", targetLangCode, "en", null, token);
         sw.Stop();
@@ -206,6 +220,9 @@ internal static class TranslationService
         if (string.IsNullOrWhiteSpace(baseUrl) || string.IsNullOrWhiteSpace(model))
             throw new InvalidOperationException(L10n.T("translate.endpointMissing"));
 
+        if (ShouldUseOAuthAccountTransport(baseUrl, apiKey))
+            return await ChatWithOAuthAccountAsync(model, apiKey!, text, target, sourceCode, sourceAppName, token);
+
         var output = new StringBuilder();
         foreach (var chunk in TranslationText.Chunk(text, TranslationText.LlmChunkLimit))
         {
@@ -232,6 +249,91 @@ internal static class TranslationService
             output.Append(piece);
         }
         return output.ToString();
+    }
+
+    private static async Task<IReadOnlyList<string>> DiscoverOAuthAccountModelsAsync(string storedKey, CancellationToken token)
+    {
+        var credentials = await TranslationOAuthService.GetFreshAccountCredentialsAsync(storedKey, token);
+        var spec = TranslationOAuthProtocol.BuildAccountModelsRequest(credentials);
+
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
+        cts.CancelAfter(TimeSpan.FromSeconds(20));
+        using var req = new HttpRequestMessage(HttpMethod.Get, spec.Url);
+        ApplyHeaders(req, spec.Headers);
+
+        using var resp = await Http.SendAsync(req, cts.Token);
+        var json = await resp.Content.ReadAsStringAsync(cts.Token);
+        if (resp.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+            throw new InvalidOperationException(L10n.T("translate.oauthExpired"));
+        if (!resp.IsSuccessStatusCode)
+            throw new InvalidOperationException($"HTTP {(int)resp.StatusCode}");
+
+        return TranslationOAuthProtocol.ParseAccountModels(json);
+    }
+
+    private static async Task<string> ChatWithOAuthAccountAsync(
+        string model,
+        string storedKey,
+        string text,
+        string target,
+        string? sourceCode,
+        string? sourceAppName,
+        CancellationToken token)
+    {
+        var credentials = await TranslationOAuthService.GetFreshAccountCredentialsAsync(storedKey, token);
+        var instructions = TranslationText.SystemInstructions(target, sourceAppName, sourceCode);
+        var output = new StringBuilder();
+
+        foreach (var chunk in TranslationText.Chunk(text, TranslationText.LlmChunkLimit))
+        {
+            var prompt = TranslationText.Prompt(chunk, target, sourceAppName, sourceCode);
+            var spec = TranslationOAuthProtocol.BuildResponsesRequest(credentials, model, instructions, prompt);
+            using var request = new HttpRequestMessage(HttpMethod.Post, spec.Url)
+            {
+                Content = new StringContent(spec.BodyJson ?? "{}", Encoding.UTF8, "application/json"),
+            };
+            ApplyHeaders(request, spec.Headers);
+
+            using var response = await Http.SendAsync(request, token);
+            var sseBody = await response.Content.ReadAsStringAsync(token);
+            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                throw new InvalidOperationException(L10n.T("translate.oauthExpired"));
+            if (!response.IsSuccessStatusCode)
+            {
+                var detail = TranslationOAuthProtocol.ExtractErrorDetail(sseBody);
+                throw new InvalidOperationException(string.IsNullOrWhiteSpace(detail)
+                    ? $"HTTP {(int)response.StatusCode}"
+                    : $"HTTP {(int)response.StatusCode}: {detail}");
+            }
+
+            var parsed = TranslationOAuthProtocol.ParseResponsesStream(sseBody);
+            if (!parsed.IsSuccess)
+                throw new InvalidOperationException(string.IsNullOrWhiteSpace(parsed.ErrorMessage) ? L10n.T("translate.failed") : parsed.ErrorMessage);
+
+            var piece = parsed.Text.Trim();
+            if (string.IsNullOrWhiteSpace(piece))
+                throw new InvalidOperationException("empty translation");
+
+            if (output.Length > 0) output.Append('\n');
+            output.Append(piece);
+        }
+
+        return output.ToString();
+    }
+
+    private static string? ResolveStoredKeyForEndpoint(string? baseUrl)
+    {
+        var matched = TranslationProviderCatalog.MatchByBaseUrl(baseUrl);
+        if (!matched.IsCustom && !matched.RequiresKey && !matched.IsAccountOAuth)
+            return null;
+        return ApiKey;
+    }
+
+    private static bool ShouldUseOAuthAccountTransport(string? baseUrl, string? storedKey)
+    {
+        if (!TranslationOAuthProtocol.HasOAuthPrefix(storedKey)) return false;
+        var matched = TranslationProviderCatalog.ResolveInitialPreset(baseUrl, storedKey);
+        return matched.IsAccountOAuth;
     }
 
     private static void ApplyHeaders(HttpRequestMessage request, IReadOnlyList<(string Name, string Value)> headers)

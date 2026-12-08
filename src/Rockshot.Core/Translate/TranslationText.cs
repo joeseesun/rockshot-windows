@@ -3,7 +3,7 @@
  * [OUTPUT]: TranslationLanguage（语言表）、TranslationEngine、TranslationGuidanceKind、TranslationGuidance、
  *           TranslationText（第一/第二语言对解析、30% 汉字混合中英双向目标判定与假名/谚文守卫、同语种目标引导判定、
  *           PDF 硬回车合并 MergeLineBreaks、多服务解析、Google 语言码与 TTS 分片地址、gtx 响应解析、
- *           OpenAI Chat Completions 与 Anthropic Messages 请求/响应、模型发现 URL 与 JSON 解析、句界优先无损分块）
+ *           OpenAI Chat Completions / Responses 系统指令与 Anthropic Messages 请求/响应、模型发现 URL 与 JSON 解析、句界优先无损分块）
  * [POS]: Bob 式截图翻译的纯逻辑核心，网络与音频播放在 App 层 TranslationService / TranslationSpeechPlayer。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
@@ -302,6 +302,22 @@ public static class TranslationText
             return joined.Length == 0 ? null : joined;
         }
         catch (JsonException) { return null; }
+    }
+
+    public static string SystemInstructions(string targetCode, string? sourceAppName = null, string? sourceCode = null)
+    {
+        var target = TranslationLanguage.Find(targetCode);
+        var sb = new StringBuilder();
+        sb.Append($"You are a precise translator. Translate user input between <text> tags into {target.EnglishName} ({target.Code}). ");
+        if (!string.IsNullOrWhiteSpace(sourceCode) && !sourceCode.Trim().Equals("auto", StringComparison.OrdinalIgnoreCase))
+        {
+            var source = TranslationLanguage.Find(sourceCode.Trim());
+            sb.Append($"Source language: {source.EnglishName} ({source.Code}). ");
+        }
+        if (!string.IsNullOrWhiteSpace(sourceAppName))
+            sb.Append($"Source application context: {sourceAppName.Trim()}. ");
+        sb.Append("Preserve line breaks and paragraph structure. Output only the translation, with no explanation, quotes, or tags.");
+        return sb.ToString();
     }
 
     public static string Prompt(string text, string targetCode, string? sourceAppName = null, string? sourceCode = null)

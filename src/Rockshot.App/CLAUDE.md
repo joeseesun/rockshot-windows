@@ -39,7 +39,8 @@ Recording/ScreenRecorder.cs: 录屏引擎：可暂停的录制时钟，按帧率
 Recording/Mp4Writer.cs: MediaStreamSource + MediaTranscoder 编 H.264/AAC；编码器按需拉样本，音频按录制时钟节拍取
 Recording/AudioMixer.cs: NAudio WASAPI 系统声音（loopback）与麦克风，各自重采样到 48 kHz 立体声后相加，缺数据补静音；上报麦克风电平；AudioSamples 样本解码与 RMS
 Recording/RegionFrame.cs: 录制区域外圈虚线框，鼠标穿透、排除截屏
-Translate/TranslationService.cs: 翻译与模型探测网络层：支持 TranslateWithEngineAsync 多服务并发与 64 条 LRU 缓存；Google gtx 直连失败按 280 字句界无损走中转、Index-Translate 35B、OpenAI 兼容 Chat 与 Anthropic 原生 /v1/messages（含 OpenCode 会话头、Magpie 本机免 Key、凭据管理器与环境变量 Key 回退）；DiscoverModelsAsync 与本机存活探测
+Translate/TranslationService.cs: 翻译与模型探测网络层：支持 TranslateWithEngineAsync 多服务并发与 64 条 LRU 缓存；Google gtx 直连失败按 280 字句界无损走中转、Index-Translate 35B、OpenAI 兼容 Chat 与 Anthropic 原生 /v1/messages（含 OpenCode 会话头、Magpie 本机免 Key、凭据管理器与环境变量 Key 回退）；oauth: 账号凭据改走 Codex / ChatGPT Responses SSE 与账号模型目录；DiscoverModelsAsync 与 1.2s 本机存活探测
+Translate/TranslationOAuthService.cs: 浏览器一键授权 I/O 壳层：TcpListener 环回监听（TokenDance / OpenRouter 临时端口，Codex / ChatGPT 固定 1455），取消即 Stop 释放端口，非回调路径回 404；唤起浏览器、HTTP 令牌交换；SemaphoreSlim 互斥刷新临期 3 分钟的 oauth: 凭据并回写凭据库
 Translate/TranslationCard.cs: Bob 式轻量悬浮翻译窗：钉住常驻（Ctrl+P）/失焦即走、重新截图（Ctrl+R）、多服务并列卡片、译文自然语音朗读、展开原文编辑/合并换行/抽屉内朗读、会话级目标语言切换与全局互译对菜单、同语种目标引导横幅、Ctrl+Enter 复制首条译文并关闭
 Translate/TranslationCardChrome.cs: 悬浮翻译窗的视觉配件：单服务结果卡片视图（含朗读/复制）、会话目标与默认互译对浮层菜单、同语种目标引导胶囊横幅、零悬停抖动按钮构造器
 Translate/TranslationSpeechPlayer.cs: 自然神经语音朗读器：按句分片请求并缓存 Google Neural TTS MP3 经 WPF MediaPlayer 播放，离线或受阻回退本机 SpeechSynthesizer，关窗自动停止
@@ -59,7 +60,9 @@ Annotate/AutoRedactor.cs: 自动打码执行者：OCR 与人脸 → Core 算区�
 Ocr/OcrService.cs: Windows.Media.Ocr 识别（按系统语言选引擎），RecognizeLinesAsync 输出原图像素的单词框；ZXing 二维码解码
 Ocr/FaceService.cs: Windows.Media.FaceAnalysis 人脸检测，Gray8 输入，大图缩小后换算回原图
 Settings/SettingsWindow.cs: 单例设置窗口，七个页面，修改即保存；支持直接滚动定位到截图页「截图翻译」区域
-Settings/SettingsTranslateControls.cs: 截图页「截图翻译」渐进式披露卡片工厂：首屏互译语言行、默认服务单选、按需展开的常用推荐大模型快捷配置（免 Key 自动隐藏密钥框）与默认折叠的「高级翻译选项」抽屉
+Settings/SettingsTranslateControls.cs: 截图页「截图翻译」渐进式披露卡片工厂：首屏互译语言行、默认服务单选、本机在线横幅、按需展开的常用推荐大模型快捷配置（免 Key 自动隐藏密钥框，账号预设换成登录行）与默认折叠的「高级翻译选项」抽屉；Loaded 探测本机服务，未配置接口时自动选中在线预设并填模型；Unloaded 与切换预设取消授权和探测
+Settings/SettingsTranslateOAuth.cs: 浏览器授权控件：密钥框旁「一键网页授权 / 取消」与账号登录行「已登录：email · plan / 重新登录 / 取消」，持有唯一进行中授权的 CancellationTokenSource，成功结果交宿主落库、激活大模型服务并拉模型
+Settings/SettingsTranslateLocalLive.cs: 本机服务在线感知：并发探测全部本机预设，给在线下拉项打绿色「● 名称 · 在线 (N)」标记，渲染「检测到本机 X 在线（N 个模型）· 免 API Key」横幅与「一键启用 / ✓ 已启用」按钮；择优规则在 Core
 Settings/SettingsControls.cs: 设置行组件工厂（开关、选项、数字、文本、密钥、文件夹、快捷键录入、按钮）
 Updates/UpdateService.cs: Velopack 从 GitHub Releases 后台检查并下载，通知点击后重启安装
 Onboarding/WelcomeWindow.cs: 首次启动引导，只出现一次

@@ -41,7 +41,8 @@ Ocr/OcrRows.cs: 表格与代码共用的几何底座：按单词间距切单元�
 Ocr/OcrTable.cs: 表格还原（列间空白竖带、合并格、去空列、段落与编号列表排除、数字列修复、表头判定）与 TSV、CSV、Markdown、HTML 输出
 Ocr/OcrCode.cs: 代码还原（删行号单词、按左边缘量化缩进、按行距补空行、JSON 重排）与终端、JSON、YAML、源码分类
 Ocr/OcrStructuredAnalyzer.cs: 唯一裁决点：表格、代码还是文字；代码优先，YAML 与无块结构的多列源码让给表格
-Translate/TranslationProviderCatalog.cs: SubCast / Capwise 常用推荐置顶、中转平台、本机免 Key（Magpie / Ollama / LM Studio / MLX / vLLM）、更多厂商与自定义接口预设表，含渐进式披露展开规则、协议区分（OpenAI / Anthropic Messages）、OpenCode / Magpie 请求头与 14 项环境变量 Key 回退
+Translate/TranslationProviderCatalog.cs: SubCast / Capwise 常用推荐置顶、账号登录（Codex / ChatGPT）、中转平台、本机免 Key（Magpie / Ollama / LM Studio / MLX / vLLM）、更多厂商与自定义接口预设表，含渐进式披露展开规则、协议区分（OpenAI / Anthropic Messages）、OpenCode / Magpie 请求头与 14 项环境变量 Key 回退；预设携带 TranslationOAuthFlow；本机在线择优 Magpie → Ollama → LM Studio → MLX → vLLM；oauth: 凭据永不当普通 Key 发送
+Translate/TranslationOAuthProtocol.cs: 浏览器授权与账号登录纯协议（对齐 SubCast oauth.rs）：RFC 7636 PKCE、TokenDance / OpenRouter / Codex / ChatGPT 授权 URL 与回调解析、JWT 声明提取与 iss/aud/nonce/scope 校验、oauth:<base64> 凭据编解码、刷新请求、Responses 请求与 SSE 解析、账号模型目录过滤
 Translate/TranslationText.cs: Bob 式翻译纯规则：目标语言表、第一/第二语言对解析、双向自动选目标（30% 汉字混合中英阈值 + 15% 假名/谚文守卫）、同语种目标引导判定、PDF 合并换行 MergeLineBreaks、多服务列表解析、Google 语言码与 TTS 分片地址、gtx / OpenAI Chat / Anthropic Messages 请求与解析、模型发现 URL 与 JSON 解析、句界无损分块
 Translate/TranslationResultCache.cs: 64 条线程安全 LRU 内存翻译缓存，按 (TextHash, EngineKey, SourceCode, TargetCode) 索引
 Annotate/AnnotateMath.cs: 标注第二批工具的纯规则：贴纸表（与 mac 同色同字）、水印平铺网格、放大镜倍率与外公切线、测量吸附与文案

@@ -1,8 +1,9 @@
 /**
- * [INPUT]: 依赖 System.Environment（可选默认环境变量读取器）
+ * [INPUT]: 依赖 System.Environment（可选默认环境变量读取器）与 Translate/TranslationOAuthProtocol
  * [OUTPUT]: TranslationProviderGroup、TranslationPickerSection、TranslationEndpointProtocol、TranslationProviderPreset、
- *           TranslationEndpointRequestSpec、TranslationProviderCatalog（SubCast / Capwise 常用推荐、中转平台、本机免 Key、更多厂商与自定义接口目录，
- *           以及 BaseUrl 匹配、首屏渐进式披露判定、环境变量 Key 回退、Magpie / OpenCode / Anthropic 请求头构造）
+ *           LocalServerProbeResult、TranslationEndpointRequestSpec、TranslationProviderCatalog（SubCast / Capwise 常用推荐、
+ *           账号一键登录、中转平台、本机免 Key、更多厂商与自定义接口目录，本机在线优先级自动择优，BaseUrl 匹配，
+ *           首屏渐进式披露判定，环境变量 Key 回退，Magpie / OpenCode / Anthropic 请求头构造）
  * [POS]: 截图翻译与 AI 接口预设目录的单一事实源，放在 Core 层零 UI 依赖，供 Settings 预设选择器、TranslationService 请求层与 xUnit 单测共用。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
@@ -10,6 +11,7 @@ namespace Rockshot.Core.Translate;
 
 public enum TranslationProviderGroup
 {
+    Account,
     Relay,
     Provider,
     Local,
@@ -19,6 +21,7 @@ public enum TranslationProviderGroup
 public enum TranslationPickerSection
 {
     Recommended,
+    Account,
     Relay,
     Local,
     MoreProviders,
@@ -42,12 +45,23 @@ public sealed record TranslationProviderPreset(
     IReadOnlyList<string> RecommendedModels,
     bool RequiresKey = true,
     string? EnvKeyName = null,
-    string? ApiKeyUrl = null)
+    string? ApiKeyUrl = null,
+    TranslationOAuthFlow OAuthFlow = TranslationOAuthFlow.None,
+    string? ShortName = null)
 {
     public string DisplayName(bool chineseUi) => chineseUi ? NameZh : NameEn;
+    public string ShortDisplayName(bool chineseUi) => !string.IsNullOrWhiteSpace(ShortName) ? ShortName : DisplayName(chineseUi);
     public bool IsLocal => Group == TranslationProviderGroup.Local;
     public bool IsCustom => Group == TranslationProviderGroup.Custom;
+    public bool SupportsOAuth => OAuthFlow != TranslationOAuthFlow.None;
+    public bool IsAccountOAuth => TranslationOAuthProtocol.IsAccountFlow(OAuthFlow);
+    public bool IsApiKeyOAuth => OAuthFlow is TranslationOAuthFlow.TokenDance or TranslationOAuthFlow.OpenRouter;
 }
+
+public sealed record LocalServerProbeResult(
+    string PresetId,
+    bool IsOnline,
+    IReadOnlyList<string> Models);
 
 public sealed record TranslationEndpointRequestSpec(
     string Url,
@@ -61,6 +75,17 @@ public static class TranslationProviderCatalog
     public const string DefaultRecommendedId = "deepseek";
     public const string CustomOpenAiId = "custom-openai";
     public const string CustomAnthropicId = "custom-anthropic";
+    public const string CodexOAuthId = "codex-oauth";
+    public const string ChatGptOAuthId = "chatgpt-oauth";
+
+    public static readonly IReadOnlyList<string> LocalAutoSelectPriority =
+    [
+        "magpie",
+        "ollama",
+        "lmstudio",
+        "mlx-local",
+        "vllm-local",
+    ];
 
     public static readonly IReadOnlyList<string> PopularPresetIds =
     [
@@ -93,6 +118,26 @@ public static class TranslationProviderCatalog
     public static readonly IReadOnlyList<TranslationProviderPreset> All =
     [
         new(
+            CodexOAuthId,
+            "Codex (账号登录)",
+            "Codex (Account Sign-In)",
+            TranslationProviderGroup.Account,
+            TranslationEndpointProtocol.OpenAiCompatible,
+            TranslationOAuthProtocol.CodexBaseUrl,
+            "gpt-5.1-codex-mini",
+            ["gpt-5.1-codex-mini", "gpt-5.1-codex", "gpt-4.1-mini"],
+            OAuthFlow: TranslationOAuthFlow.CodexAccount),
+        new(
+            ChatGptOAuthId,
+            "ChatGPT (账号登录)",
+            "ChatGPT (Account Sign-In)",
+            TranslationProviderGroup.Account,
+            TranslationEndpointProtocol.OpenAiCompatible,
+            TranslationOAuthProtocol.ChatGptResponsesUrl,
+            "gpt-4o-mini",
+            ["gpt-4o-mini", "gpt-4.1-mini", "gpt-4o"],
+            OAuthFlow: TranslationOAuthFlow.ChatGptAccount),
+        new(
             "tokendance",
             "词元跳动 (TokenDance)",
             "TokenDance",
@@ -102,7 +147,8 @@ public static class TranslationProviderCatalog
             "gpt-4o-mini",
             ["gpt-4o-mini", "deepseek-chat", "claude-3-5-haiku-latest", "gemini-2.5-flash"],
             EnvKeyName: "TOKENDANCE_API_KEY",
-            ApiKeyUrl: "https://tokendance.space"),
+            ApiKeyUrl: "https://tokendance.space",
+            OAuthFlow: TranslationOAuthFlow.TokenDance),
         new(
             "siliconflow",
             "硅基流动 (SiliconFlow)",
@@ -124,7 +170,8 @@ public static class TranslationProviderCatalog
             "google/gemini-2.5-flash",
             ["google/gemini-2.5-flash", "openai/gpt-4o-mini", "anthropic/claude-3.5-haiku", "deepseek/deepseek-chat"],
             EnvKeyName: "OPENROUTER_API_KEY",
-            ApiKeyUrl: "https://openrouter.ai/keys"),
+            ApiKeyUrl: "https://openrouter.ai/keys",
+            OAuthFlow: TranslationOAuthFlow.OpenRouter),
         new(
             "opencode-go",
             "OpenCode Go",
@@ -442,7 +489,8 @@ public static class TranslationProviderCatalog
             "http://127.0.0.1:3425/v1",
             "gpt-4o-mini",
             ["gpt-4o-mini", "claude-3-5-haiku-latest", "gemini-2.5-flash"],
-            RequiresKey: false),
+            RequiresKey: false,
+            ShortName: "Magpie"),
         new(
             "ollama",
             "Ollama 本机",
@@ -452,7 +500,8 @@ public static class TranslationProviderCatalog
             "http://127.0.0.1:11434/v1",
             "qwen2.5:7b",
             ["qwen2.5:7b", "qwen3:8b", "gemma3:12b", "llama3.2:3b"],
-            RequiresKey: false),
+            RequiresKey: false,
+            ShortName: "Ollama"),
         new(
             "lmstudio",
             "LM Studio 本机",
@@ -462,7 +511,8 @@ public static class TranslationProviderCatalog
             "http://127.0.0.1:1234/v1",
             "qwen2.5-7b-instruct",
             ["qwen2.5-7b-instruct", "gemma-3-12b-it"],
-            RequiresKey: false),
+            RequiresKey: false,
+            ShortName: "LM Studio"),
         new(
             "mlx-local",
             "MLX / llama.cpp 本机",
@@ -472,7 +522,8 @@ public static class TranslationProviderCatalog
             "http://127.0.0.1:8080/v1",
             "default",
             ["default"],
-            RequiresKey: false),
+            RequiresKey: false,
+            ShortName: "MLX"),
         new(
             "vllm-local",
             "vLLM 本机",
@@ -482,7 +533,8 @@ public static class TranslationProviderCatalog
             "http://127.0.0.1:8000/v1",
             "Qwen/Qwen2.5-7B-Instruct",
             ["Qwen/Qwen2.5-7B-Instruct"],
-            RequiresKey: false),
+            RequiresKey: false,
+            ShortName: "vLLM"),
         new(
             CustomOpenAiId,
             "自定义 OpenAI 兼容接口",
@@ -516,6 +568,7 @@ public static class TranslationProviderCatalog
         return
         [
             (TranslationPickerSection.Recommended, recommended),
+            (TranslationPickerSection.Account, All.Where(p => p.Group == TranslationProviderGroup.Account && !popularSet.Contains(p.Id)).ToList()),
             (TranslationPickerSection.Relay, All.Where(p => p.Group == TranslationProviderGroup.Relay && !popularSet.Contains(p.Id)).ToList()),
             (TranslationPickerSection.Local, All.Where(p => p.Group == TranslationProviderGroup.Local && !popularSet.Contains(p.Id)).ToList()),
             (TranslationPickerSection.MoreProviders, All.Where(p => p.Group == TranslationProviderGroup.Provider && !popularSet.Contains(p.Id)).ToList()),
@@ -523,10 +576,35 @@ public static class TranslationProviderCatalog
         ];
     }
 
-    public static TranslationProviderPreset ResolveInitialPreset(string? baseUrl) =>
-        string.IsNullOrWhiteSpace(baseUrl)
-            ? FindById(DefaultRecommendedId)!
-            : MatchByBaseUrl(baseUrl);
+    public static (TranslationProviderPreset Preset, IReadOnlyList<string> Models)? SelectPreferredLiveLocalPreset(
+        IReadOnlyList<LocalServerProbeResult> probes)
+    {
+        if (probes.Count == 0) return null;
+        foreach (var id in LocalAutoSelectPriority)
+        {
+            var hit = probes.FirstOrDefault(p => p.IsOnline && p.PresetId.Equals(id, StringComparison.OrdinalIgnoreCase));
+            if (hit is not null && FindById(hit.PresetId) is { } preset)
+                return (preset, hit.Models);
+        }
+        var fallback = probes.FirstOrDefault(p => p.IsOnline);
+        return fallback is not null && FindById(fallback.PresetId) is { } fbPreset
+            ? (fbPreset, fallback.Models)
+            : null;
+    }
+
+    public static TranslationProviderPreset ResolveInitialPreset(string? baseUrl, string? storedKey = null)
+    {
+        if (string.IsNullOrWhiteSpace(baseUrl))
+            return FindById(DefaultRecommendedId)!;
+
+        var matched = MatchByBaseUrl(baseUrl);
+        if (matched.Id == "openai"
+            && TranslationOAuthProtocol.TryDecodeCredentials(storedKey) is { Kind: OAuthAccountKind.ChatGpt })
+        {
+            return FindById(ChatGptOAuthId)!;
+        }
+        return matched;
+    }
 
     public static bool HasCustomBaseUrl(string? baseUrl) =>
         !string.IsNullOrWhiteSpace(baseUrl) && MatchByBaseUrl(baseUrl).IsCustom;
@@ -576,15 +654,15 @@ public static class TranslationProviderCatalog
 
     public static string? ResolveEffectiveApiKey(string? baseUrl, string? storedKey, Func<string, string?>? envReader = null)
     {
-        if (!string.IsNullOrWhiteSpace(storedKey))
+        var matched = MatchByBaseUrl(baseUrl);
+        if (!matched.IsCustom && !matched.RequiresKey && !matched.IsAccountOAuth)
+            return IsMagpieLocal(baseUrl) ? "magpie" : null;
+
+        if (!string.IsNullOrWhiteSpace(storedKey) && !TranslationOAuthProtocol.HasOAuthPrefix(storedKey))
             return storedKey.Trim();
 
         if (IsMagpieLocal(baseUrl))
             return "magpie";
-
-        var matched = MatchByBaseUrl(baseUrl);
-        if (!matched.IsCustom && !matched.RequiresKey)
-            return null;
 
         envReader ??= Environment.GetEnvironmentVariable;
         foreach (var envKey in CandidateEnvKeys(baseUrl, matched))
@@ -691,6 +769,8 @@ public static class TranslationProviderCatalog
         var s = raw.Trim().TrimEnd('/');
         if (s.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase))
             s = s[..^"/chat/completions".Length];
+        else if (s.EndsWith("/backend-api/codex/responses", StringComparison.OrdinalIgnoreCase))
+            s = s[..^"/responses".Length];
         else if (s.EndsWith("/v1/messages", StringComparison.OrdinalIgnoreCase))
             s = s[..^"/messages".Length];
         else if (s.EndsWith("/messages", StringComparison.OrdinalIgnoreCase))

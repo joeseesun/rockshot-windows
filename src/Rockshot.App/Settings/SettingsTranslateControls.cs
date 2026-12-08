@@ -1,10 +1,12 @@
 /**
- * [INPUT]: 依赖 Settings/SettingsControls、Translate/TranslationService、Theme/Palette、
- *          Infrastructure/L10n 与 ShellOpen、Rockshot.Core.Config.TranslateSection、
- *          Rockshot.Core.Translate（TranslationLanguage、TranslationText、TranslationProviderCatalog）
+ * [INPUT]: 依赖 Settings/SettingsControls、Settings/SettingsTranslateOAuth、Settings/SettingsTranslateLocalLive、
+ *          Translate/TranslationService、Theme/Palette、Infrastructure/L10n 与 ShellOpen、Rockshot.Core.Config.TranslateSection、
+ *          Rockshot.Core.Translate（TranslationLanguage、TranslationText、TranslationProviderCatalog、TranslationOAuthProtocol）
  * [OUTPUT]: SettingsTranslateControls.BuildCard（截图页「截图翻译」渐进式披露设置卡片：首屏互译语言对、单一下拉默认服务、
- *           按需展开的大模型常用推荐快捷配置，以及默认折叠的「高级翻译选项」抽屉）
+ *           本机服务绿色在线横幅、按需展开的大模型快捷配置（含浏览器一键授权与账号登录行），以及默认折叠的「高级翻译选项」抽屉）；
+ *           BuildRow / MakeDivider / MakeQuietButton 供同目录翻译子控件复用
  * [POS]: 从 SettingsWindow 拆出的翻译配置专责视图工厂，保持首屏清爽零压迫、悬停零几何抖动且无任何原生弹窗或原生提示。
+ *        Loaded 时并发探测本机服务，未配置接口时自动选中在线本机预设并填好模型；Unloaded 与切换预设时取消进行中的授权与探测。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 using System.Windows;
@@ -27,7 +29,10 @@ internal static class SettingsTranslateControls
 
     public static FrameworkElement BuildCard(RockshotConfig.TranslateSection translate, Action save)
     {
-        var matchedPreset = TranslationProviderCatalog.ResolveInitialPreset(translate.EndpointBaseUrl);
+        var matchedPreset = TranslationProviderCatalog.ResolveInitialPreset(translate.EndpointBaseUrl, TranslationService.ApiKey);
+        SettingsTranslateOAuth? oauth = null;
+        SettingsTranslateLocalLive? live = null;
+        CancellationTokenSource? probeCts = null;
         var presetItems = new Dictionary<string, ComboBoxItem>(StringComparer.OrdinalIgnoreCase);
         var serviceBoxes = new Dictionary<TranslationEngine, CheckBox>();
         var discoveredModels = new List<string>();
@@ -60,11 +65,6 @@ internal static class SettingsTranslateControls
             Foreground = Palette.Brush("Rs.Success"), Margin = new Thickness(0, 5, 0, 0),
             TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed,
         };
-        var localProbeLabel = new TextBlock
-        {
-            FontSize = 11.5, Foreground = Palette.Brush("Rs.Success"), Margin = new Thickness(0, 4, 0, 0),
-            TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed,
-        };
         var statusLabel = new TextBlock
         {
             FontSize = 12, Foreground = Palette.Brush("Rs.TextMuted"), Margin = new Thickness(0, 5, 0, 0),
@@ -92,14 +92,22 @@ internal static class SettingsTranslateControls
             L10n.T("settings.tr.preset"),
             L10n.T("settings.tr.presetHint"),
             presetCombo,
-            new StackPanel { Children = { noKeyBadge, localProbeLabel } });
+            noKeyBadge);
 
-        var keyRight = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { secretBox, getKeyBtn } };
+        var keyRight = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { secretBox } };
         var apiKeyBlock = new StackPanel { Children = { MakeDivider(), BuildRow(L10n.T("settings.tr.apiKey"), null, keyRight, apiKeyHintText) } };
 
         var modelRight = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { modelCombo, fetchModelsBtn, testBtn } };
         var modelRow = BuildRow(L10n.T("settings.tr.model"), null, modelRight, statusLabel);
         var llmSection = new StackPanel { Children = { MakeDivider(), presetRow, apiKeyBlock, MakeDivider(), modelRow } };
+        var card = new Border
+        {
+            Background = Palette.Brush("Rs.CardBg"),
+            BorderBrush = Palette.Brush("Rs.Stroke"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Margin = new Thickness(0, 0, 0, 14),
+        };
 
         var advancedChevron = new TextBlock { FontSize = 12, Width = 14, Foreground = Palette.Brush("Rs.TextMuted"), VerticalAlignment = VerticalAlignment.Center };
         var advancedSummary = new TextBlock { FontSize = 11.5, Foreground = Palette.Brush("Rs.TextMuted"), VerticalAlignment = VerticalAlignment.Center };
@@ -133,6 +141,7 @@ internal static class SettingsTranslateControls
                 toggleLlmBtn.Visibility = endpointActive ? Visibility.Collapsed : Visibility.Visible;
                 toggleLlmLabel.Text = L10n.T(manualLlmExpanded ? "settings.tr.collapseLlm" : "settings.tr.expandLlm");
             }
+            live?.SetActive(endpointActive && string.Equals(live.LivePresetId, matchedPreset.Id, StringComparison.OrdinalIgnoreCase));
         }
 
         void UpdateAdvancedVisual()
@@ -176,11 +185,18 @@ internal static class SettingsTranslateControls
         {
             var isKeyFree = !preset.IsCustom && !preset.RequiresKey;
             noKeyBadge.Visibility = isKeyFree ? Visibility.Visible : Visibility.Collapsed;
-            apiKeyBlock.Visibility = isKeyFree ? Visibility.Collapsed : Visibility.Visible;
+            apiKeyBlock.Visibility = isKeyFree || preset.IsAccountOAuth ? Visibility.Collapsed : Visibility.Visible;
             getKeyBtn.Visibility = string.IsNullOrWhiteSpace(preset.ApiKeyUrl) ? Visibility.Collapsed : Visibility.Visible;
-            if (isKeyFree) return;
+            oauth?.Refresh(preset);
+            if (isKeyFree || preset.IsAccountOAuth) return;
 
-            apiKeyHintText.Text = TranslationService.ApiKey is null
+            var storedKey = TranslationService.ApiKey;
+            if (secretBox.Password is "" or MaskValue)
+            {
+                secretBox.Password = storedKey is not null && !TranslationOAuthProtocol.HasOAuthPrefix(storedKey) ? MaskValue : string.Empty;
+                lastSavedSecret = secretBox.Password;
+            }
+            apiKeyHintText.Text = (storedKey is null || TranslationOAuthProtocol.HasOAuthPrefix(storedKey))
                 && !string.IsNullOrWhiteSpace(preset.EnvKeyName)
                 && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(preset.EnvKeyName))
                 ? string.Format(L10n.T("settings.tr.envKeyDetected"), preset.EnvKeyName)
@@ -220,7 +236,7 @@ internal static class SettingsTranslateControls
             if (string.Equals(nextUrl, translate.EndpointBaseUrl, StringComparison.Ordinal)) return;
             translate.EndpointBaseUrl = nextUrl;
             discoveredModels.Clear();
-            matchedPreset = TranslationProviderCatalog.ResolveInitialPreset(nextUrl);
+            matchedPreset = TranslationProviderCatalog.ResolveInitialPreset(nextUrl, TranslationService.ApiKey);
             suppressPresetChange = true;
             if (presetItems.TryGetValue(matchedPreset.Id, out var matchedItem))
                 presetCombo.SelectedItem = matchedItem;
@@ -319,6 +335,7 @@ internal static class SettingsTranslateControls
             if (suppressPresetChange || presetCombo.SelectedItem is not ComboBoxItem { Tag: string presetId }) return;
             if (TranslationProviderCatalog.FindById(presetId) is not { } picked) return;
 
+            oauth?.Cancel();
             matchedPreset = picked;
             discoveredModels.Clear();
             if (!picked.IsCustom)
@@ -372,15 +389,17 @@ internal static class SettingsTranslateControls
                 ShellOpen.OpenUrl(matchedPreset.ApiKeyUrl);
         };
 
-        fetchModelsBtn.Click += async (_, _) =>
+        async Task FetchModelsAsync(bool pickFirstUnlessListed)
         {
-            CommitBaseUrl();
-            CommitSecret();
-            if (EnsurePresetDefaultsIfEmpty()) save();
             var url = translate.EndpointBaseUrl;
             if (string.IsNullOrWhiteSpace(url))
             {
                 SetStatus(L10n.T("translate.endpointMissing"), "Rs.Danger");
+                return;
+            }
+            if (matchedPreset.IsAccountOAuth && !SettingsTranslateOAuth.IsSignedIn(matchedPreset))
+            {
+                SetStatus(L10n.T("settings.tr.oauthAccountHint"), "Rs.TextMuted");
                 return;
             }
             fetchModelsBtn.IsEnabled = false;
@@ -393,7 +412,9 @@ internal static class SettingsTranslateControls
                 RefreshModelItems(matchedPreset);
                 if (models.Count > 0)
                 {
-                    if (string.IsNullOrWhiteSpace(modelCombo.Text))
+                    var current = (modelCombo.Text ?? string.Empty).Trim();
+                    var listed = models.Contains(current, StringComparer.OrdinalIgnoreCase);
+                    if (current.Length == 0 || (pickFirstUnlessListed && !listed))
                     {
                         modelCombo.Text = models[0];
                         translate.EndpointModel = models[0];
@@ -408,7 +429,77 @@ internal static class SettingsTranslateControls
                 SetStatus(string.Format(L10n.T("settings.tr.modelsFailed"), ex.Message), "Rs.Danger");
             }
             finally { fetchModelsBtn.IsEnabled = true; }
+        }
+
+        fetchModelsBtn.Click += async (_, _) =>
+        {
+            CommitBaseUrl();
+            CommitSecret();
+            if (EnsurePresetDefaultsIfEmpty()) save();
+            await FetchModelsAsync(pickFirstUnlessListed: false);
         };
+
+        void OnOAuthSignedIn(TranslationProviderPreset preset, OAuthCompletionResult result)
+        {
+            TranslationService.ApiKey = result.StoredValue;
+            secretBox.Password = MaskValue;
+            lastSavedSecret = MaskValue;
+            baseUrlBox.Text = preset.BaseUrl;
+            translate.EndpointBaseUrl = preset.BaseUrl;
+            ActivateEndpointEngine();
+            save();
+            RefreshPresetContext(preset);
+            SetStatus(L10n.T(preset.IsAccountOAuth ? "settings.tr.oauthAccountSuccess" : "settings.tr.oauthKeySuccess"), "Rs.Success");
+            _ = FetchModelsAsync(pickFirstUnlessListed: preset.IsAccountOAuth);
+        }
+
+        void ApplyLivePreset(TranslationProviderPreset preset, IReadOnlyList<string> models, bool activate)
+        {
+            oauth?.Cancel();
+            matchedPreset = preset;
+            suppressPresetChange = true;
+            if (presetItems.TryGetValue(preset.Id, out var item)) presetCombo.SelectedItem = item;
+            suppressPresetChange = false;
+            baseUrlBox.Text = preset.BaseUrl;
+            translate.EndpointBaseUrl = preset.BaseUrl;
+            discoveredModels.Clear();
+            discoveredModels.AddRange(models);
+            RefreshModelItems(preset);
+            var current = (modelCombo.Text ?? string.Empty).Trim();
+            var model = models.Count == 0 ? preset.DefaultModel
+                : models.Contains(current, StringComparer.OrdinalIgnoreCase) ? current : models[0];
+            modelCombo.Text = model;
+            translate.EndpointModel = model;
+            RefreshPresetContext(preset);
+            if (activate) ActivateEndpointEngine();
+            save();
+            UpdateLlmVisibility();
+        }
+
+        void OnLocalProbed(IReadOnlyList<LocalServerProbeResult> probes)
+        {
+            SettingsTranslateLocalLive.MarkPresetItems(presetItems, probes);
+            var preferred = TranslationProviderCatalog.SelectPreferredLiveLocalPreset(probes);
+            live!.Show(preferred);
+            if (preferred is { } hit && string.IsNullOrWhiteSpace(translate.EndpointBaseUrl))
+            {
+                ApplyLivePreset(hit.Preset, hit.Models, activate: false);
+                return;
+            }
+            if (probes.FirstOrDefault(p => p.IsOnline && p.PresetId.Equals(matchedPreset.Id, StringComparison.OrdinalIgnoreCase)) is { Models.Count: > 0 } current)
+            {
+                discoveredModels.Clear();
+                discoveredModels.AddRange(current.Models);
+                RefreshModelItems(matchedPreset);
+            }
+            UpdateLlmVisibility();
+        }
+
+        async Task ProbeLocalServersAsync(CancellationToken token)
+        {
+            var probes = await SettingsTranslateLocalLive.ProbeAllAsync(token);
+            if (!token.IsCancellationRequested) OnLocalProbed(probes);
+        }
 
         testBtn.Click += async (_, _) =>
         {
@@ -438,22 +529,32 @@ internal static class SettingsTranslateControls
             finally { testBtn.IsEnabled = true; }
         };
 
+        oauth = new SettingsTranslateOAuth(() => matchedPreset, OnOAuthSignedIn, SetStatus);
+        live = new SettingsTranslateLocalLive((preset, models) => ApplyLivePreset(preset, models, activate: true));
+        keyRight.Children.Add(oauth.KeyActions);
+        keyRight.Children.Add(getKeyBtn);
+        llmSection.Children.Insert(2, oauth.AccountBlock);
+
+        card.Loaded += (_, _) =>
+        {
+            probeCts?.Cancel();
+            probeCts = new CancellationTokenSource();
+            _ = ProbeLocalServersAsync(probeCts.Token);
+        };
+        card.Unloaded += (_, _) =>
+        {
+            probeCts?.Cancel();
+            oauth?.Cancel();
+        };
+
         RefreshModelItems(matchedPreset);
         RefreshPresetContext(matchedPreset);
         SyncEngineControls();
         UpdateLlmVisibility();
         UpdateAdvancedVisual();
-        _ = ProbeLocalPresetsAsync(presetItems, localProbeLabel);
 
-        return new Border
-        {
-            Background = Palette.Brush("Rs.CardBg"),
-            BorderBrush = Palette.Brush("Rs.Stroke"),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(10),
-            Margin = new Thickness(0, 0, 0, 14),
-            Child = new StackPanel { Children = { pairRow, MakeDivider(), engineRow, llmSection, MakeDivider(), advancedToggleRow, advancedBody } },
-        };
+        card.Child = new StackPanel { Children = { pairRow, MakeDivider(), engineRow, live.View, llmSection, MakeDivider(), advancedToggleRow, advancedBody } };
+        return card;
     }
 
     private static Grid BuildLanguagePairRow(RockshotConfig.TranslateSection translate, Action save)
@@ -537,6 +638,7 @@ internal static class SettingsTranslateControls
             var sectionTitle = section switch
             {
                 TranslationPickerSection.Recommended => L10n.T("settings.tr.group.recommended"),
+                TranslationPickerSection.Account => L10n.T("settings.tr.group.account"),
                 TranslationPickerSection.Relay => L10n.T("settings.tr.group.relay"),
                 TranslationPickerSection.Local => L10n.T("settings.tr.group.local"),
                 TranslationPickerSection.MoreProviders => L10n.T("settings.tr.group.moreProviders"),
@@ -555,29 +657,6 @@ internal static class SettingsTranslateControls
         }
 
         if (targetSelection is not null) combo.SelectedItem = targetSelection;
-    }
-
-    private static async Task ProbeLocalPresetsAsync(Dictionary<string, ComboBoxItem> presetItems, TextBlock probeBanner)
-    {
-        var chinese = L10n.IsChinese;
-        var locals = TranslationProviderCatalog.ByGroup(TranslationProviderGroup.Local);
-        var aliveNames = new List<string>();
-        var results = await Task.WhenAll(locals.Select(async preset => (preset, (await TranslationService.ProbeLocalServerAsync(preset.BaseUrl)).Alive)));
-
-        foreach (var (preset, alive) in results)
-        {
-            if (!alive) continue;
-            var name = preset.DisplayName(chinese);
-            aliveNames.Add(name);
-            if (presetItems.TryGetValue(preset.Id, out var item))
-                item.Content = $"{name} · {L10n.T("settings.tr.localRunning")}";
-        }
-
-        if (aliveNames.Count > 0)
-        {
-            probeBanner.Text = string.Format(L10n.T("settings.tr.localDetected"), string.Join(" / ", aliveNames));
-            probeBanner.Visibility = Visibility.Visible;
-        }
     }
 
     private static FrameworkElement BuildParallelServicesRow(
@@ -638,7 +717,7 @@ internal static class SettingsTranslateControls
         return btn;
     }
 
-    private static Button MakeQuietButton(UIElement content, Thickness padding, Action onClick)
+    internal static Button MakeQuietButton(UIElement content, Thickness padding, Action onClick)
     {
         var template = new ControlTemplate(typeof(Button));
         var bd = new FrameworkElementFactory(typeof(Border), "Bd");
@@ -665,9 +744,9 @@ internal static class SettingsTranslateControls
         return btn;
     }
 
-    private static Border MakeDivider() => new() { Height = 1, Background = Palette.Brush("Rs.Stroke") };
+    internal static Border MakeDivider() => new() { Height = 1, Background = Palette.Brush("Rs.Stroke") };
 
-    private static Grid BuildRow(string title, string? hint, FrameworkElement control, FrameworkElement? below = null, bool centerControl = false)
+    internal static Grid BuildRow(string title, string? hint, FrameworkElement control, FrameworkElement? below = null, bool centerControl = false)
     {
         var grid = new Grid { Margin = new Thickness(16, 12, 16, 12) };
         grid.ColumnDefinitions.Add(new ColumnDefinition());
