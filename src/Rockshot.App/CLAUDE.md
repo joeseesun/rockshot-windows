@@ -18,7 +18,8 @@ Shell/TrayIcon.cs: WinForms NotifyIcon 托盘菜单（含滚动截图、录屏�
 Shell/SystemIntegration.cs: 开机启动与 rockshot:// 协议的注册表项（都指向 Velopack 启动器）、系统深浅色读取
 Capture/ScreenGrabber.cs: 一次 BitBlt 冻结全部显示器，可画入光标；GrabRegion 逐帧抓一块（滚动截图与录屏）；显示器枚举与矩形工具
 Capture/WindowFinder.cs: 按 Z 序列出可截窗口（DWM 真实边界，跳过隐身与系统窗口），前台窗口
-Capture/SelectionOverlay.cs: 每显示器一个覆盖窗的选区会话，悬停吸附窗口，双层高对比十字虚线（拖拽期保留对齐），带像素网格/双层准星/色块的放大镜，区域/文字/取色三种模式
+Capture/SelectionOverlay.cs: 每显示器一个覆盖窗的选区会话，悬停吸附窗口，双层高对比十字虚线，支持 C 复制色值、X 切换 HEX/RGB、Space 拖动平移选区与 T 直接钉图，区域/文字/取色三种模式
+Capture/SelectionMagnifier.cs: 选区放大镜控件（17×17 像素 8× 放大、中性灰网格、亮度自适应空心中心框、坐标/HEX/RGB 与快捷键提示）
 Capture/CountdownWindow.cs: 延时截图倒计时，Esc 取消
 Capture/CaptureService.cs: 区域、全屏、窗口、重复区域、延时、选文字、取色；选区期间隐藏自家浮层
 Capture/ImageCodec.cs: PNG/JPEG 用 WPF 编码，WebP 用 SkiaSharp；解码、缩略图、像素格式规范化
@@ -49,13 +50,18 @@ Composer/ComposerWindow.cs: 拼图工作室窗口：拼接、对比与拼图、�
 Pin/PinWindow.cs: 超级钉图：滚轮缩放（顶到工作区后窗口内放大、中键平移）、≥300% 像素网格、T 识别文字并在旁弹出 Bob 式悬浮翻译窗（不改原图）、[ ] 透明度、E 或拖到边缘收纳至暂存架、O 识别文字复制、B 边框美化
 Pin/PinChrome.cs: 钉图视觉配件：像素网格层、顶部 HUD 胶囊、穿透模式解锁药丸
 Pin/PinEdgeTab.cs: 钉图折叠到屏幕边缘的细条，悬停探出缩略图，点击展开
-Annotate/AnnotateDocument.cs: 标注模型：框、线与箭头、画笔与荧光笔、文字、序号、模糊、聚光、裁剪、背景、底图调整（按参数缓存调整后的底图，进撤销快照）
+Annotate/AnnotateDocument.cs: 标注模型：框、线与带反差描边箭头、画笔与荧光笔、多行富样式文字（字体/字号/粗体/背景胶囊/换行宽）、原位改字补丁 PatchAnnotation、序号、模糊、聚光、裁剪、背景、底图调整（按参数缓存调整后的底图，进撤销快照）
 Annotate/AnnotateExtras.cs: 第二批标注的模型与绘制：水印（平铺/斜向/右下角）、印章贴纸、放大镜（光锥 + 带马赛克的放大底图）、测量线
 Annotate/AnnotateExtrasMenus.cs: 工具栏上的印章贴纸面板、水印面板、图片调整面板（滤镜 + 五个滑块，松手才记一步撤销）
+Annotate/AnnotateTextStyleBar.cs: 上下文文字样式条（字体下拉含本机开源中文字体置顶、字号步进与滑块、粗体、背景胶囊色板、按键提示），按钮不抢焦点避免打断内联输入
+Annotate/AnnotateToolOptionsBar.cs: 上下文工具选项条（箭头路径/经典与渐宽/自动对比描边/虚线、框线线型、4 款打码样式：像素格/高斯模糊/骨架屏/实心遮挡），与文字样式条互斥共享第二栏
+Annotate/InPlaceTextService.cs: 原位改字执行者：ROI/全图 Windows OCR → Core Coons 背景补丁与样式估算 → 一次 Commit 加入 PatchAnnotation + TextAnnotation 并进入内联编辑
 Annotate/MockupWindow.cs: Mockup：离屏 Viewport3D 把成图放到 3D 倾斜的圆角卡片上，渐变背景 + 投影；八个预设与 mac 同值
-Annotate/AnnotateRenderer.cs: 把文档渲染为位图（导出与预览同一条路径），背景渐变预设；马赛克块取短边三分之一（8–48 px），保证文字不可辨认
-Annotate/AnnotateCanvas.cs: 交互画布：工具状态机、选中与拖动、撤销重做；双击放大镜换倍率，测量线自动吸附水平竖直
-Annotate/AnnotateWindow.cs: 标注窗口：工具栏、颜色、线宽、背景、印章与水印面板、自动打码菜单、复制/贴图/保存/另存为，未保存提示；可指定初始工具（屏幕标尺用测量）
+Annotate/AnnotateRenderer.cs: 把文档渲染为位图（导出与预览同一条路径，支持隐藏编辑中对象杜绝重影），渲染背景胶囊与自动反差描边文字、直/弯/锥形与反差描边箭头、4 款打码样式、序号指针箭头、PatchAnnotation 与渐变预设
+Annotate/AnnotateCanvas.cs: 交互画布主文件：工具状态机、文字与原位改字交互、序号拖出指针箭头、Ctrl+D 复制、方向键微调、图像旋转/翻转与撤销重做
+Annotate/AnnotateCanvas.Handles.cs: 交互画布手柄分部：框选八方向缩放手柄、直线/曲线箭头起终点与贝塞尔控制点手柄、文字四角等比缩放与右边换宽手柄、序号指针尖端手柄与悬停光标
+Annotate/AnnotateWindow.cs: 标注窗口主文件：主工具栏、原位改字入口、颜色/线宽、背景、印章与水印面板、自动打码菜单、复制/贴图/保存/另存为、Esc 逐层退出与未保存提示
+Annotate/AnnotateWindow.TextEdit.cs: 标注窗口分部：上下文文字样式条接线、原位改字调度、无重影多行内联 TextBox 生命周期（Enter 换行 / Ctrl+Enter 提交 / Esc 取消）
 Annotate/AutoRedactor.cs: 自动打码执行者：OCR 与人脸 → Core 算区域 → 一次 Commit 加模糊框，跳过已盖住的区域
 Ocr/OcrService.cs: Windows.Media.Ocr 识别（按系统语言选引擎），RecognizeLinesAsync 输出原图像素的单词框；ZXing 二维码解码
 Ocr/FaceService.cs: Windows.Media.FaceAnalysis 人脸检测，Gray8 输入，大图缩小后换算回原图

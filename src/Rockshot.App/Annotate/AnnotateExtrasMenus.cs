@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 依赖 Annotate/AnnotateExtras（StampAnnotation 与 ExtrasRenderer 画预览）、Rockshot.Core.Annotate（StampCatalog、WatermarkStyle）、
  *          Theme/Palette、Infrastructure/L10n
- * [OUTPUT]: AnnotateExtrasMenus（StampButton 贴纸面板、WatermarkButton 水印面板、AdjustButton 图片调整面板）
+ * [OUTPUT]: AnnotateExtrasMenus（StampButton 贴纸面板、WatermarkButton 水印面板、AdjustButton 图片调整面板、TransformButton 旋转翻转菜单）
  * [POS]: 标注工具栏上三个带弹出面板的按钮。只负责界面：选中贴纸或水印样式后回调给 AnnotateWindow，
  *        由它切换工具或调用 AnnotateCanvas.AddWatermark。贴纸预览用真实渲染器画，所见即所得。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -163,6 +163,31 @@ internal static class AnnotateExtrasMenus
         reset.Click += (_, _) => { Load(ImageAdjustments.Identity); apply(ImageAdjustments.Identity); };
         panel.Children.Add(reset);
         button.Click += (_, _) => { Load(current()); popup.IsOpen = true; };
+        return button;
+    }
+
+    // ============================================================
+    // MARK: - Transform
+    // ============================================================
+
+    /// <summary>「旋转/翻转」菜单按钮：左转 90° / 右转 90° / 水平翻转 / 垂直翻转（一步撤销）。</summary>
+    public static Button TransformButton(Action<ImageTransformKind> onTransform)
+    {
+        var button = MenuButton("annotate.transform", "annotate.transform.tip");
+        var menu = new ContextMenu { PlacementTarget = button, Placement = PlacementMode.Bottom };
+        foreach (var (kind, key) in new[]
+                 {
+                     (ImageTransformKind.Rotate90CCW, "annotate.transform.rotateCCW"),
+                     (ImageTransformKind.Rotate90CW, "annotate.transform.rotateCW"),
+                     (ImageTransformKind.FlipHorizontal, "annotate.transform.flipH"),
+                     (ImageTransformKind.FlipVertical, "annotate.transform.flipV"),
+                 })
+        {
+            var item = new MenuItem { Header = L10n.T(key) };
+            item.Click += (_, _) => onTransform(kind);
+            menu.Items.Add(item);
+        }
+        button.Click += (_, _) => menu.IsOpen = true;
         return button;
     }
 

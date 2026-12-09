@@ -79,6 +79,33 @@ public sealed class AreaSelectionStateMachine
 
     public bool IsDragging => Phase == AreaSelectionPhase.Dragging;
 
+    public (double X, double Y) DragStart => (dragStartX, dragStartY);
+
+    /// <summary>Space 平移选区时同步更新当前拖拽框与锚点，确保松开 Space 后继续缩放不跳变。</summary>
+    public void ApplyTranslatedDrag(PixelRect translated, double newDragStartX, double newDragStartY)
+    {
+        if (Phase != AreaSelectionPhase.Dragging) return;
+        DragRect = translated;
+        dragStartX = ClampX(newDragStartX);
+        dragStartY = ClampY(newDragStartY);
+    }
+
+    /// <summary>立即结算当前有效拖拽框或悬停窗口（供 T 键立即贴图或按住 Space 松手时使用）。</summary>
+    public AreaSelectionOutcome? CommitActiveSelection(int minDragSize = 4)
+    {
+        if (Phase == AreaSelectionPhase.Dragging && DragRect is { } rect && rect.Width >= minDragSize && rect.Height >= minDragSize)
+        {
+            Reset();
+            return new AreaSelectionOutcome(AreaSelectionOutcomeKind.DraggedRegion, rect, null);
+        }
+        if (HoveredBounds is { IsEmpty: false } snapped && HoveredWindowIndex is { } idx)
+        {
+            Reset();
+            return new AreaSelectionOutcome(AreaSelectionOutcomeKind.SnappedWindow, snapped, idx);
+        }
+        return null;
+    }
+
     /// <summary>仅在 Hovering 态更新悬停窗口；按下/拖拽期间忽略，避免任何异步刷新污染选区。</summary>
     public void UpdateHover(PixelRect? windowBounds, int? windowIndex)
     {

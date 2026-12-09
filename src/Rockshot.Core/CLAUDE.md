@@ -23,6 +23,7 @@ Storage/AppPaths.cs: 数据目录与配置路径，支持 ROCKSHOT_DATA_DIR / RO
 Storage/LibraryStore.cs: SQLite 资料库（clipRecord、captureHistory、captureFavorite、captureText），支持条数/天数/磁盘配额修剪与仅清理图片，写后发 Changed
 Storage/PayloadStore.cs: 剪贴载荷目录 <uuid>/manifest.json + N.bin / image.png + thumb.png（PNG 表示与原图共用同一文件消除双份落盘），统计占用与清理孤儿
 Capture/AreaSelectionStateMachine.cs: 区域截图选区纯状态机（Hovering / PendingDrag / Dragging 隔离），防止松手瞬间 MouseMove(Released)、快拖、孤立 MouseUp 或捕获丢失把拖拽选区覆写成下方整窗
+Capture/SelectionOverlayMath.cs: 选区覆盖层快捷键纯规则：HEX/RGB 颜色格式化（C/X 键）与 Space 拖动平移选区边界夹紧
 Capture/CaptureNaming.cs: 文件名模板渲染与重名追加 _2
 Capture/ScrollStitcher.cs: 滚动长截图拼接：行签名找位移、原像素复核、吸顶栏与底栏只留一份、高度上限；PixelFrame 是 BGRA 帧的通用载体
 Media/GifEncoder.cs: 流式 GIF 编码：只写变化的外接矩形、未变像素透明、静止帧并入上一帧；中位切分调色板与变长 LZW
@@ -46,6 +47,9 @@ Translate/TranslationOAuthProtocol.cs: 浏览器授权与账号登录纯协议�
 Translate/TranslationText.cs: Bob 式翻译纯规则：目标语言表、第一/第二语言对解析、双向自动选目标（30% 汉字混合中英阈值 + 15% 假名/谚文守卫）、同语种目标引导判定、PDF 合并换行 MergeLineBreaks、多服务列表解析、Google 语言码与 TTS 分片地址、gtx / OpenAI Chat / Anthropic Messages 请求与解析、模型发现 URL 与 JSON 解析、句界无损分块
 Translate/TranslationResultCache.cs: 64 条线程安全 LRU 内存翻译缓存，按 (TextHash, EngineKey, SourceCode, TargetCode) 索引
 Annotate/AnnotateMath.cs: 标注第二批工具的纯规则：贴纸表（与 mac 同色同字）、水印平铺网格、放大镜倍率与外公切线、测量吸附与文案
+Annotate/TextAnnotationMath.cs: 文字标注与反差描边纯规则：多行按键裁决（Enter 换行 / Ctrl+Enter 提交 / Esc 取消）、字号夹取与等比缩放、标签内边距与圆角、精选字体表（含可选开源中文字体）、浅深色反差描边色与箭头描边宽
+Annotate/InPlaceTextPatch.cs: 原位改字纯算法（BGRA32）：OCR 单击整行与框选多行匹配（合并中日韩字间空格）、外侧 2px 三邻域中位数采样 + Coons 双线性背景补丁合成、前景色/字号/粗体估算
+Annotate/AnnotateCoreRules.cs: 标注核心几何与像素算子：直/弯箭头与锥形箭头多边形（ArrowGeometryMath）、实线/虚线/点线规则（LineDashRules）、高斯模糊与骨架屏采样（RedactionPixelOps）、90° 旋转与翻转坐标/像素变换（ImageTransformMath）
 Composer/ComposerLayout.cs: 拼图工作室纯几何：多图条带（Smart 按 1.35 宽高比选方向）与六种前后对比/Bento 版式，照抄 mac 常量
 Composer/SmartSlicer.cs: 长图切片：逐行能量、目标页高、在空白谷里下刀，照抄 mac SmartImageSlicerService
 Composer/MockupPreset.cs: 八个 3D 倾斜预设（角度、透视、留白）与相机视角换算

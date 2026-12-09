@@ -5,6 +5,8 @@ xunit 单测，只引用 Rockshot.Core，macOS 与 Windows 都能跑。
 
 成员清单
 AnnotateMathTests.cs: 贴纸表与 mac 对齐、平铺水印铺满旋转后的四角、切线相切、放大镜倍率、测量吸附与文案、水印文字配置读写
+AnnotateWave2Tests.cs: 曲线/锥形箭头几何与命中测试、虚线规则、高斯模糊与骨架边界采样、90° 旋转与翻转像素/坐标往返、选区色值格式与边界夹紧平移
+TextAnnotationTests.cs: 多行文字按键裁决、字号夹取与等比缩放、标签边距圆角与字体表、反差描边色与箭头描边宽、Coons 纯色/渐变背景补丁精度、前景色与粗细估算、OCR 单击/多行框选匹配
 ClipClassifierTests.cs: 分类顺序、链接与代码判定、颜色解析、标题生成
 ComposerTests.cs: 条带等高等宽、Smart 选方向、六种版式不越界不重叠、长图切线只落在空白行、目标页高公式、图片调整方向、Mockup 预设
 DeepLinkTests.cs: 与 mac 版对齐的规范路由、别名、设置页映射、?file= 参数、命令行动词

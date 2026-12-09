@@ -317,6 +317,7 @@ internal sealed class AppController : IQuickAccessActions
     {
         if (result is null) return;
         PostCapture.Handle(result);
+        if (result.PinImmediately) PinWindow.Open(result.Image, result.ScreenRect);
     }
 
     /// <summary>

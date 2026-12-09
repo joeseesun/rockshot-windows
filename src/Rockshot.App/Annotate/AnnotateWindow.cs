@@ -1,7 +1,8 @@
 /**
- * [INPUT]: 依赖 Annotate/AnnotateCanvas、Annotate/AnnotateRenderer、Annotate/AutoRedactor、Capture/ImageCodec、Clipboard/ClipboardWriter、Pin/PinWindow、Theme/Palette、Infrastructure/L10n
- * [OUTPUT]: AnnotateWindow（Open 打开图片或文件；工具栏、颜色、线宽、背景、缩放、复制、保存、另存为、钉图、自动打码、印章、水印、调整、Mockup）
- * [POS]: 标注编辑器窗口。工具键位与 macOS 相同（V R F O A L P H T N B S C），另有 M 放大镜、U 测量。
+ * [INPUT]: 依赖 Annotate/AnnotateCanvas、Annotate/AnnotateRenderer、Annotate/AnnotateTextStyleBar、Annotate/AnnotateToolOptionsBar、Annotate/AutoRedactor、Annotate/InPlaceTextService、Capture/ImageCodec、Clipboard/ClipboardWriter、Pin/PinWindow、Theme/Palette、Infrastructure/L10n、Rockshot.Core.Annotate
+ * [OUTPUT]: AnnotateWindow（Open 打开图片或文件；工具栏、上下文文字样式条与工具选项条、旋转翻转、原位改字、颜色、线宽、背景、缩放、复制、保存、另存为、钉图、自动打码、印章、水印、调整、Mockup）
+ * [POS]: 标注编辑器窗口。工具键位与 macOS 相同（V R F O A L P H T N B S C），另有 M 放大镜、U 测量、Ctrl+Shift+E 原位改字。
+ *        文字编辑支持多行 Enter 换行、Ctrl+Enter 提交、Esc 取消、无重影重复编辑与实时样式同步。
  *        保存写回原文件（编码按扩展名），没有原文件时走另存为；保存后通知 ClipLibrary 刷新缩略图与文字索引。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
@@ -20,12 +21,13 @@ using Rockshot.App.Composer;
 using Rockshot.App.Infrastructure;
 using Rockshot.App.Pin;
 using Rockshot.App.Theme;
+using Rockshot.Core.Annotate;
 using Rockshot.Core.Privacy;
 using Rockshot.Core.Storage;
 
 namespace Rockshot.App.Annotate;
 
-internal sealed class AnnotateWindow : Window
+internal sealed partial class AnnotateWindow : Window
 {
     private static readonly (AnnotateTool Tool, Key Key, string Icon, string Label)[] Tools =
     [
@@ -54,6 +56,8 @@ internal sealed class AnnotateWindow : Window
     ];
 
     private readonly AnnotateCanvas canvas;
+    private readonly AnnotateTextStyleBar textStyleBar;
+    private readonly AnnotateToolOptionsBar toolOptionsBar;
     private readonly Canvas overlay = new();
     private readonly Grid surface = new();
     private readonly ScaleTransform zoomTransform = new(1, 1);
@@ -66,7 +70,12 @@ internal sealed class AnnotateWindow : Window
     private readonly StackPanel backgroundOptions = new() { Orientation = Orientation.Horizontal, Visibility = Visibility.Collapsed };
     private readonly Slider paddingSlider = new() { Minimum = 16, Maximum = 160, Width = 110, VerticalAlignment = VerticalAlignment.Center, Value = 64 };
     private readonly TextBlock statusLabel = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
+    private ToggleButton? editImageTextButton;
     private TextBox? editor;
+    private string editorOriginalText = "";
+    private bool editorIsNew;
+    private double? sliderDragStartFontSize;
+    private bool inPlaceBusy;
     private bool dirty;
     private double zoom = 1;
 
@@ -117,14 +126,22 @@ internal sealed class AnnotateWindow : Window
 
         var root = new Grid();
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition());
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         var top = BuildToolbar();
+        textStyleBar = BuildTextStyleBar();
+        toolOptionsBar = BuildToolOptionsBar();
+        var contextRow = new Grid();
+        contextRow.Children.Add(textStyleBar.Element);
+        contextRow.Children.Add(toolOptionsBar.Element);
         var bottom = BuildBottomBar();
         Grid.SetRow(top, 0);
-        Grid.SetRow(scroller, 1);
-        Grid.SetRow(bottom, 2);
+        Grid.SetRow(contextRow, 1);
+        Grid.SetRow(scroller, 2);
+        Grid.SetRow(bottom, 3);
         root.Children.Add(top);
+        root.Children.Add(contextRow);
         root.Children.Add(scroller);
         root.Children.Add(bottom);
         Content = root;
@@ -134,7 +151,10 @@ internal sealed class AnnotateWindow : Window
             dirty = true;
             SyncControls();
         };
+        canvas.SelectionChanged += SyncControls;
         canvas.TextEditRequested += ShowTextEditor;
+        canvas.CommitActiveTextEditRequested += CommitTextEditor;
+        canvas.InPlaceTextRequested += async region => await RunInPlaceTextAsync(region);
         PreviewKeyDown += OnKey;
         Loaded += (_, _) =>
         {
@@ -205,6 +225,7 @@ internal sealed class AnnotateWindow : Window
             var b = new ToggleButton
             {
                 Width = 22, Height = 22, Margin = new Thickness(3, 0, 3, 0),
+                Focusable = false,
                 Style = (Style)Application.Current.Resources["Rs.SwatchButton"],
                 Background = new SolidColorBrush(c), Tag = c,
             };
@@ -212,6 +233,7 @@ internal sealed class AnnotateWindow : Window
             {
                 canvas.CurrentColor = c;
                 canvas.ApplyStyle();
+                SyncActiveEditorAppearance();
                 SyncControls();
             };
             swatchButtons.Add(b);
@@ -254,6 +276,12 @@ internal sealed class AnnotateWindow : Window
             WatermarkTextUsed?.Invoke(text);
         }));
         history.Children.Add(AnnotateExtrasMenus.AdjustButton(() => canvas.Document.Adjustments, canvas.SetAdjustments));
+        history.Children.Add(AnnotateExtrasMenus.TransformButton(kind =>
+        {
+            CommitTextEditor();
+            canvas.TransformImage(kind);
+            FitToWindow();
+        }));
         var combineBtn = new Button
         {
             Content = L10n.T("annotate.combineClipboard"),
@@ -267,6 +295,7 @@ internal sealed class AnnotateWindow : Window
         var mockup = new Button { Content = L10n.T("annotate.mockup"), ToolTip = L10n.T("annotate.mockup.tip"), Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
         mockup.Click += (_, _) => MockupWindow.Open(Render(), this);
         history.Children.Add(mockup);
+        history.Children.Add(BuildEditImageTextButton());
         history.Children.Add(BuildRedactButton());
         history.Children.Add(Divider());
         history.Children.Add(GlyphButton(Glyphs.Undo, "annotate.undo", canvas.Undo));
@@ -458,14 +487,27 @@ internal sealed class AnnotateWindow : Window
     {
         CommitTextEditor();
         canvas.Tool = tool;
+        if (tool == AnnotateTool.EditImageText) ShowStatus(L10n.T("annotate.editImageText.hint"));
         SyncControls();
     }
 
     private void SyncControls()
     {
         foreach (var (tool, b) in toolButtons) b.IsChecked = tool == canvas.Tool;
+        if (editImageTextButton is not null) editImageTextButton.IsChecked = canvas.Tool == AnnotateTool.EditImageText;
         foreach (var b in swatchButtons) b.IsChecked = (Color)b.Tag == canvas.CurrentColor;
         foreach (var b in strokeButtons) b.IsChecked = (double)b.Tag == canvas.CurrentStroke;
+
+        var activeText = canvas.EditingText ?? canvas.Selected as TextAnnotation;
+        var showTextStyle = canvas.Tool == AnnotateTool.Text || activeText is not null;
+        textStyleBar.Sync(
+            activeText?.FontSize ?? canvas.CurrentFontSize,
+            activeText?.FontFamilyName ?? canvas.CurrentFontFamily,
+            activeText?.Bold ?? canvas.CurrentTextBold,
+            activeText?.Background ?? canvas.CurrentTextBackground,
+            showTextStyle);
+        SyncToolOptionsBar(showTextStyle);
+
         var bg = canvas.Document.Background;
         backgroundToggle.IsChecked = bg.Enabled;
         backgroundOptions.Visibility = bg.Enabled ? Visibility.Visible : Visibility.Collapsed;
@@ -492,56 +534,6 @@ internal sealed class AnnotateWindow : Window
     }
 
     // ============================================================
-    // MARK: - Text editing
-    // ============================================================
-
-    private void ShowTextEditor(Point at, TextAnnotation t)
-    {
-        CommitTextEditor();
-        editor = new TextBox
-        {
-            Text = t.Text,
-            FontSize = t.FontSize,
-            FontWeight = FontWeights.SemiBold,
-            FontFamily = new FontFamily("Segoe UI"),
-            Foreground = new SolidColorBrush(t.Color),
-            Background = new SolidColorBrush(Color.FromArgb(0xCC, 0xFF, 0xFF, 0xFF)),
-            BorderThickness = new Thickness(1),
-            MinWidth = 60,
-            AcceptsReturn = true,
-            Padding = new Thickness(0),
-            Tag = t,
-        };
-        System.Windows.Controls.Canvas.SetLeft(editor, at.X);
-        System.Windows.Controls.Canvas.SetTop(editor, at.Y);
-        overlay.Children.Add(editor);
-        editor.LostKeyboardFocus += (_, _) => CommitTextEditor();
-        editor.PreviewKeyDown += (_, e) =>
-        {
-            if (e.Key == Key.Escape || (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None))
-            {
-                CommitTextEditor();
-                canvas.Focus();
-                e.Handled = true;
-            }
-        };
-        Dispatcher.BeginInvoke(() =>
-        {
-            editor?.Focus();
-            editor?.SelectAll();
-        });
-    }
-
-    private void CommitTextEditor()
-    {
-        if (editor is not { } box) return;
-        editor = null;
-        overlay.Children.Remove(box);
-        canvas.FinishTextEdit((TextAnnotation)box.Tag, box.Text);
-        canvas.InvalidateVisual();
-    }
-
-    // ============================================================
     // MARK: - Keys & output
     // ============================================================
 
@@ -557,6 +549,8 @@ internal sealed class AnnotateWindow : Window
                 case Key.Z when shift: canvas.Redo(); break;
                 case Key.Z: canvas.Undo(); break;
                 case Key.Y: canvas.Redo(); break;
+                case Key.E when shift: SelectTool(AnnotateTool.EditImageText); break;
+                case Key.D: canvas.DuplicateSelected(); break;
                 case Key.C: Copy(); break;
                 case Key.S when shift: SaveAs(); break;
                 case Key.S: Save(); break;
@@ -568,6 +562,17 @@ internal sealed class AnnotateWindow : Window
             e.Handled = true;
             return;
         }
+        if (canvas.Selected is not null && Keyboard.Modifiers is ModifierKeys.None or ModifierKeys.Shift)
+        {
+            var step = shift ? 10.0 : 1.0;
+            switch (e.Key)
+            {
+                case Key.Left: canvas.NudgeSelected(-step, 0); e.Handled = true; return;
+                case Key.Right: canvas.NudgeSelected(step, 0); e.Handled = true; return;
+                case Key.Up: canvas.NudgeSelected(0, -step); e.Handled = true; return;
+                case Key.Down: canvas.NudgeSelected(0, step); e.Handled = true; return;
+            }
+        }
         if (Keyboard.Modifiers != ModifierKeys.None) return;
         switch (e.Key)
         {
@@ -575,12 +580,18 @@ internal sealed class AnnotateWindow : Window
                 canvas.DeleteSelected();
                 e.Handled = true;
                 return;
-            case Key.Enter when canvas.Tool == AnnotateTool.Crop:
+            case Key.Enter or Key.Return when canvas.Tool == AnnotateTool.Crop:
                 SelectTool(AnnotateTool.Select);
+                e.Handled = true;
+                return;
+            case Key.Enter or Key.Return when canvas.Selected is TextAnnotation selectedText:
+                canvas.BeginTextEdit(selectedText);
                 e.Handled = true;
                 return;
             case Key.Escape:
                 if (canvas.Tool == AnnotateTool.Crop) { canvas.ResetCrop(); SelectTool(AnnotateTool.Select); }
+                else if (canvas.Tool == AnnotateTool.EditImageText) SelectTool(AnnotateTool.Select);
+                else if (canvas.Selected is not null) { canvas.ClearSelection(); SyncControls(); }
                 else Close();
                 e.Handled = true;
                 return;

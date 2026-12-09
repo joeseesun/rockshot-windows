@@ -73,8 +73,8 @@ internal sealed class PostCaptureHandler
             ClipboardWriter.WriteImage(capture.Image, path, ingest: history is null);
 
         var saved = new SavedCapture(path, capture, history, !after.Save);
-        if (after.QuickAccess && c.QuickAccess.Enabled) QuickAccessRequested?.Invoke(saved);
-        if (after.OpenAnnotate) AnnotateRequested?.Invoke(saved);
+        if (!capture.PinImmediately && after.QuickAccess && c.QuickAccess.Enabled) QuickAccessRequested?.Invoke(saved);
+        if (!capture.PinImmediately && after.OpenAnnotate) AnnotateRequested?.Invoke(saved);
         Log.Info($"Capture handled path={path} duration_ms={Environment.TickCount64 - started}");
         return saved;
     }
