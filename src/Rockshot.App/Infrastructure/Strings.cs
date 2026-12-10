@@ -297,7 +297,7 @@ internal static class Strings
         ("settings.shortcutConflict", "Another app already uses this shortcut.", "这个快捷键已被其他应用占用。"),
         ("settings.resetShortcuts", "Restore Defaults", "恢复默认"),
         ("settings.unbound", "Not set", "未设置"),
-        ("settings.pressKeys", "Press keys…", "请按下组合键…"),
+        ("settings.pressKeys", "Press keys (Backspace to clear)…", "请按下组合键（退格键清空）…"),
         ("settings.configFile", "Configuration file", "配置文件"),
         ("settings.import", "Import…", "导入…"),
         ("settings.importConfig", "Import configuration", "导入配置"),

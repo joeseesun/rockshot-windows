@@ -302,6 +302,33 @@ internal static class SettingsControls
             Keyboard.ClearFocus();
         };
         var warn = warning is null ? null : new TextBlock { Text = warning, FontSize = 12, Foreground = Palette.Brush("Rs.Danger"), Margin = new Thickness(0, 3, 0, 0) };
-        return Row(title, null, box, warn);
+        var clearBtn = new Button
+        {
+            Content = "×",
+            Width = 28,
+            Height = 28,
+            Margin = new Thickness(6, 0, 0, 0),
+            Padding = new Thickness(0),
+            FontSize = 14,
+            Cursor = Cursors.Hand,
+            IsEnabled = value.Length > 0,
+            Opacity = value.Length > 0 ? 0.85 : 0.25,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        clearBtn.Click += (_, _) =>
+        {
+            if (value.Length == 0) return;
+            capturing = false;
+            value = "";
+            box.Text = L10n.T("settings.unbound");
+            onChange(value);
+        };
+        var controls = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { box, clearBtn },
+        };
+        return Row(title, null, controls, warn);
     }
 }
