@@ -184,6 +184,7 @@ internal sealed class SettingsWindow : Window
                 v => { C.Capture.ScreenshotTemplate = v.Trim().Length == 0 ? CaptureNaming.DefaultScreenshotTemplate : v.Trim(); Save(); UpdatePreview(); }, preview),
             SettingsControls.Toggle(L10n.T("settings.showCursor"), null, C.Capture.ShowCursor, v => { C.Capture.ShowCursor = v; Save(); }),
             SettingsControls.Toggle(L10n.T("settings.showMagnifier"), null, C.Capture.ShowMagnifier, v => { C.Capture.ShowMagnifier = v; Save(); }),
+            SettingsControls.Toggle(L10n.T("settings.showShortcutTips"), L10n.T("settings.showShortcutTipsHint"), C.Capture.ShowShortcutTips, v => { C.Capture.ShowShortcutTips = v; Save(); }),
             SettingsControls.Choice(L10n.T("settings.delay"), null,
                 [("3", "3 s"), ("5", "5 s"), ("10", "10 s")], C.Capture.DelayedCaptureSeconds.ToString(),
                 v => { C.Capture.DelayedCaptureSeconds = int.Parse(v); Save(); })));

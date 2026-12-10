@@ -130,7 +130,8 @@ public class ConfigTests
         var c = new ConfigStore(System.IO.Path.Combine(dir.Path, "none.toml")).Load(out var issues);
         Assert.Empty(issues);
         Assert.Equal("Ctrl+Shift+4", c.Shortcuts[ShortcutAction.Area]);
-        Assert.Equal("Alt+Shift+2", c.Shortcuts[ShortcutAction.Translate]);
+        Assert.Equal("Ctrl+Shift+1", c.Shortcuts[ShortcutAction.Translate]);
+        Assert.True(c.Capture.ShowShortcutTips);
         Assert.Equal("free:google", c.Translate.SelectedEngine);
         Assert.Equal(["free:google"], c.Translate.EnabledEngines);
         Assert.Equal("system", c.Translate.PrimaryLanguage);
@@ -274,5 +275,48 @@ public class ConfigTests
             """);
         Assert.Empty(legacyIssues);
         Assert.Equal(["free:bilibili"], legacy!.Translate.EnabledEngines);
+    }
+
+    [Fact]
+    public void LegacyTranslateShortcutMigratesOnceToCtrlShift1AndShortcutTipsRoundTrips()
+    {
+        using var dir = new TempDir();
+        var cfgPath = System.IO.Path.Combine(dir.Path, "config.toml");
+        File.WriteAllText(cfgPath, """
+            schema_version = 1
+            [capture.screenshot]
+            show_shortcut_tips = false
+            [shortcuts]
+            translate = "Alt+Shift+2"
+            """);
+
+        var store = new ConfigStore(cfgPath);
+        var loaded = store.Load(out var issues);
+        Assert.Empty(issues);
+        Assert.False(loaded.Capture.ShowShortcutTips);
+        Assert.Equal("Ctrl+Shift+1", loaded.Shortcuts[ShortcutAction.Translate]);
+
+        // 用户若手动改回 Alt+Shift+2，再次加载不再强制迁移
+        loaded.Shortcuts[ShortcutAction.Translate] = "Alt+Shift+2";
+        store.Save(loaded);
+        var reloaded = new ConfigStore(cfgPath).Load(out var reloadIssues);
+        Assert.Empty(reloadIssues);
+        Assert.Equal("Alt+Shift+2", reloaded.Shortcuts[ShortcutAction.Translate]);
+        Assert.False(reloaded.Capture.ShowShortcutTips);
+    }
+
+    [Fact]
+    public void CaptureShortcutTipsRotatesTwoPerSessionWithoutRepeats()
+    {
+        var cursor = 0;
+        var first = CaptureShortcutTips.TakeNext(CaptureTipMode.Area, ref cursor);
+        var second = CaptureShortcutTips.TakeNext(CaptureTipMode.Area, ref cursor);
+        Assert.Equal(2, first.Count);
+        Assert.Equal(2, second.Count);
+        Assert.NotEqual(first[0].KeyCap, first[1].KeyCap);
+        Assert.NotEqual(first[0].KeyCap, second[0].KeyCap);
+
+        var colorTips = CaptureShortcutTips.TakeNext(CaptureTipMode.PickColor, ref cursor);
+        Assert.Equal(2, colorTips.Count);
     }
 }

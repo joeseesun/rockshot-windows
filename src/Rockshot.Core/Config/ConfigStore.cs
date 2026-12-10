@@ -42,6 +42,8 @@ public sealed class ConfigStore
         issues = found;
         if (found.Count > 0) return new RockshotConfig();
         document = table!;
+        if (ApplyLegacyShortcutMigrations(document, config!))
+            Save(config!);
         return config!;
     }
 
@@ -107,6 +109,7 @@ public sealed class ConfigStore
         r.Bool("capture.screenshot", "show_cursor", v => c.Capture.ShowCursor = v);
         r.Int("capture.screenshot", "delayed_capture_seconds", v => c.Capture.DelayedCaptureSeconds = v, 1, 60);
         r.Bool("capture.screenshot", "show_magnifier_by_default", v => c.Capture.ShowMagnifier = v);
+        r.Bool("capture.screenshot", "show_shortcut_tips", v => c.Capture.ShowShortcutTips = v);
 
         r.String("capture.naming", "recording_template", v => c.Recording.Template = v);
         r.String("recording", "output_mode", v => c.Recording.Output = v == "gif" ? RecordingOutput.Gif : RecordingOutput.Video, "video", "gif");
@@ -210,6 +213,7 @@ public sealed class ConfigStore
         Set(doc, "capture.screenshot", "show_cursor", c.Capture.ShowCursor);
         Set(doc, "capture.screenshot", "delayed_capture_seconds", (long)c.Capture.DelayedCaptureSeconds);
         Set(doc, "capture.screenshot", "show_magnifier_by_default", c.Capture.ShowMagnifier);
+        Set(doc, "capture.screenshot", "show_shortcut_tips", c.Capture.ShowShortcutTips);
 
         Set(doc, "capture.naming", "recording_template", c.Recording.Template);
         Set(doc, "recording", "output_mode", c.Recording.Output == RecordingOutput.Gif ? "gif" : "video");
@@ -278,6 +282,34 @@ public sealed class ConfigStore
 
         foreach (var (action, gesture) in c.Shortcuts.OrderBy(kv => kv.Key))
             Set(doc, "shortcuts", action.Key(), gesture);
+    }
+
+    private const string LegacyTranslateMigrationKey = "translate_claimed_ctrl_shift_1";
+
+    /// <summary>一次性将旧版默认截图翻译快捷键 Alt+Shift+2 迁移到 Ctrl+Shift+1（若未冲突且尚未迁移）。</summary>
+    public static bool ApplyLegacyShortcutMigrations(TomlTable doc, RockshotConfig config)
+    {
+        var shortcuts = Section(doc, "shortcuts", create: false);
+        if (shortcuts is not null && shortcuts.TryGetValue(LegacyTranslateMigrationKey, out var done) && done is true)
+            return false;
+
+        var migrated = false;
+        if (config.Shortcuts.TryGetValue(ShortcutAction.Translate, out var current)
+            && string.Equals(current, "Alt+Shift+2", StringComparison.OrdinalIgnoreCase))
+        {
+            var claimedByOther = config.Shortcuts.Any(kv =>
+                kv.Key != ShortcutAction.Translate
+                && string.Equals(kv.Value, "Ctrl+Shift+1", StringComparison.OrdinalIgnoreCase));
+            if (!claimedByOther)
+            {
+                config.Shortcuts[ShortcutAction.Translate] = "Ctrl+Shift+1";
+                migrated = true;
+            }
+        }
+
+        if (migrated)
+            Set(doc, "shortcuts", LegacyTranslateMigrationKey, true);
+        return migrated;
     }
 
     private static TomlArray ToTomlArray(IEnumerable<string> values)

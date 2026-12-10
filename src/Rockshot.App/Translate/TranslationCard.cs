@@ -4,8 +4,8 @@
  *          Rockshot.Core.Config.TranslateSection、Rockshot.Core.Translate.TranslationText、Infrastructure/L10n 与 Native
  * [OUTPUT]: TranslationResnipResult、TranslationCard（Bob 式轻量悬浮翻译窗：钉住常驻/失焦即走、重新截图、多服务并列卡片、
  *           译文自然语音朗读、原文展开编辑/合并换行/抽屉内朗读、会话级目标语言切换与全局互译对菜单、同语种目标引导横幅）
- * [POS]: 全部翻译入口（Alt+Shift+2、快速访问「翻译」、超级钉图 T 键、剪贴板面板 Ctrl+T）共用的唯一结果窗。
- *        只识别和转译文字，绝不涂抹或改动原图；无原生浮层提示，悬停无几何抖动。
+ * [POS]: 全部翻译入口（Ctrl+Shift+1、快速访问「翻译」、超级钉图 T 键、剪贴板面板 Ctrl+T）共用的唯一结果窗。
+ *        支持选区释放即刻弹出识别中占位态，再无缝过渡到多引擎翻译结果；绝不涂抹原图；无原生浮层提示，悬停无几何抖动。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 using System.Windows;
@@ -72,6 +72,25 @@ internal sealed class TranslationCard : Window
     private int openPopupCount;
 
     public bool IsPinned => isPinned;
+
+    public static TranslationCard OpenRecognizing(
+        Int32Rect region,
+        RockshotConfig.TranslateSection options,
+        Action<string> copy,
+        Action? saveConfig = null,
+        Func<Task<TranslationResnipResult?>>? resnipAsync = null,
+        Action? openSettings = null,
+        string? sourceAppName = null)
+    {
+        if (activeUnpinned is { isClosing: false, isPinned: false } prev)
+            prev.SafeClose();
+
+        var card = new TranslationCard("", options, copy, saveConfig, resnipAsync, openSettings, sourceAppName, autoStart: false);
+        activeUnpinned = card;
+        card.EnterRecognizingState();
+        card.ShowNear(region);
+        return card;
+    }
 
     public static TranslationCard Open(
         string initialText,
@@ -369,6 +388,75 @@ internal sealed class TranslationCard : Window
         };
 
         if (autoStart) StartTranslations();
+    }
+
+    public void EnterRecognizingState()
+    {
+        CancelInFlight();
+        speechPlayer.Stop();
+        sourcePreviewLabel.Text = L10n.T("translate.recognizing");
+        cardsStack.Children.Clear();
+        slots.Clear();
+        cardsStack.Children.Add(new Border
+        {
+            Background = Palette.Brush("Rs.CardBg"),
+            BorderBrush = Palette.Brush("Rs.Stroke"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(12, 12, 12, 12),
+            Margin = new Thickness(0, 0, 0, 8),
+            Child = new TextBlock
+            {
+                Text = L10n.T("translate.recognizingHint"),
+                FontSize = 13,
+                Foreground = Palette.Brush("Rs.TextMuted"),
+                TextWrapping = TextWrapping.Wrap,
+            },
+        });
+        UpdatePrimaryCopyState();
+    }
+
+    public void CompleteRecognition(string text, string? appName = null)
+    {
+        if (isClosing) return;
+        if (!string.IsNullOrWhiteSpace(appName)) sourceAppName = appName;
+        var trimmed = text.Trim();
+        if (trimmed.Length == 0)
+        {
+            FailRecognition(L10n.T("translate.noTextInline"));
+            return;
+        }
+        sourceBox.Text = trimmed;
+        lastTranslatedText = trimmed;
+        isSourceDirty = false;
+        UpdateRetranslateState();
+        StartTranslations();
+    }
+
+    public void FailRecognition(string message)
+    {
+        if (isClosing) return;
+        CancelInFlight();
+        sourcePreviewLabel.Text = L10n.T("translate.failed");
+        cardsStack.Children.Clear();
+        slots.Clear();
+        cardsStack.Children.Add(new Border
+        {
+            Background = Palette.Brush("Rs.CardBg"),
+            BorderBrush = Palette.Brush("Rs.Stroke"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(12, 10, 12, 10),
+            Margin = new Thickness(0, 0, 0, 8),
+            Child = new TextBlock
+            {
+                Text = message,
+                FontSize = 13,
+                Foreground = Palette.Brush("Rs.Danger"),
+                TextWrapping = TextWrapping.Wrap,
+            },
+        });
+        UpdatePrimaryCopyState();
     }
 
     public void ShowResult(string text)

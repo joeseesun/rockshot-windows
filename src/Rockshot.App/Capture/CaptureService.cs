@@ -21,16 +21,19 @@ internal sealed class CaptureService
 {
     private readonly Func<bool> showCursor;
     private readonly Func<bool> showMagnifier;
+    private readonly Func<bool> showShortcutTips;
+    private int shortcutTipCursor;
     private Int32Rect? lastArea;
     private bool busy;
 
     /// <summary>截图前隐藏、截图后恢复本应用的浮窗。</summary>
     public event Action<bool>? ChromeVisibilityRequested;
 
-    public CaptureService(Func<bool> showCursor, Func<bool> showMagnifier)
+    public CaptureService(Func<bool> showCursor, Func<bool> showMagnifier, Func<bool>? showShortcutTips = null)
     {
         this.showCursor = showCursor;
         this.showMagnifier = showMagnifier;
+        this.showShortcutTips = showShortcutTips ?? (() => true);
     }
 
     public bool HasLastArea => lastArea is not null;
@@ -98,7 +101,8 @@ internal sealed class CaptureService
         try
         {
             var screen = await FreezeAsync();
-            var result = await SelectionSession.RunAsync(screen, [], SelectionMode.PickColor, true);
+            var tips = NextTipsFor(SelectionMode.PickColor);
+            var result = await SelectionSession.RunAsync(screen, [], SelectionMode.PickColor, true, tips);
             return result?.Color;
         }
         finally
@@ -115,7 +119,8 @@ internal sealed class CaptureService
         {
             var windows = WindowFinder.List();
             var screen = await FreezeAsync();
-            var result = await SelectionSession.RunAsync(screen, windows, mode, showMagnifier());
+            var tips = NextTipsFor(mode);
+            var result = await SelectionSession.RunAsync(screen, windows, mode, showMagnifier(), tips);
             if (result is null)
             {
                 Log.Info("Area selection cancelled");
@@ -134,6 +139,18 @@ internal sealed class CaptureService
         {
             busy = false;
         }
+    }
+
+    private IReadOnlyList<CaptureShortcutTip> NextTipsFor(SelectionMode mode)
+    {
+        if (!showShortcutTips()) return [];
+        var tipMode = mode switch
+        {
+            SelectionMode.Text => CaptureTipMode.Text,
+            SelectionMode.PickColor => CaptureTipMode.PickColor,
+            _ => CaptureTipMode.Area,
+        };
+        return CaptureShortcutTips.TakeNext(tipMode, ref shortcutTipCursor);
     }
 
     /// <summary>隐藏本应用浮窗，等合成器刷新一帧，再冻结屏幕。</summary>

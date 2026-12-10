@@ -43,7 +43,10 @@ internal sealed class AppController : IQuickAccessActions
     {
         this.services = services;
         var config = () => services.Config;
-        Capture = new CaptureService(() => services.Config.Capture.ShowCursor, () => services.Config.Capture.ShowMagnifier);
+        Capture = new CaptureService(
+            () => services.Config.Capture.ShowCursor,
+            () => services.Config.Capture.ShowMagnifier,
+            () => services.Config.Capture.ShowShortcutTips);
         PostCapture = new PostCaptureHandler(config, services.Paths, services.Library);
         QuickAccess = new QuickAccessManager(config, this);
         Recording = new RecordingController(services, Capture, (title, body, click) => tray?.Notify(title, body, click));
@@ -378,11 +381,27 @@ internal sealed class AppController : IQuickAccessActions
         Handle(selection with { Image = image });
     }
 
-    /// <summary>框选文字 → OCR → 在选区旁弹出 Bob 式多服务悬浮翻译窗。</summary>
+    /// <summary>框选文字 → 立即弹出识别中翻译卡片 → OCR 完成后无缝开始翻译。</summary>
     private async Task TranslateCaptureAsync()
     {
-        if (await CaptureForTranslationAsync() is not { } resnip) return;
-        OpenTranslationCard(resnip.Text, resnip.Region, resnip.SourceAppName);
+        var shot = await Capture.SelectTextAsync();
+        if (shot is null) return;
+        var card = OpenRecognizingTranslationCard(shot.ScreenRect, shot.Context.AppName);
+        try
+        {
+            var text = (await OcrService.RecognizeAsync(shot.Image)).Trim();
+            if (text.Length == 0)
+            {
+                card.FailRecognition(OcrService.IsAvailable ? L10n.T("translate.noTextInline") : L10n.T("notify.ocrUnavailable"));
+                return;
+            }
+            card.CompleteRecognition(text, shot.Context.AppName);
+        }
+        catch (Exception e)
+        {
+            Log.Warn($"Snip translation OCR failed: {e.Message}");
+            card.FailRecognition(e.Message);
+        }
     }
 
     private async Task<TranslationResnipResult?> CaptureForTranslationAsync()
@@ -397,6 +416,16 @@ internal sealed class AppController : IQuickAccessActions
         }
         return new TranslationResnipResult(text, shot.ScreenRect, shot.Context.AppName);
     }
+
+    private TranslationCard OpenRecognizingTranslationCard(Int32Rect region, string? sourceAppName = null) =>
+        TranslationCard.OpenRecognizing(
+            region,
+            services.Config.Translate,
+            s => services.Library.CopyText(s),
+            saveConfig: services.SaveConfig,
+            resnipAsync: CaptureForTranslationAsync,
+            openSettings: () => SettingsWindow.ShowSingle(services, "translate"),
+            sourceAppName: sourceAppName);
 
     private void OpenTranslationCard(string text, Int32Rect region, string? sourceAppName = null) =>
         TranslationCard.Open(

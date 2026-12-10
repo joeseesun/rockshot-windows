@@ -14,7 +14,7 @@ A screenshot tool and clipboard history in one small Windows app. It is the Wind
 | 快速访问卡片 | 截图后在角落出现：复制、保存、编辑、贴图、一键翻译、删除，可直接拖进聊天软件 |
 | 标注编辑器 | 矩形、椭圆、箭头、直线、画笔、荧光笔、文字、序号、模糊、聚光、裁剪、渐变背景；放大镜、测量、印章贴纸、水印；亮度对比度与滤镜；Mockup 3D 倾斜；支持一键「拼接剪贴板图片」；撤销重做 |
 | 拼图工作室 | 默认快捷键 `Ctrl+Alt+Shift+B`；多图拼接、前后对比、Bento 拼图、步骤流程与长图智能切片；内置「从剪贴板与截图历史选图」画廊弹窗，支持拖入本地文件或剪贴板位图 |
-| 截图翻译与全生态模型（`Alt+Shift+2`） | Bob 式即用即走悬浮翻译窗（点窗外自动收起、`Ctrl+P` 钉住置顶、`Ctrl+R` 重截、`Ctrl+Enter` 复制并关闭）；默认中英自动双向互译，支持 PDF 断行合并（`Ctrl+Shift+J`）、自然神经语音朗读译文与多引擎并排对照；开箱免 Key 可用，同时内置词元跳动、硅基流动、OpenRouter、OpenCode Go、DeepSeek、OpenAI、Claude Anthropic、Gemini、Kimi、GLM、通义、豆包、B 站 Index-Translate 等 38 套云端与本机免 Key 预设（Ollama / Magpie / LM Studio / MLX / vLLM 实时探测与模型拉取，本机在线自动亮绿点并一键启用）；词元跳动、OpenRouter 支持浏览器一键授权取 Key，Codex 与 ChatGPT 支持账号登录免填 Key；渐进披露极简设置 |
+| 截图翻译与全生态模型（`Ctrl+Shift+1`） | Bob 式即用即走悬浮翻译窗（框选松手 0ms 即刻弹出识别中卡片再无缝译出、点窗外自动收起、`Ctrl+P` 钉住置顶、`Ctrl+R` 重截、`Ctrl+Enter` 复制并关闭）；默认中英自动双向互译，支持 PDF 断行合并（`Ctrl+Shift+J`）、自然神经语音朗读译文与多引擎并排对照；开箱免 Key 可用，同时内置词元跳动、硅基流动、OpenRouter、OpenCode Go、DeepSeek、OpenAI、Claude Anthropic、Gemini、Kimi、GLM、通义、豆包、B 站 Index-Translate 等 38 套云端与本机免 Key 预设（Ollama / Magpie / LM Studio / MLX / vLLM 实时探测与模型拉取，本机在线自动亮绿点并一键启用）；词元跳动、OpenRouter 支持浏览器一键授权取 Key，Codex 与 ChatGPT 支持账号登录免填 Key；渐进披露极简设置 |
 | 自动打码 | 一键找出邮箱、手机号、银行卡、身份证、IP、密码与 API 令牌，以及人脸，全部模糊，一步撤销 |
 | 超级钉图与右侧暂存架 | 置顶浮窗，滚轮缩放低至 `5%`（≥300% 像素网格）、调整透明度；悬停顶部出现**专属移动控制条**（中间握把一键拖窗不误触）并随窗体尺寸自动在全功能 / 紧凑 / 微缩三档响应式缩简；`B` 边框美化开关（默认关记住选择）、`O` 即时识别文字复制、`T` 一键翻译；按 `E` 或拖至右缘收纳进右侧统一堆叠暂存架（`1/2/3` 顺序多选、原生批量拖出外部应用、一键拼图/标注） |
 | 文字识别 OCR | 框选即识别并复制，中英文都支持；自动识别二维码；表格截图粘到 Excel、WPS、飞书即为表格（也可复制 Markdown）；代码截图去行号、保留缩进 |
@@ -31,7 +31,7 @@ A screenshot tool and clipboard history in one small Windows app. It is the Wind
 | Quick Access card | Copy, save, edit, pin, translate, delete, or drag the shot straight into another app |
 | Annotation editor | Shapes, arrows, pen, highlighter, text, counters, blur, spotlight, crop, gradient background; magnifier, measure, stamps, watermark; adjustments and filters; 3D mockup; combine images from clipboard history; undo/redo |
 | Composer (`Ctrl+Alt+Shift+B`) | Stitch images, before/after, bento layouts, step flows, and smart long-image slicing; built-in Clipboard & Capture History image gallery picker + file & bitmap drag-and-drop |
-| Bob-style Screenshot Translation & 38 Model Presets (`Alt+Shift+2`) | Ephemeral floating translation card (auto-dismisses on outside click, `Ctrl+P` pin, `Ctrl+R` re-snip, `Ctrl+Enter` copy & close) with automatic Primary ⇄ Secondary bidirectional pair, PDF hard-wrap merger (`Ctrl+Shift+J`), neural TTS reading the translation, and multi-engine parallel cards; works zero-key out of the box plus 38 built-in presets across TokenDance, SiliconFlow, OpenRouter, OpenCode Go, DeepSeek, OpenAI, native Anthropic Claude, Gemini, Kimi, GLM, Qwen, Doubao, Bilibili Index-Translate, and live-probed local servers (`Ollama`, `Magpie`, `LM Studio`, `MLX`, `vLLM`, shown with a green online marker and one-click enable); one-click browser sign-in fetches TokenDance and OpenRouter keys, and Codex or ChatGPT accounts sign in without a key; all behind a calm progressive settings page |
+| Bob-style Screenshot Translation & 38 Model Presets (`Ctrl+Shift+1`) | Ephemeral floating translation card (0ms instant recognizing state right after snip release, auto-dismisses on outside click, `Ctrl+P` pin, `Ctrl+R` re-snip, `Ctrl+Enter` copy & close) with automatic Primary ⇄ Secondary bidirectional pair, PDF hard-wrap merger (`Ctrl+Shift+J`), neural TTS reading the translation, and multi-engine parallel cards; works zero-key out of the box plus 38 built-in presets across TokenDance, SiliconFlow, OpenRouter, OpenCode Go, DeepSeek, OpenAI, native Anthropic Claude, Gemini, Kimi, GLM, Qwen, Doubao, Bilibili Index-Translate, and live-probed local servers (`Ollama`, `Magpie`, `LM Studio`, `MLX`, `vLLM`, shown with a green online marker and one-click enable); one-click browser sign-in fetches TokenDance and OpenRouter keys, and Codex or ChatGPT accounts sign in without a key; all behind a calm progressive settings page |
 | Auto redact | Finds emails, phone numbers, card numbers, national IDs, IPs, passwords, API tokens and faces, and blurs them in one undoable step |
 | Super Pin & Right-Edge Pin Shelf | Always-on-top reference window with `5%–400%` zoom (`≥300%` pixel grid), opacity, hover top **Move Control Bar** with 3-tier responsive controls (`Full` / `Compact` / `Micro`), `B` border beautify toggle (default off, persisted), `O` instant OCR copy, `T` instant translate, and `E` / right-edge magnetic Pin Shelf (ordered `1/2/3` multi-select, native batch drag-out, one-click Bento/Annotate) |
 | OCR | Select an area to copy its text; QR codes are decoded too; tables paste into Excel as cells (or copy as Markdown); code keeps its indentation without line numbers |
@@ -54,7 +54,7 @@ A screenshot tool and clipboard history in one small Windows app. It is the Wind
 | 拼图对比工作室 Bento Studio | `Ctrl+Alt+Shift+B` |
 | 滚动长截图 Scrolling capture | `Ctrl+Shift+6` |
 | 录屏（再按一次停止）Record (press again to stop) | `Ctrl+Shift+5` |
-| 截图翻译 Translate | `Alt+Shift+2` |
+| 截图翻译 Translate | `Ctrl+Shift+1` |
 
 都可以在设置里改。快捷键被其他程序占用时，Rockshot 会提示。
 All shortcuts can be changed in Settings. Rockshot tells you when another app already uses one.

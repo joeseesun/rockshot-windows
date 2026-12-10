@@ -30,6 +30,7 @@ internal sealed class SelectionSession
     private readonly IReadOnlyList<WindowCandidate> windows;
     private readonly SelectionMode mode;
     private readonly bool showMagnifier;
+    private readonly IReadOnlyList<CaptureShortcutTip> shortcutTips;
     private readonly TaskCompletionSource<SelectionResult?> done = new();
     private readonly List<SelectionOverlayWindow> overlays = [];
 
@@ -38,17 +39,18 @@ internal sealed class SelectionSession
 
     internal IReadOnlyList<SelectionOverlayWindow> Overlays => overlays;
 
-    private SelectionSession(ScreenImage screen, IReadOnlyList<WindowCandidate> windows, SelectionMode mode, bool showMagnifier)
+    private SelectionSession(ScreenImage screen, IReadOnlyList<WindowCandidate> windows, SelectionMode mode, bool showMagnifier, IReadOnlyList<CaptureShortcutTip> shortcutTips)
     {
         this.screen = screen;
         this.windows = windows;
         this.mode = mode;
         this.showMagnifier = showMagnifier;
+        this.shortcutTips = shortcutTips;
     }
 
-    public static Task<SelectionResult?> RunAsync(ScreenImage screen, IReadOnlyList<WindowCandidate> windows, SelectionMode mode, bool showMagnifier)
+    public static Task<SelectionResult?> RunAsync(ScreenImage screen, IReadOnlyList<WindowCandidate> windows, SelectionMode mode, bool showMagnifier, IReadOnlyList<CaptureShortcutTip>? shortcutTips = null)
     {
-        var session = new SelectionSession(screen, windows, mode, showMagnifier);
+        var session = new SelectionSession(screen, windows, mode, showMagnifier, shortcutTips ?? []);
         session.Show();
         return session.done.Task;
     }
@@ -56,7 +58,7 @@ internal sealed class SelectionSession
     /// <summary>自检用：打开覆盖窗后立即返回句柄，由调用方关闭。</summary>
     internal static SelectionSession ShowForInspection(ScreenImage screen, IReadOnlyList<WindowCandidate> windows)
     {
-        var session = new SelectionSession(screen, windows, SelectionMode.Area, true);
+        var session = new SelectionSession(screen, windows, SelectionMode.Area, true, []);
         session.Show();
         return session;
     }
@@ -68,7 +70,7 @@ internal sealed class SelectionSession
         {
             var slice = screen.Crop(monitor.Bounds);
             if (slice is null) continue;
-            var w = new SelectionOverlayWindow(this, monitor, slice, screen, windows, mode, showMagnifier);
+            var w = new SelectionOverlayWindow(this, monitor, slice, screen, windows, mode, showMagnifier, shortcutTips);
             overlays.Add(w);
             w.Show();
         }
@@ -108,6 +110,7 @@ internal sealed class SelectionOverlayWindow : Window
     private readonly Canvas pointerReticle = MakePointerReticle();
     private readonly SelectionMagnifier magnifier;
     private readonly Border hint;
+    private readonly Border? shortcutTipsPill;
     private readonly bool wantsMagnifier;
     private IntPtr hwnd;
 
@@ -127,7 +130,7 @@ internal sealed class SelectionOverlayWindow : Window
     private Point lastDip;
 
     public SelectionOverlayWindow(SelectionSession session, MonitorInfo monitor, BitmapSource slice, ScreenImage screen,
-        IReadOnlyList<WindowCandidate> windows, SelectionMode mode, bool showMagnifier)
+        IReadOnlyList<WindowCandidate> windows, SelectionMode mode, bool showMagnifier, IReadOnlyList<CaptureShortcutTip>? shortcutTips = null)
     {
         this.session = session;
         this.screen = screen;
@@ -167,6 +170,13 @@ internal sealed class SelectionOverlayWindow : Window
         hint = MakeHint(mode);
         Panel.SetZIndex(hint, 40);
         root.Children.Add(hint);
+        if (shortcutTips is { Count: > 0 })
+        {
+            shortcutTipsPill = MakeShortcutTipsPill(shortcutTips);
+            Panel.SetZIndex(shortcutTipsPill, 40);
+            root.Children.Add(shortcutTipsPill);
+            shortcutTipsPill.SizeChanged += (_, _) => PositionShortcutTipsPill();
+        }
         Panel.SetZIndex(pointerReticle, 1000);
         root.Children.Add(pointerReticle);
         Content = root;
@@ -177,6 +187,7 @@ internal sealed class SelectionOverlayWindow : Window
             image.Height = root.ActualHeight;
             Canvas.SetLeft(hint, (root.ActualWidth - hint.ActualWidth) / 2);
             Canvas.SetTop(hint, 24);
+            PositionShortcutTipsPill();
             UpdateDim();
             SeedCursorIfNeeded();
         };
@@ -465,6 +476,9 @@ internal sealed class SelectionOverlayWindow : Window
 
     private void UpdateDim()
     {
+        if (shortcutTipsPill is not null)
+            shortcutTipsPill.Visibility = state.IsDragging ? Visibility.Collapsed : Visibility.Visible;
+
         var full = new RectangleGeometry(new Rect(0, 0, root.ActualWidth, root.ActualHeight));
         if (state.ActiveVisualRect is not { IsEmpty: false } active)
         {
@@ -667,6 +681,65 @@ internal sealed class SelectionOverlayWindow : Window
             Padding = new Thickness(12, 6, 12, 6),
             IsHitTestVisible = false,
             Child = new TextBlock { Text = L10n.T(key), Foreground = Brushes.White, FontSize = 13, FontFamily = new FontFamily("Segoe UI") },
+        };
+    }
+
+    private void PositionShortcutTipsPill()
+    {
+        if (shortcutTipsPill is null || root.ActualHeight <= 0) return;
+        Canvas.SetLeft(shortcutTipsPill, 20);
+        Canvas.SetTop(shortcutTipsPill, Math.Max(20, root.ActualHeight - shortcutTipsPill.ActualHeight - 24));
+    }
+
+    private static Border MakeShortcutTipsPill(IReadOnlyList<CaptureShortcutTip> tips)
+    {
+        var stack = new StackPanel { Orientation = Orientation.Vertical };
+        for (var i = 0; i < tips.Count; i++)
+        {
+            var tip = tips[i];
+            var keycap = new Border
+            {
+                Background = new SolidColorBrush(Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0x45, 0xFF, 0xFF, 0xFF)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(6, 1.5, 6, 1.5),
+                Margin = new Thickness(0, 0, 8, 0),
+                Child = new TextBlock
+                {
+                    Text = tip.KeyCap,
+                    Foreground = Brushes.White,
+                    FontSize = 11.5,
+                    FontWeight = FontWeights.SemiBold,
+                    FontFamily = new FontFamily("Segoe UI"),
+                },
+            };
+            var desc = new TextBlock
+            {
+                Text = L10n.T(tip.LabelKey),
+                Foreground = new SolidColorBrush(Color.FromArgb(0xE6, 0xF3, 0xF4, 0xF6)),
+                FontSize = 12,
+                VerticalAlignment = VerticalAlignment.Center,
+                FontFamily = new FontFamily("LXGW WenKai, Noto Sans SC, Microsoft YaHei UI, Segoe UI"),
+            };
+            var row = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Margin = i == 0 ? new Thickness(0) : new Thickness(0, 5, 0, 0),
+                Children = { keycap, desc },
+            };
+            stack.Children.Add(row);
+        }
+
+        return new Border
+        {
+            Background = new SolidColorBrush(Color.FromArgb(0xCC, 0x11, 0x18, 0x27)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(11, 8, 13, 8),
+            IsHitTestVisible = false,
+            Child = stack,
         };
     }
 }

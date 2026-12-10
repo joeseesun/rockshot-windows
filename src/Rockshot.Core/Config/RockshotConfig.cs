@@ -56,7 +56,7 @@ public static class ShortcutActions
         ShortcutAction.ComposeBento => "Ctrl+Alt+Shift+B",
         ShortcutAction.ScrollingCapture => "Ctrl+Shift+6",
         ShortcutAction.Record => "Ctrl+Shift+5",
-        ShortcutAction.Translate => "Alt+Shift+2",
+        ShortcutAction.Translate => "Ctrl+Shift+1",
         _ => "",
     };
 }
@@ -91,6 +91,7 @@ public sealed class RockshotConfig
         public bool ShowCursor { get; set; }
         public int DelayedCaptureSeconds { get; set; } = 3;
         public bool ShowMagnifier { get; set; } = true;
+        public bool ShowShortcutTips { get; set; } = true;
     }
 
     /// <summary>[recording] 段，键与 macOS 同名。format 只认 mp4（mac 的 mov 读到时按 mp4 处理）。</summary>
