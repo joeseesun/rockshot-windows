@@ -120,14 +120,18 @@ internal sealed class CaptureService
             var windows = WindowFinder.List();
             var screen = await FreezeAsync();
             var tips = NextTipsFor(mode);
-            var result = await SelectionSession.RunAsync(screen, windows, mode, showMagnifier(), tips);
+            Func<Task<(ScreenImage Screen, IReadOnlyList<WindowCandidate> Windows)>>? refreeze = mode == SelectionMode.Area
+                ? async () => (await FreezeAsync(), WindowFinder.List())
+                : null;
+            var result = await SelectionSession.RunAsync(screen, windows, mode, showMagnifier(), tips, refreeze);
             if (result is null)
             {
                 Log.Info("Area selection cancelled");
                 return null;
             }
+            var finalScreen = result.FinalScreen ?? screen;
             Log.Info($"Area selection completed mode={mode} snapped={result.Window is not null} rect={result.Rect.X},{result.Rect.Y} {result.Rect.Width}x{result.Rect.Height}");
-            var img = screen.Crop(result.Rect);
+            var img = finalScreen.Crop(result.Rect);
             if (img is null) return null;
             if (mode == SelectionMode.Area) lastArea = result.Rect;
             var context = result.Window is { } w

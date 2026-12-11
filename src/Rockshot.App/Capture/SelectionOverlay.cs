@@ -21,36 +21,60 @@ namespace Rockshot.App.Capture;
 
 internal enum SelectionMode { Area, Text, PickColor }
 
-/// <summary>Rect 为虚拟屏物理像素；Window 非空表示单击吸附了窗口；Color 只在取色模式有值；PinImmediately 为按 T 立即贴图。</summary>
-internal sealed record SelectionResult(Int32Rect Rect, WindowCandidate? Window, Color? Color, bool PinImmediately = false);
+/// <summary>Rect 为虚拟屏物理像素；Window 非空表示单击吸附了窗口；Color 只在取色模式有值；PinImmediately 为按 T 立即贴图；FinalScreen 为重冻后的最新画面。</summary>
+internal sealed record SelectionResult(
+    Int32Rect Rect,
+    WindowCandidate? Window,
+    Color? Color,
+    bool PinImmediately = false,
+    ScreenImage? FinalScreen = null);
 
 internal sealed class SelectionSession
 {
-    private readonly ScreenImage screen;
-    private readonly IReadOnlyList<WindowCandidate> windows;
+    private ScreenImage screen;
+    private IReadOnlyList<WindowCandidate> windows;
     private readonly SelectionMode mode;
     private readonly bool showMagnifier;
     private readonly IReadOnlyList<CaptureShortcutTip> shortcutTips;
+    private readonly Func<Task<(ScreenImage Screen, IReadOnlyList<WindowCandidate> Windows)>>? refreezeProvider;
     private readonly TaskCompletionSource<SelectionResult?> done = new();
     private readonly List<SelectionOverlayWindow> overlays = [];
+    private AreaSelectionInteractionMode interactionMode = AreaSelectionInteractionMode.ManualRegion;
+    private bool refreezing;
 
     /// <summary>正在拖动的显示器；其他显示器的覆盖窗不再响应悬停。</summary>
     internal SelectionOverlayWindow? DragOwner { get; set; }
 
     internal IReadOnlyList<SelectionOverlayWindow> Overlays => overlays;
+    internal ScreenImage CurrentScreen => screen;
+    internal AreaSelectionInteractionMode InteractionMode => interactionMode;
+    internal bool CanRefreeze => refreezeProvider is not null;
 
-    private SelectionSession(ScreenImage screen, IReadOnlyList<WindowCandidate> windows, SelectionMode mode, bool showMagnifier, IReadOnlyList<CaptureShortcutTip> shortcutTips)
+    private SelectionSession(
+        ScreenImage screen,
+        IReadOnlyList<WindowCandidate> windows,
+        SelectionMode mode,
+        bool showMagnifier,
+        IReadOnlyList<CaptureShortcutTip> shortcutTips,
+        Func<Task<(ScreenImage Screen, IReadOnlyList<WindowCandidate> Windows)>>? refreezeProvider)
     {
         this.screen = screen;
         this.windows = windows;
         this.mode = mode;
         this.showMagnifier = showMagnifier;
         this.shortcutTips = shortcutTips;
+        this.refreezeProvider = refreezeProvider;
     }
 
-    public static Task<SelectionResult?> RunAsync(ScreenImage screen, IReadOnlyList<WindowCandidate> windows, SelectionMode mode, bool showMagnifier, IReadOnlyList<CaptureShortcutTip>? shortcutTips = null)
+    public static Task<SelectionResult?> RunAsync(
+        ScreenImage screen,
+        IReadOnlyList<WindowCandidate> windows,
+        SelectionMode mode,
+        bool showMagnifier,
+        IReadOnlyList<CaptureShortcutTip>? shortcutTips = null,
+        Func<Task<(ScreenImage Screen, IReadOnlyList<WindowCandidate> Windows)>>? refreezeProvider = null)
     {
-        var session = new SelectionSession(screen, windows, mode, showMagnifier, shortcutTips ?? []);
+        var session = new SelectionSession(screen, windows, mode, showMagnifier, shortcutTips ?? [], refreezeProvider);
         session.Show();
         return session.done.Task;
     }
@@ -58,9 +82,57 @@ internal sealed class SelectionSession
     /// <summary>自检用：打开覆盖窗后立即返回句柄，由调用方关闭。</summary>
     internal static SelectionSession ShowForInspection(ScreenImage screen, IReadOnlyList<WindowCandidate> windows)
     {
-        var session = new SelectionSession(screen, windows, SelectionMode.Area, true, []);
+        var session = new SelectionSession(screen, windows, SelectionMode.Area, true, [], null);
         session.Show();
         return session;
+    }
+
+    internal void SetInteractionMode(AreaSelectionInteractionMode next)
+    {
+        if (DragOwner is not null || mode != SelectionMode.Area) return;
+        interactionMode = next;
+        foreach (var o in overlays)
+            o.ApplyInteractionMode(next);
+    }
+
+    internal void ToggleWindowMode() =>
+        SetInteractionMode(interactionMode == AreaSelectionInteractionMode.WindowOnly
+            ? AreaSelectionInteractionMode.ManualRegion
+            : AreaSelectionInteractionMode.WindowOnly);
+
+    internal async Task RefreezeAsync()
+    {
+        if (refreezing || DragOwner is not null || refreezeProvider is null || done.Task.IsCompleted) return;
+        refreezing = true;
+        try
+        {
+            foreach (var o in overlays) o.Hide();
+            await Task.Delay(50);
+            var (freshScreen, freshWindows) = await refreezeProvider();
+            if (done.Task.IsCompleted) return;
+            screen = freshScreen;
+            windows = freshWindows;
+            foreach (var o in overlays)
+            {
+                var slice = freshScreen.Crop(o.Monitor.Bounds);
+                if (slice is not null)
+                    o.ApplyRefrozenFrame(slice, freshScreen, freshWindows);
+                o.Show();
+            }
+            var cursorMonitor = Monitors.AtCursor();
+            var primary = overlays.FirstOrDefault(o => o.Monitor.Device == cursorMonitor.Device) ?? overlays.FirstOrDefault();
+            primary?.Activate();
+            primary?.Focus();
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Refreeze failed: {ex.Message}");
+            foreach (var o in overlays) o.Show();
+        }
+        finally
+        {
+            refreezing = false;
+        }
     }
 
     private void Show()
@@ -98,9 +170,10 @@ internal sealed class SelectionOverlayWindow : Window
 {
     private const double DragThreshold = 4;
     private readonly SelectionSession session;
-    private readonly ScreenImage screen;
-    private readonly IReadOnlyList<WindowCandidate> windows;
+    private ScreenImage screen;
+    private IReadOnlyList<WindowCandidate> windows;
     private readonly SelectionMode mode;
+    private readonly Image backdropImage;
     private readonly Canvas root = new() { ClipToBounds = true };
     private readonly Path dim = new() { Fill = new SolidColorBrush(Color.FromArgb(0x70, 0, 0, 0)), IsHitTestVisible = false };
     private readonly Rectangle frame = new() { Stroke = new SolidColorBrush(Color.FromRgb(0x3B, 0x82, 0xF6)), StrokeThickness = 1.5, IsHitTestVisible = false, Visibility = Visibility.Collapsed };
@@ -111,6 +184,10 @@ internal sealed class SelectionOverlayWindow : Window
     private readonly SelectionMagnifier magnifier;
     private readonly Border hint;
     private readonly Border? shortcutTipsPill;
+    private readonly Border? modeControlPill;
+    private Border? modeRegionSegment;
+    private Border? modeWindowSegment;
+    private Border? modeRefreezeSegment;
     private readonly bool wantsMagnifier;
     private IntPtr hwnd;
 
@@ -153,9 +230,9 @@ internal sealed class SelectionOverlayWindow : Window
         Width = 200;
         Height = 200;
 
-        var image = new Image { Source = slice, Stretch = Stretch.Fill, IsHitTestVisible = false };
-        RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.NearestNeighbor);
-        root.Children.Add(image);
+        backdropImage = new Image { Source = slice, Stretch = Stretch.Fill, IsHitTestVisible = false };
+        RenderOptions.SetBitmapScalingMode(backdropImage, BitmapScalingMode.NearestNeighbor);
+        root.Children.Add(backdropImage);
         root.Children.Add(dim);
         Panel.SetZIndex(crossGuidesShadow, 5);
         Panel.SetZIndex(crossGuidesLight, 5);
@@ -175,7 +252,15 @@ internal sealed class SelectionOverlayWindow : Window
             shortcutTipsPill = MakeShortcutTipsPill(shortcutTips);
             Panel.SetZIndex(shortcutTipsPill, 40);
             root.Children.Add(shortcutTipsPill);
-            shortcutTipsPill.SizeChanged += (_, _) => PositionShortcutTipsPill();
+            shortcutTipsPill.SizeChanged += (_, _) => PositionBottomPills();
+        }
+        if (mode == SelectionMode.Area)
+        {
+            modeControlPill = MakeModeControlPill();
+            Panel.SetZIndex(modeControlPill, 50);
+            root.Children.Add(modeControlPill);
+            modeControlPill.SizeChanged += (_, _) => PositionBottomPills();
+            UpdateModeControlPillStyles();
         }
         Panel.SetZIndex(pointerReticle, 1000);
         root.Children.Add(pointerReticle);
@@ -183,11 +268,11 @@ internal sealed class SelectionOverlayWindow : Window
 
         root.SizeChanged += (_, _) =>
         {
-            image.Width = root.ActualWidth;
-            image.Height = root.ActualHeight;
+            backdropImage.Width = root.ActualWidth;
+            backdropImage.Height = root.ActualHeight;
             Canvas.SetLeft(hint, (root.ActualWidth - hint.ActualWidth) / 2);
             Canvas.SetTop(hint, 24);
-            PositionShortcutTipsPill();
+            PositionBottomPills();
             UpdateDim();
             SeedCursorIfNeeded();
         };
@@ -267,6 +352,18 @@ internal sealed class SelectionOverlayWindow : Window
                 break;
             case Key.C when mode is SelectionMode.Area or SelectionMode.PickColor:
                 CopyCurrentColorAndCancel();
+                e.Handled = true;
+                break;
+            case Key.A when !e.IsRepeat && mode == SelectionMode.Area && !state.IsDragging:
+                session.ToggleWindowMode();
+                e.Handled = true;
+                break;
+            case Key.F when !e.IsRepeat && mode == SelectionMode.Area && !state.IsDragging && session.CanRefreeze:
+                _ = session.RefreezeAsync();
+                e.Handled = true;
+                break;
+            case Key.Space when !e.IsRepeat && mode == SelectionMode.Area && !state.IsDragging:
+                session.ToggleWindowMode();
                 e.Handled = true;
                 break;
             case Key.Space when !e.IsRepeat && mode != SelectionMode.PickColor && state.IsDragging
@@ -456,7 +553,34 @@ internal sealed class SelectionOverlayWindow : Window
                      outcome.WindowIndex is { } idx && idx >= 0 && idx < windows.Count
             ? windows[idx]
             : null;
-        session.Finish(new SelectionResult(ToInt32Rect(outcome.Rect), window, null, pinImmediately));
+        session.Finish(new SelectionResult(ToInt32Rect(outcome.Rect), window, null, pinImmediately, session.CurrentScreen));
+    }
+
+    internal void ApplyInteractionMode(AreaSelectionInteractionMode next)
+    {
+        state.SetInteractionMode(next);
+        UpdateModeControlPillStyles();
+        if (pointerActive)
+        {
+            var (winBounds, winIndex) = HitTestWindow(lastScreenX, lastScreenY);
+            state.UpdateHover(winBounds, winIndex);
+        }
+        UpdateDim();
+    }
+
+    internal void ApplyRefrozenFrame(BitmapSource slice, ScreenImage freshScreen, IReadOnlyList<WindowCandidate> freshWindows)
+    {
+        screen = freshScreen;
+        windows = freshWindows;
+        backdropImage.Source = slice;
+        magnifier.UpdateScreen(freshScreen);
+        if (pointerActive)
+        {
+            var (winBounds, winIndex) = HitTestWindow(lastScreenX, lastScreenY);
+            state.UpdateHover(winBounds, winIndex);
+            UpdateMagnifier(lastScreenX, lastScreenY, lastDip);
+        }
+        UpdateDim();
     }
 
     internal void ClearHover()
@@ -478,6 +602,10 @@ internal sealed class SelectionOverlayWindow : Window
     {
         if (shortcutTipsPill is not null)
             shortcutTipsPill.Visibility = state.IsDragging ? Visibility.Collapsed : Visibility.Visible;
+        if (modeControlPill is not null)
+            modeControlPill.Visibility = state.IsDragging ? Visibility.Collapsed : Visibility.Visible;
+        if (!state.IsDragging)
+            ReconcileBottomPillOverlap();
 
         var full = new RectangleGeometry(new Rect(0, 0, root.ActualWidth, root.ActualHeight));
         if (state.ActiveVisualRect is not { IsEmpty: false } active)
@@ -684,11 +812,163 @@ internal sealed class SelectionOverlayWindow : Window
         };
     }
 
-    private void PositionShortcutTipsPill()
+    private void PositionBottomPills()
     {
-        if (shortcutTipsPill is null || root.ActualHeight <= 0) return;
-        Canvas.SetLeft(shortcutTipsPill, 20);
-        Canvas.SetTop(shortcutTipsPill, Math.Max(20, root.ActualHeight - shortcutTipsPill.ActualHeight - 24));
+        if (root.ActualHeight <= 0 || root.ActualWidth <= 0) return;
+        if (shortcutTipsPill is not null)
+        {
+            Canvas.SetLeft(shortcutTipsPill, 20);
+            Canvas.SetTop(shortcutTipsPill, Math.Max(20, root.ActualHeight - shortcutTipsPill.ActualHeight - 24));
+        }
+        if (modeControlPill is not null)
+        {
+            Canvas.SetLeft(modeControlPill, Math.Round((root.ActualWidth - modeControlPill.ActualWidth) / 2));
+            Canvas.SetTop(modeControlPill, Math.Max(20, root.ActualHeight - modeControlPill.ActualHeight - 24));
+        }
+        ReconcileBottomPillOverlap();
+    }
+
+    private void ReconcileBottomPillOverlap()
+    {
+        if (shortcutTipsPill is null || modeControlPill is null || modeControlPill.Visibility != Visibility.Visible) return;
+        var tipsRight = Canvas.GetLeft(shortcutTipsPill) + shortcutTipsPill.ActualWidth;
+        var modeLeft = Canvas.GetLeft(modeControlPill);
+        if (tipsRight + 16 > modeLeft)
+            shortcutTipsPill.Visibility = Visibility.Collapsed;
+    }
+
+    private Border MakeModeControlPill()
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        modeRegionSegment = MakeModeSegment(L10n.T("overlay.mode.region"), null, () => session.SetInteractionMode(AreaSelectionInteractionMode.ManualRegion));
+        modeWindowSegment = MakeModeSegment(L10n.T("overlay.mode.window"), "A", () => session.SetInteractionMode(AreaSelectionInteractionMode.WindowOnly));
+        row.Children.Add(modeRegionSegment);
+        row.Children.Add(modeWindowSegment);
+
+        if (session.CanRefreeze)
+        {
+            row.Children.Add(new Border
+            {
+                Width = 1,
+                Height = 14,
+                Margin = new Thickness(5, 0, 5, 0),
+                Background = new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)),
+            });
+            modeRefreezeSegment = MakeModeSegment(L10n.T("overlay.mode.refreeze"), "F", () => _ = session.RefreezeAsync());
+            row.Children.Add(modeRefreezeSegment);
+        }
+
+        var pill = new Border
+        {
+            Background = new SolidColorBrush(Color.FromArgb(0xCC, 0x11, 0x18, 0x27)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(14),
+            Padding = new Thickness(5, 4, 5, 4),
+            Cursor = Cursors.Hand,
+            Child = row,
+        };
+        pill.MouseEnter += (_, _) =>
+        {
+            SetCrosshairVisible(false);
+            magnifier.Visibility = Visibility.Collapsed;
+        };
+        pill.MouseLeftButtonDown += (_, e) => e.Handled = true;
+        pill.MouseLeftButtonUp += (_, e) => e.Handled = true;
+        return pill;
+    }
+
+    private Border MakeModeSegment(string label, string? keycap, Action onClick)
+    {
+        var content = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        content.Children.Add(new TextBlock
+        {
+            Text = label,
+            Foreground = new SolidColorBrush(Color.FromArgb(0xE8, 0xFF, 0xFF, 0xFF)),
+            FontSize = 11.5,
+            FontWeight = FontWeights.Medium,
+            VerticalAlignment = VerticalAlignment.Center,
+            FontFamily = new FontFamily("LXGW WenKai, Noto Sans SC, Microsoft YaHei UI, Segoe UI"),
+        });
+        if (!string.IsNullOrEmpty(keycap))
+        {
+            content.Children.Add(new Border
+            {
+                Background = new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(4.5, 0.5, 4.5, 0.5),
+                Margin = new Thickness(5, 0, 0, 0),
+                Child = new TextBlock
+                {
+                    Text = keycap,
+                    Foreground = Brushes.White,
+                    FontSize = 10,
+                    FontWeight = FontWeights.SemiBold,
+                    FontFamily = new FontFamily("Segoe UI"),
+                },
+            });
+        }
+        var seg = new Border
+        {
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(9, 4, 9, 4),
+            Margin = new Thickness(1.5, 0, 1.5, 0),
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0.75),
+            BorderBrush = Brushes.Transparent,
+            Cursor = Cursors.Hand,
+            Child = content,
+        };
+        seg.MouseEnter += (_, _) =>
+        {
+            if (!IsSegmentActive(seg))
+                seg.Background = new SolidColorBrush(Color.FromArgb(0x1C, 0xFF, 0xFF, 0xFF));
+        };
+        seg.MouseLeave += (_, _) => UpdateModeControlPillStyles();
+        seg.MouseLeftButtonDown += (_, e) =>
+        {
+            seg.Background = new SolidColorBrush(Color.FromArgb(0x42, 0xFF, 0xFF, 0xFF));
+            e.Handled = true;
+        };
+        seg.MouseLeftButtonUp += (_, e) =>
+        {
+            e.Handled = true;
+            onClick();
+            UpdateModeControlPillStyles();
+        };
+        return seg;
+    }
+
+    private bool IsSegmentActive(Border seg) =>
+        (seg == modeRegionSegment && session.InteractionMode == AreaSelectionInteractionMode.ManualRegion)
+        || (seg == modeWindowSegment && session.InteractionMode == AreaSelectionInteractionMode.WindowOnly);
+
+    private void UpdateModeControlPillStyles()
+    {
+        var activeBg = new SolidColorBrush(Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF));
+        var activeBorder = new SolidColorBrush(Color.FromArgb(0x44, 0xFF, 0xFF, 0xFF));
+        var freezeBg = new SolidColorBrush(Color.FromArgb(0x3A, 0x5A, 0xB8, 0xFF));
+        var freezeBorder = new SolidColorBrush(Color.FromArgb(0x50, 0x7A, 0xCC, 0xFF));
+
+        if (modeRegionSegment is not null)
+        {
+            var active = session.InteractionMode == AreaSelectionInteractionMode.ManualRegion;
+            modeRegionSegment.Background = active ? activeBg : Brushes.Transparent;
+            modeRegionSegment.BorderBrush = active ? activeBorder : Brushes.Transparent;
+        }
+        if (modeWindowSegment is not null)
+        {
+            var active = session.InteractionMode == AreaSelectionInteractionMode.WindowOnly;
+            modeWindowSegment.Background = active ? activeBg : Brushes.Transparent;
+            modeWindowSegment.BorderBrush = active ? activeBorder : Brushes.Transparent;
+        }
+        if (modeRefreezeSegment is not null)
+        {
+            modeRefreezeSegment.Background = freezeBg;
+            modeRefreezeSegment.BorderBrush = freezeBorder;
+        }
     }
 
     private static Border MakeShortcutTipsPill(IReadOnlyList<CaptureShortcutTip> tips)

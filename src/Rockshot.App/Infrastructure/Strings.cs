@@ -37,7 +37,10 @@ internal static class Strings
         ("tray.quit", "Quit Rockshot", "退出 Rockshot"),
 
         // ---------- 选区与倒计时 ----------
-        ("overlay.hint.area", "Drag to select · Click a window · Enter for fullscreen · Esc to cancel", "拖动框选 · 单击窗口 · Enter 全屏 · Esc 取消"),
+        ("overlay.hint.area", "Drag to select · Click a window · A / Space for Window mode · F to re-freeze · Esc to cancel", "拖动框选 · 单击窗口 · A / 空格切换窗口模式 · F 重新定格 · Esc 取消"),
+        ("overlay.mode.region", "Area", "区域"),
+        ("overlay.mode.window", "Window", "窗口"),
+        ("overlay.mode.refreeze", "Re-freeze", "重冻"),
         ("overlay.hint.text", "Select the text to recognize · Esc to cancel", "框选要识别的文字 · Esc 取消"),
         ("overlay.hint.color", "Click to copy the color · Esc to cancel", "单击复制颜色 · Esc 取消"),
         ("overlay.tip.dragMove", "Hold while dragging to move selection", "拖拽时按住可平移选区"),

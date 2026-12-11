@@ -22,7 +22,7 @@ internal sealed class SelectionMagnifier : Border
     private const int Zoom = 8;
     private const int PreviewSize = Span * Zoom;
 
-    private readonly ScreenImage screen;
+    private ScreenImage screen;
     private readonly Image image = new() { Width = PreviewSize, Height = PreviewSize, Stretch = Stretch.Fill };
     private readonly SolidColorBrush swatchBrush = new(Colors.Black);
     private readonly SolidColorBrush centerOuterStroke = new(Color.FromArgb(0xBF, 0x00, 0x00, 0x00));
@@ -41,6 +41,8 @@ internal sealed class SelectionMagnifier : Border
         FontFamily = new FontFamily("Consolas"),
         VerticalAlignment = VerticalAlignment.Center,
     };
+
+    public void UpdateScreen(ScreenImage next) => screen = next;
 
     public SelectionMagnifier(ScreenImage screen)
     {

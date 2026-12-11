@@ -118,4 +118,36 @@ public class AreaSelectionStateMachineTests
         Assert.Equal(AreaSelectionOutcomeKind.FullMonitor, outcome.Value.Kind);
         Assert.Equal(Monitor, outcome.Value.Rect);
     }
+
+    [Fact]
+    public void WindowOnlyMode_JitteryClickStillSnapsWindowAndNeverDrags()
+    {
+        var sm = new AreaSelectionStateMachine(Monitor);
+        Assert.True(sm.ToggleWindowMode());
+        Assert.Equal(AreaSelectionInteractionMode.WindowOnly, sm.InteractionMode);
+
+        sm.OnPointerMove(150, 150, leftButtonPressed: false, AppWindow, 0);
+        sm.OnPointerDown(150, 150);
+        // Move well past DragThreshold while mouse button is down: WindowOnly must keep window snap.
+        sm.OnPointerMove(260, 240, leftButtonPressed: true, AppWindow, 0);
+        Assert.False(sm.IsDragging);
+
+        var outcome = sm.OnPointerUp(260, 240);
+        Assert.NotNull(outcome);
+        Assert.Equal(AreaSelectionOutcomeKind.SnappedWindow, outcome.Value.Kind);
+        Assert.Equal(AppWindow, outcome.Value.Rect);
+        Assert.Equal(0, outcome.Value.WindowIndex);
+    }
+
+    [Fact]
+    public void ToggleWindowMode_RefusedWhileDragging()
+    {
+        var sm = new AreaSelectionStateMachine(Monitor);
+        sm.OnPointerDown(100, 100);
+        sm.OnPointerMove(240, 220, leftButtonPressed: true, AppWindow, 0);
+        Assert.True(sm.IsDragging);
+
+        Assert.False(sm.ToggleWindowMode());
+        Assert.Equal(AreaSelectionInteractionMode.ManualRegion, sm.InteractionMode);
+    }
 }

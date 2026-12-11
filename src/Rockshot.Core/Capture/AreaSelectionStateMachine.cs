@@ -37,6 +37,12 @@ public enum AreaSelectionPhase
     Dragging,
 }
 
+public enum AreaSelectionInteractionMode
+{
+    ManualRegion,
+    WindowOnly,
+}
+
 public enum AreaSelectionOutcomeKind
 {
     DraggedRegion,
@@ -64,6 +70,25 @@ public sealed class AreaSelectionStateMachine
     }
 
     public AreaSelectionPhase Phase { get; private set; } = AreaSelectionPhase.Hovering;
+
+    /// <summary>当前交互模式：自由框选（悬停可自动吸附）或纯窗口模式（A / 拖拽前 Space 切换）。</summary>
+    public AreaSelectionInteractionMode InteractionMode { get; private set; } = AreaSelectionInteractionMode.ManualRegion;
+
+    /// <summary>切换交互模式；拖拽进行中拒绝切换，防止中断框选。</summary>
+    public bool SetInteractionMode(AreaSelectionInteractionMode next)
+    {
+        if (Phase == AreaSelectionPhase.Dragging) return false;
+        if (InteractionMode == next) return true;
+        InteractionMode = next;
+        Phase = AreaSelectionPhase.Hovering;
+        DragRect = null;
+        return true;
+    }
+
+    public bool ToggleWindowMode() =>
+        SetInteractionMode(InteractionMode == AreaSelectionInteractionMode.WindowOnly
+            ? AreaSelectionInteractionMode.ManualRegion
+            : AreaSelectionInteractionMode.WindowOnly);
 
     /// <summary>悬停态命中的窗口区域（已裁剪到当前显示器内）；一旦进入拖拽即清空。</summary>
     public PixelRect? HoveredBounds { get; private set; }
@@ -110,7 +135,11 @@ public sealed class AreaSelectionStateMachine
     public void UpdateHover(PixelRect? windowBounds, int? windowIndex)
     {
         if (Phase != AreaSelectionPhase.Hovering) return;
+        UpdateHoverInternal(windowBounds, windowIndex);
+    }
 
+    private void UpdateHoverInternal(PixelRect? windowBounds, int? windowIndex)
+    {
         if (windowBounds is { } wb)
         {
             var clipped = wb.Intersect(monitorBounds);
@@ -154,6 +183,12 @@ public sealed class AreaSelectionStateMachine
             return;
         }
 
+        if (InteractionMode == AreaSelectionInteractionMode.WindowOnly)
+        {
+            UpdateHoverInternal(hoveredWindowBounds, hoveredWindowIndex);
+            return;
+        }
+
         // 关键保护：处于 PendingDrag / Dragging 时，即便松手瞬间先收到 LeftButton=Released 的 MouseMove，
         // 也绝不回落到窗口悬停吸附，保留当前拖拽选区等待 OnPointerUp / OnCaptureLost 正常结算。
         if (!leftButtonPressed) return;
@@ -181,6 +216,17 @@ public sealed class AreaSelectionStateMachine
     public AreaSelectionOutcome? OnPointerUp(double screenX, double screenY)
     {
         if (Phase == AreaSelectionPhase.Hovering) return null;
+
+        if (InteractionMode == AreaSelectionInteractionMode.WindowOnly)
+        {
+            if (HoveredBounds is { IsEmpty: false } snappedWindow && HoveredWindowIndex is { } wIdx)
+            {
+                Reset();
+                return new AreaSelectionOutcome(AreaSelectionOutcomeKind.SnappedWindow, snappedWindow, wIdx);
+            }
+            Reset();
+            return new AreaSelectionOutcome(AreaSelectionOutcomeKind.FullMonitor, monitorBounds, null);
+        }
 
         var clampedX = ClampX(screenX);
         var clampedY = ClampY(screenY);
