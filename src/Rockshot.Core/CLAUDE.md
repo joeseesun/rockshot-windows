@@ -32,6 +32,7 @@ Media/FrameScaler.cs: 面积平均缩小 BGRA 帧（GIF 长边 960）
 Media/ImageAdjust.cs: 图片调整的像素算法：亮度、对比度、饱和度、色温、暗角与九个滤镜预设（mac 预设名的子集），恒等参数不改像素
 Media/RecordingGuards.cs: 录屏防翻车：麦克风 dBFS 与电平表、开录 5 秒静音提醒状态机、重录/删除的两次点击确认，阈值照抄 mac
 Media/RecordingMath.cs: 录屏码率公式（与 mac 同）、偶数尺寸、GIF 尺寸与帧率上限、计时格式
+Media/Mp4TimelinePolicy.cs: MP4 录屏时间线与回退纯策略：首帧归零、1 帧前瞻严格单调非重叠帧时长、音视频 EOF 裁决与 0x80004005 / MF_E_* / DXGI 硬件回退错误码判定
 Input/DeepLink.cs: rockshot:// 与命令行动词的唯一路由表，路由与别名照抄 mac 版；不支持的功能解析为 null
 Input/HotkeyGesture.cs: 快捷键文本 "Ctrl+Alt+Shift+4" 的解析与输出
 Config/RockshotConfig.cs: config.toml 的强类型模型与默认快捷键；[capture.ocr] 含 after_action（copy|window）与 window_auto_copy；[capture.translate] 含 selected_engine、enabled_engines、primary_language、secondary_language、target_language；[recording] 段与 mac 同名键；Windows 独有键 [annotate] watermark_text、[recording] countdown_seconds 与 hide_desktop_icons、[clipboard] paste_queue_order

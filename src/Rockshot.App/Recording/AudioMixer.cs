@@ -30,9 +30,10 @@ internal sealed class AudioMixer : IDisposable
     }
 
     private readonly List<Source> sources = [];
+    private volatile Source[] activeSources = [];
     private volatile bool paused;
 
-    public bool HasSources => sources.Count > 0;
+    public bool HasSources => activeSources.Length > 0;
 
     /// <summary>每块麦克风数据的电平（dBFS），在音频线程上回调。暂停时不回调。</summary>
     public Action<float>? MicLevel { get; set; }
@@ -51,6 +52,7 @@ internal sealed class AudioMixer : IDisposable
             var source = new Source(capture, name);
             capture.DataAvailable += (_, e) => OnData(source, e.Buffer, e.BytesRecorded);
             sources.Add(source);
+            activeSources = [.. sources];
             Log.Info($"Audio source {name}: {capture.WaveFormat}");
         }
         catch (Exception e)
@@ -68,8 +70,10 @@ internal sealed class AudioMixer : IDisposable
             {
                 Log.Warn($"Audio source {s.Name} failed to start: {e.Message}");
                 sources.Remove(s);
+                try { s.Capture.Dispose(); } catch { }
             }
         }
+        activeSources = [.. sources];
     }
 
     public bool Paused
@@ -81,7 +85,7 @@ internal sealed class AudioMixer : IDisposable
     public byte[] Read(int frames)
     {
         var mix = new float[frames * Channels];
-        foreach (var s in sources)
+        foreach (var s in activeSources)
             lock (s.Samples)
             {
                 var available = Math.Min(mix.Length, s.Samples.Count);
@@ -104,7 +108,9 @@ internal sealed class AudioMixer : IDisposable
         var format = s.Capture.WaveFormat;
         var channels = format.Channels;
         var bytesPerSample = format.BitsPerSample / 8;
+        if (channels <= 0 || bytesPerSample <= 0) return;
         var frameCount = count / (bytesPerSample * channels);
+        if (frameCount <= 0) return;
         var isFloat = AudioSamples.IsFloat(format);
         float Sample(int frame, int ch) =>
             AudioSamples.Read(buffer, (frame * channels + Math.Min(ch, channels - 1)) * bytesPerSample, bytesPerSample, isFloat);
@@ -129,6 +135,7 @@ internal sealed class AudioMixer : IDisposable
 
     public void Dispose()
     {
+        activeSources = [];
         foreach (var s in sources)
         {
             try { s.Capture.StopRecording(); } catch (Exception e) { Log.Warn($"Audio stop {s.Name}: {e.Message}"); }

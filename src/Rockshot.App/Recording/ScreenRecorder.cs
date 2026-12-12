@@ -2,8 +2,8 @@
  * [INPUT]: 依赖 Capture/ScreenGrabber.GrabRegion、Recording/Mp4Writer、Recording/AudioMixer、
  *          Rockshot.Core.Media（GifEncoder、FrameScaler、RecordingMath）、Rockshot.Core.Config.RecordingSection
  * [OUTPUT]: RecordingClock（可暂停计时）、ScreenRecorder（Start、Pause、Resume、StopAsync → 输出文件、MicLevel 麦克风电平回调）
- * [POS]: 录屏引擎，不含界面。后台线程按帧率抓区域画面，送给 MP4 编码器或 GIF 编码器。
- *        暂停时时钟停走、不抓帧、音频丢弃，成片里没有暂停的那段。
+ * [POS]: 录屏引擎，不含界面。先启动 AudioMixer 再建 Mp4Writer，后台按帧率抓区域画面，停录前至少交付 1 帧避免空流失败；
+ *        暂停时时钟停走、不抓帧、音频丢弃；失败时清理残缺输出文件并在 finally 释放音频设备。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 using System.Diagnostics;
@@ -57,12 +57,22 @@ internal sealed class ScreenRecorder
     {
         if (options.Output == RecordingOutput.Video)
         {
-            audio = new AudioMixer(options.SystemAudio, options.Microphone) { MicLevel = MicLevel };
-            mp4 = new Mp4Writer(path, region.Width, region.Height, options.Fps, options.Quality, audio, clock);
-            encodeTask = Task.Run(mp4.RunAsync);
-            audio.Start();
-            clock.Start();
-            captureTask = Task.Run(() => CaptureLoop(options.Fps, frame => mp4.Push(frame, clock.Elapsed)));
+            var mixer = new AudioMixer(options.SystemAudio, options.Microphone) { MicLevel = MicLevel };
+            try
+            {
+                mixer.Start();
+                audio = mixer;
+                mp4 = new Mp4Writer(path, region.Width, region.Height, options.Fps, options.Quality, audio, clock);
+                clock.Start();
+                encodeTask = Task.Run(mp4.RunAsync);
+                captureTask = Task.Run(() => CaptureLoop(options.Fps, frame => mp4.Push(frame, clock.Elapsed)));
+            }
+            catch
+            {
+                mixer.Dispose();
+                audio = null;
+                throw;
+            }
         }
         else
         {
@@ -112,40 +122,70 @@ internal sealed class ScreenRecorder
         clock.Start();
     }
 
-    /// <summary>停止抓帧并等编码器写完文件。</summary>
+    /// <summary>停止抓帧并等编码器写完文件；失败时清理残缺文件并释放音频资源。</summary>
     public async Task<string> StopAsync()
     {
-        stop.Cancel();
-        if (captureTask is not null) await captureTask;
-        mp4?.Complete();
-        if (encodeTask is not null) await encodeTask;
-        audio?.Dispose();
-        clock.Pause();
-        Log.Info($"Recording finished {path} duration={clock.Elapsed}");
-        return path;
+        try
+        {
+            stop.Cancel();
+            if (captureTask is not null) await captureTask;
+            clock.Pause();
+            mp4?.Complete();
+            if (encodeTask is not null) await encodeTask;
+            Log.Info($"Recording finished {path} duration={clock.Elapsed}");
+            return path;
+        }
+        catch
+        {
+            mp4?.Complete();
+            if (encodeTask is not null && !encodeTask.IsCompleted)
+            {
+                try { await encodeTask; }
+                catch (Exception e) { Log.Warn($"Recording encoder unwind: {e.Message}"); }
+            }
+            TryDeletePartialFile(path);
+            throw;
+        }
+        finally
+        {
+            clock.Pause();
+            audio?.Dispose();
+            audio = null;
+            stop.Dispose();
+        }
     }
 
-    /// <summary>按录制时钟节拍抓帧。暂停时只等待。</summary>
+    private static void TryDeletePartialFile(string filePath)
+    {
+        try { if (File.Exists(filePath)) File.Delete(filePath); }
+        catch (Exception e) { Log.Warn($"Cleanup partial recording {filePath}: {e.Message}"); }
+    }
+
+    /// <summary>按录制时钟节拍抓帧。暂停时只等待；停录前保证至少交付 1 帧避免空流失败。</summary>
     private void CaptureLoop(int fps, Action<PixelFrame> deliver)
     {
-        var interval = TimeSpan.FromSeconds(1.0 / fps);
+        var interval = TimeSpan.FromSeconds(1.0 / Math.Max(1, fps));
         var next = TimeSpan.Zero;
+        var captured = 0;
         while (!stop.IsCancellationRequested)
         {
             if (IsPaused)
             {
-                Thread.Sleep(30);
+                stop.Token.WaitHandle.WaitOne(30);
                 continue;
             }
             var now = clock.Elapsed;
             if (now < next)
             {
-                Thread.Sleep(Math.Max(1, (int)(next - now).TotalMilliseconds));
+                stop.Token.WaitHandle.WaitOne(Math.Max(1, (int)(next - now).TotalMilliseconds));
                 continue;
             }
             deliver(ScreenGrabber.GrabRegion(region, options.ShowCursor));
+            captured++;
             next += interval;
             if (next < now) next = now + interval; // 抓帧太慢时不追赶
         }
+        if (captured == 0)
+            deliver(ScreenGrabber.GrabRegion(region, options.ShowCursor));
     }
 }

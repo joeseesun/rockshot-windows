@@ -1,6 +1,6 @@
 /**
- * [INPUT]: 依赖 Rockshot.Core.Media（GifEncoder、RecordingMath）、Rockshot.Core.Capture.PixelFrame、Rockshot.Core.Config
- * [OUTPUT]: GIF 编码往返（内置最小解码器合成帧，逐像素比对）、帧差与静止帧合并、码率与尺寸规则、[recording] 配置读写
+ * [INPUT]: 依赖 Rockshot.Core.Media（GifEncoder、RecordingMath、Mp4VideoTimeline、Mp4TimelinePolicy）、Rockshot.Core.Capture.PixelFrame、Rockshot.Core.Config
+ * [OUTPUT]: GIF 编码往返（内置最小解码器合成帧，逐像素比对）、帧差与静止帧合并、码率与尺寸规则、MP4 时间线归零/非重叠时长/音视频 EOF/硬件回退错误码裁决、[recording] 配置读写
  * [POS]: 录屏的纯逻辑单测。MP4 编码依赖 Windows Media Foundation，只在 CI 自检里验证。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
@@ -95,6 +95,151 @@ public class RecordingTests
             Assert.Contains("capture_microphone = false", text);
         }
         finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void Mp4TimelineNormalizesOriginAndProducesNonOverlappingMonotonicDurations()
+    {
+        var timeline = new Mp4VideoTimeline(fps: 30);
+        var samples = new List<Mp4VideoSampleTiming>();
+
+        // 首帧带非零采集延迟（42 ms），归一化后应从 0 开始
+        Assert.True(timeline.TryAccept(TimeSpan.FromMilliseconds(42), out var e0));
+        Assert.Null(e0);
+        Assert.True(timeline.HasOrigin);
+        Assert.Equal(TimeSpan.FromMilliseconds(42), timeline.Origin);
+        Assert.Equal(0L, timeline.LastAcceptedTimestampTicks);
+
+        Assert.True(timeline.TryAccept(TimeSpan.FromMilliseconds(75), out var e1));
+        Assert.NotNull(e1);
+        samples.Add(e1.Value);
+
+        Assert.True(timeline.TryAccept(TimeSpan.FromMilliseconds(112), out var e2));
+        Assert.NotNull(e2);
+        samples.Add(e2.Value);
+
+        // 停录于 162 ms（距离最后一帧 112 ms 有 50 ms 尾段）
+        Assert.True(timeline.TryFlush(out var finalSample, stopRawTimestamp: TimeSpan.FromMilliseconds(162)));
+        samples.Add(finalSample);
+        Assert.False(timeline.TryFlush(out _));
+
+        Assert.Equal(3, samples.Count);
+        Assert.Equal(TimeSpan.Zero, samples[0].Timestamp);
+        Assert.Equal(TimeSpan.FromMilliseconds(33), samples[0].Duration);
+        Assert.Equal(TimeSpan.FromMilliseconds(33), samples[1].Timestamp);
+        Assert.Equal(TimeSpan.FromMilliseconds(37), samples[1].Duration);
+        Assert.Equal(TimeSpan.FromMilliseconds(70), samples[2].Timestamp);
+        Assert.Equal(TimeSpan.FromMilliseconds(50), samples[2].Duration);
+
+        // 严格单调且绝不重叠
+        for (var i = 1; i < samples.Count; i++)
+        {
+            Assert.True(samples[i].Timestamp > samples[i - 1].Timestamp);
+            Assert.True(samples[i - 1].Timestamp + samples[i - 1].Duration <= samples[i].Timestamp);
+        }
+        Assert.Equal(TimeSpan.FromMilliseconds(120), timeline.LastEmittedEnd);
+    }
+
+    [Fact]
+    public void Mp4TimelineDropsDuplicateBackwardsAndSubMillisecondFrames()
+    {
+        var timeline = new Mp4VideoTimeline(fps: 30);
+
+        Assert.True(timeline.TryAccept(TimeSpan.FromMilliseconds(50), out var first));
+        Assert.Null(first);
+
+        // 相同、倒退、小于 1 ms 抖动的帧都应丢弃，不污染待发帧
+        Assert.False(timeline.TryAccept(TimeSpan.FromMilliseconds(50), out _));
+        Assert.False(timeline.TryAccept(TimeSpan.FromMilliseconds(48), out _));
+        Assert.False(timeline.TryAccept(TimeSpan.FromTicks(TimeSpan.FromMilliseconds(50).Ticks + 5_000), out _));
+
+        Assert.True(timeline.TryAccept(TimeSpan.FromMilliseconds(90), out var emitted));
+        Assert.NotNull(emitted);
+        Assert.Equal(TimeSpan.Zero, emitted.Value.Timestamp);
+        Assert.Equal(TimeSpan.FromMilliseconds(40), emitted.Value.Duration);
+    }
+
+    [Fact]
+    public void Mp4TimelineHandlesSingleFrameZeroFrameAndLongStallClamping()
+    {
+        // 零帧直接冲刷
+        var empty = new Mp4VideoTimeline(fps: 30);
+        Assert.Equal(-1L, empty.LastAcceptedTimestampTicks);
+        Assert.False(empty.TryFlush(out _));
+
+        // 单帧立即停录：必须输出从 0 开始的名义帧时长样本
+        var single = new Mp4VideoTimeline(fps: 30);
+        Assert.True(single.TryAccept(TimeSpan.FromMilliseconds(120), out var pending));
+        Assert.Null(pending);
+        Assert.True(single.TryFlush(out var only, stopRawTimestamp: TimeSpan.FromMilliseconds(125)));
+        Assert.Equal(TimeSpan.Zero, only.Timestamp);
+        Assert.Equal(single.NominalFrameDuration, only.Duration);
+        Assert.False(single.TryFlush(out _));
+        Assert.False(single.TryAccept(TimeSpan.FromMilliseconds(200), out _));
+
+        // 长时间卡顿（12 s）：时长夹紧到上限且不与下一帧重叠
+        var stalled = new Mp4VideoTimeline(fps: 30, maxFrameDuration: TimeSpan.FromSeconds(5));
+        Assert.True(stalled.TryAccept(TimeSpan.FromMilliseconds(10), out _));
+        Assert.True(stalled.TryAccept(TimeSpan.FromSeconds(12.01), out var clamped));
+        Assert.NotNull(clamped);
+        Assert.Equal(TimeSpan.Zero, clamped.Value.Timestamp);
+        Assert.Equal(TimeSpan.FromSeconds(5), clamped.Value.Duration);
+        Assert.True(stalled.TryFlush(out var tail, stopRawTimestamp: TimeSpan.FromSeconds(25)));
+        Assert.Equal(TimeSpan.FromSeconds(12), tail.Timestamp);
+        Assert.Equal(TimeSpan.FromSeconds(5), tail.Duration);
+    }
+
+    [Fact]
+    public void Mp4AudioEofPolicyAlignsWithVideoAndPreventsEmptyOrInfiniteTail()
+    {
+        var frameTicks = TimeSpan.TicksPerSecond / 30;
+        var chunkTicks = TimeSpan.FromMilliseconds(20).Ticks;
+
+        // 录制中绝不结束，哪怕音频位置暂时超过视频或尚未收到首帧
+        Assert.False(Mp4TimelinePolicy.ShouldEndAudio(completed: false, audioPositionTicks: 0, lastVideoTicks: -1, maxAudioTailTicks: frameTicks));
+        Assert.False(Mp4TimelinePolicy.ShouldEndAudio(completed: false, audioPositionTicks: TimeSpan.FromSeconds(5).Ticks, lastVideoTicks: TimeSpan.FromSeconds(1).Ticks, maxAudioTailTicks: frameTicks));
+
+        // 停录且零视频帧（修复旧版 lastVideo == TimeSpan.MinValue 竞态）：立即结束
+        Assert.True(Mp4TimelinePolicy.ShouldEndAudio(completed: true, audioPositionTicks: 0, lastVideoTicks: -1, maxAudioTailTicks: frameTicks));
+
+        // 极短单帧录制（lastVideoTicks = 0，tail = 33.3 ms）：允许发出覆盖该帧的 20 ms 块，随后结束
+        Assert.False(Mp4TimelinePolicy.ShouldEndAudio(completed: true, audioPositionTicks: 0, lastVideoTicks: 0, maxAudioTailTicks: frameTicks));
+        Assert.False(Mp4TimelinePolicy.ShouldEndAudio(completed: true, audioPositionTicks: chunkTicks, lastVideoTicks: 0, maxAudioTailTicks: frameTicks));
+        Assert.True(Mp4TimelinePolicy.ShouldEndAudio(completed: true, audioPositionTicks: chunkTicks * 2, lastVideoTicks: 0, maxAudioTailTicks: frameTicks));
+
+        // 音频已超前于视频尾部：立即结束
+        var threeSec = TimeSpan.FromSeconds(3).Ticks;
+        Assert.True(Mp4TimelinePolicy.ShouldEndAudio(completed: true, audioPositionTicks: threeSec + frameTicks, lastVideoTicks: threeSec, maxAudioTailTicks: frameTicks));
+        Assert.True(Mp4TimelinePolicy.ShouldEndAudio(completed: true, audioPositionTicks: threeSec + TimeSpan.FromMilliseconds(200).Ticks, lastVideoTicks: threeSec, maxAudioTailTicks: frameTicks));
+
+        // 负尾容差与溢出边界安全
+        Assert.True(Mp4TimelinePolicy.ShouldEndAudio(completed: true, audioPositionTicks: threeSec, lastVideoTicks: threeSec, maxAudioTailTicks: -100));
+        Assert.False(Mp4TimelinePolicy.ShouldEndAudio(completed: true, audioPositionTicks: long.MaxValue - 1, lastVideoTicks: long.MaxValue - 5, maxAudioTailTicks: 100));
+        Assert.True(Mp4TimelinePolicy.ShouldEndAudio(completed: true, audioPositionTicks: long.MaxValue, lastVideoTicks: long.MaxValue - 5, maxAudioTailTicks: 100));
+
+        // 归一化时钟辅助函数
+        Assert.Equal(TimeSpan.FromMilliseconds(150), Mp4TimelinePolicy.NormalizeTimestamp(TimeSpan.FromMilliseconds(200), TimeSpan.FromMilliseconds(50)));
+        Assert.Equal(TimeSpan.Zero, Mp4TimelinePolicy.NormalizeTimestamp(TimeSpan.FromMilliseconds(40), TimeSpan.FromMilliseconds(50)));
+    }
+
+    [Theory]
+    [InlineData(unchecked((int)0x80004005), true)]  // E_FAIL (GitHub Issue #19)
+    [InlineData(unchecked((int)0x80004001), true)]  // E_NOTIMPL
+    [InlineData(unchecked((int)0x80070057), true)]  // E_INVALIDARG
+    [InlineData(unchecked((int)0xC00D36B4), true)]  // MF_E_INVALIDMEDIATYPE
+    [InlineData(unchecked((int)0xC00D36D5), true)]  // MF_E_HW_MFT_FAILED_START_STREAMING
+    [InlineData(unchecked((int)0xC00D5212), true)]  // MF_E_TOPO_CODEC_NOT_FOUND
+    [InlineData(unchecked((int)0x887A0005), true)]  // DXGI_ERROR_DEVICE_REMOVED
+    [InlineData(unchecked((int)0x887A0006), true)]  // DXGI_ERROR_DEVICE_HUNG
+    [InlineData(0, false)]                          // S_OK
+    [InlineData(unchecked((int)0x80070070), false)] // ERROR_DISK_FULL
+    [InlineData(unchecked((int)0x80070005), false)] // E_ACCESSDENIED
+    [InlineData(unchecked((int)0x80070020), false)] // ERROR_SHARING_VIOLATION
+    [InlineData(unchecked((int)0x80004004), false)] // E_ABORT
+    [InlineData(unchecked((int)0x800704C7), false)] // ERROR_CANCELLED
+    public void Mp4HardwareFallbackMatchesRecoverableEncoderHResults(int hresult, bool expected)
+    {
+        Assert.Equal(expected, Mp4TimelinePolicy.IsRecoverableHardwareEncoderError(hresult));
     }
 }
 

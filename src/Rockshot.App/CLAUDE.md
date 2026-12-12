@@ -36,8 +36,8 @@ QuickAccess/QuickAccessManager.cs: 截图后右下角卡片栈，位置与自动
 QuickAccess/QuickAccessCard.cs: 单张卡片：缩略图、悬停按钮（含复制、翻译、保存/定位、标注、贴图、删除）、拖出文件、悬停暂停计时
 Recording/RecordingController.cs: 录屏界面流程：框选 → 录前浮条（MP4/GIF、系统声音、麦克风实时电平）→ 可关的倒数 → 计时、暂停、重录、删除（长片段两次确认）、停止，5 秒静音提醒 → 保存并复制文件、通知；DesktopIcons 录制期间隐藏桌面图标
 Recording/MicProbe.cs: 录前麦克风电平探针，只测不录
-Recording/ScreenRecorder.cs: 录屏引擎：可暂停的录制时钟，按帧率抓帧送 MP4 或 GIF 编码器
-Recording/Mp4Writer.cs: MediaStreamSource + MediaTranscoder 编 H.264/AAC；编码器按需拉样本，音频按录制时钟节拍取
+Recording/ScreenRecorder.cs: 录屏引擎：可暂停的录制时钟，先启动 AudioMixer 再启编码器，停录前保底交付 1 帧，失败清理残缺文件并释放音频
+Recording/Mp4Writer.cs: MediaStreamSource + MediaTranscoder 编 H.264/AAC；音视频独立单消费者串行通道交付样本，不设 IsLive，声明输入帧率与像素宽高比，时间线归零非重叠，硬件 MFT 准备/启动期 0x80004005 等故障自动回退软件编码
 Recording/AudioMixer.cs: NAudio WASAPI 系统声音（loopback）与麦克风，各自重采样到 48 kHz 立体声后相加，缺数据补静音；上报麦克风电平；AudioSamples 样本解码与 RMS
 Recording/RegionFrame.cs: 录制区域外圈虚线框，鼠标穿透、排除截屏
 Translate/TranslationService.cs: 翻译与模型探测网络层：支持 TranslateWithEngineAsync 多服务并发与 64 条 LRU 缓存；Google gtx 直连失败按 280 字句界无损走中转、Index-Translate 35B、OpenAI 兼容 Chat 与 Anthropic 原生 /v1/messages（含 OpenCode 会话头、Magpie 本机免 Key、凭据管理器与环境变量 Key 回退）；oauth: 账号凭据改走 Codex / ChatGPT Responses SSE 与账号模型目录；DiscoverModelsAsync 与 1.2s 本机存活探测
