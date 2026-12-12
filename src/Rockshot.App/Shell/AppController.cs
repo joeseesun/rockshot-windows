@@ -1,11 +1,12 @@
 /**
- * [INPUT]: 依赖 Shell/AppServices、Shell/TrayIcon、Capture/*、QuickAccess/*、Pin/PinWindow、Annotate/AnnotateWindow、Clipboard/ClipboardPanel、Clipboard/PasteQueueService、Ocr/OcrService、Settings/SettingsWindow、Updates/UpdateService
- * [OUTPUT]: AppController（Start、Run 快捷键与托盘命令、Open 执行 rockshot:// 链接、识别文字（表格/代码/文字分流）、翻译、IQuickAccessActions 实现、HandleExternalArgs）
+ * [INPUT]: 依赖 Shell/AppServices、Shell/TrayIcon、Capture/*、QuickAccess/*、Pin/PinWindow、Annotate/AnnotateWindow、Clipboard/ClipboardPanel、Clipboard/PasteQueueService、Ocr/OcrService 与 OcrResultCard、Settings/SettingsWindow、Updates/UpdateService
+ * [OUTPUT]: AppController（Start、Run 快捷键与托盘命令、Open 执行 rockshot:// 链接、识别文字（配置/Alt 裁决快复制或可编辑结果窗并原地接力翻译）、翻译、IQuickAccessActions 实现、HandleExternalArgs）
  * [POS]: 应用的总调度。快捷键、托盘、第二实例传来的参数都汇到这里，再分派给截图、面板、标注、设置。
  *        这里只编排，不画界面、不读写数据库。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 using System.Windows;
+using System.Windows.Input;
 using Rockshot.App.Annotate;
 using Rockshot.App.Capture;
 using Rockshot.App.Clipboard;
@@ -324,13 +325,30 @@ internal sealed class AppController : IQuickAccessActions
     }
 
     /// <summary>
-    /// 识别文字截图：二维码优先；否则 OCR 后交给 Core 判定结构。
-    /// 表格写 TSV + CF_HTML，点通知改复制 Markdown；代码写去行号、还原缩进后的文本；其余写纯文字。
+    /// 识别文字截图：按配置 [capture.ocr] 与松手瞬间 Alt 状态裁决交付模式（静默快复制 vs 可编辑结果窗）。
+    /// 二维码优先；否则 OCR 后交给 Core 判定结构（表格/代码/纯文本）。
     /// </summary>
-    private async Task CaptureTextAsync()
+    private async Task CaptureTextAsync(bool forceWindow = false)
     {
         var shot = await Capture.SelectTextAsync();
         if (shot is null) return;
+
+        var altHeld = shot.AltHeld || Keyboard.Modifiers.HasFlag(ModifierKeys.Alt);
+        var plan = forceWindow
+            ? new OcrDeliveryPlan(OpenWindow: true, AutoCopy: false)
+            : OcrResultSession.ResolveDelivery(services.Config.Ocr.AfterAction, services.Config.Ocr.WindowAutoCopy, altHeld);
+
+        if (plan.OpenWindow)
+        {
+            await OpenOcrWindowForShotAsync(shot, plan.AutoCopy);
+            return;
+        }
+
+        await RunFastCopyOcrAsync(shot);
+    }
+
+    private async Task RunFastCopyOcrAsync(CaptureResult shot)
+    {
         var codes = OcrService.DecodeQr(shot.Image);
         if (codes.Count > 0)
         {
@@ -362,6 +380,72 @@ internal sealed class AppController : IQuickAccessActions
                 services.Library.CopyText(text);
                 tray?.Notify(string.Format(L10n.T("notify.textCopied"), text.Length), text, OpenIfLink(text));
                 break;
+        }
+    }
+
+    private async Task OpenOcrWindowForShotAsync(CaptureResult shot, bool autoCopy)
+    {
+        var card = OcrResultCard.OpenRecognizing(
+            shot.ScreenRect,
+            copyText: s => services.Library.CopyText(s),
+            copyTable: (tsv, html) => ClipboardWriter.WriteTable(tsv, html, ingest: true),
+            onTranslate: (text, anchorRegion, isPinned, appName) =>
+                OpenTranslationCard(text, anchorRegion, appName, initialPinned: isPinned, placeInPlace: true),
+            resnipAsync: onSelected => ResnipForOcrCardAsync(autoCopy, onSelected),
+            openSettings: () => SettingsWindow.ShowSingle(services, "ocr"),
+            sourceAppName: shot.Context.AppName);
+
+        var recognized = await RecognizeShotForCardAsync(shot, autoCopy);
+        if (!string.IsNullOrWhiteSpace(recognized.ErrorMessage))
+        {
+            card.FailRecognition(recognized.ErrorMessage);
+            return;
+        }
+        card.CompleteRecognition(recognized.Text, recognized.Structured, recognized.AutoCopied, recognized.IsQrCode, recognized.SourceAppName);
+    }
+
+    private async Task<OcrResnipResult?> ResnipForOcrCardAsync(bool autoCopy, Action<Int32Rect> onSelected)
+    {
+        var shot = await Capture.SelectTextAsync();
+        if (shot is null) return null;
+        onSelected(shot.ScreenRect);
+        return await RecognizeShotForCardAsync(shot, autoCopy);
+    }
+
+    private async Task<OcrResnipResult> RecognizeShotForCardAsync(CaptureResult shot, bool autoCopy)
+    {
+        try
+        {
+            var codes = OcrService.DecodeQr(shot.Image);
+            if (codes.Count > 0)
+            {
+                var qr = string.Join("\n", codes);
+                if (autoCopy) services.Library.CopyText(qr);
+                return new OcrResnipResult(qr, null, shot.ScreenRect, shot.Context.AppName, IsQrCode: true, AutoCopied: autoCopy);
+            }
+
+            var result = OcrStructuredAnalyzer.Analyze(await OcrService.RecognizeLinesAsync(shot.Image));
+            var text = result.PreferredText;
+            if (text.Length == 0)
+            {
+                var msg = OcrService.IsAvailable ? L10n.T("ocr.noTextInline") : L10n.T("notify.ocrUnavailable");
+                return new OcrResnipResult("", null, shot.ScreenRect, shot.Context.AppName, ErrorMessage: msg);
+            }
+
+            if (autoCopy)
+            {
+                if (result.Kind == OcrStructuredKind.Table && result.Table is { } table)
+                    ClipboardWriter.WriteTable(table.Tsv, table.Html, ingest: true);
+                else
+                    services.Library.CopyText(text);
+            }
+
+            return new OcrResnipResult(text, result, shot.ScreenRect, shot.Context.AppName, IsQrCode: false, AutoCopied: autoCopy);
+        }
+        catch (Exception e)
+        {
+            Log.Warn($"OCR window recognition failed: {e.Message}");
+            return new OcrResnipResult("", null, shot.ScreenRect, shot.Context.AppName, ErrorMessage: e.Message);
         }
     }
 
@@ -427,7 +511,7 @@ internal sealed class AppController : IQuickAccessActions
             openSettings: () => SettingsWindow.ShowSingle(services, "translate"),
             sourceAppName: sourceAppName);
 
-    private void OpenTranslationCard(string text, Int32Rect region, string? sourceAppName = null) =>
+    private void OpenTranslationCard(string text, Int32Rect region, string? sourceAppName = null, bool initialPinned = false, bool placeInPlace = false) =>
         TranslationCard.Open(
             text,
             region,
@@ -436,7 +520,9 @@ internal sealed class AppController : IQuickAccessActions
             saveConfig: services.SaveConfig,
             resnipAsync: CaptureForTranslationAsync,
             openSettings: () => SettingsWindow.ShowSingle(services, "translate"),
-            sourceAppName: sourceAppName);
+            sourceAppName: sourceAppName,
+            initialPinned: initialPinned,
+            placeInPlace: placeInPlace);
 
     private async Task TranslateImageAsync(System.Windows.Media.Imaging.BitmapSource image, Int32Rect anchor, string? sourceAppName = null, string? fallbackText = null)
     {

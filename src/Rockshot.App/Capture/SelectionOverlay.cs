@@ -21,13 +21,14 @@ namespace Rockshot.App.Capture;
 
 internal enum SelectionMode { Area, Text, PickColor }
 
-/// <summary>Rect 为虚拟屏物理像素；Window 非空表示单击吸附了窗口；Color 只在取色模式有值；PinImmediately 为按 T 立即贴图；FinalScreen 为重冻后的最新画面。</summary>
+/// <summary>Rect 为虚拟屏物理像素；Window 非空表示单击吸附了窗口；Color 只在取色模式有值；PinImmediately 为按 T 立即贴图；FinalScreen 为重冻后的最新画面；AltHeld 为松手瞬间的 Alt 修饰键状态。</summary>
 internal sealed record SelectionResult(
     Int32Rect Rect,
     WindowCandidate? Window,
     Color? Color,
     bool PinImmediately = false,
-    ScreenImage? FinalScreen = null);
+    ScreenImage? FinalScreen = null,
+    bool AltHeld = false);
 
 internal sealed class SelectionSession
 {
@@ -553,7 +554,8 @@ internal sealed class SelectionOverlayWindow : Window
                      outcome.WindowIndex is { } idx && idx >= 0 && idx < windows.Count
             ? windows[idx]
             : null;
-        session.Finish(new SelectionResult(ToInt32Rect(outcome.Rect), window, null, pinImmediately, session.CurrentScreen));
+        var altHeld = Keyboard.Modifiers.HasFlag(ModifierKeys.Alt);
+        session.Finish(new SelectionResult(ToInt32Rect(outcome.Rect), window, null, pinImmediately, session.CurrentScreen, altHeld));
     }
 
     internal void ApplyInteractionMode(AreaSelectionInteractionMode next)

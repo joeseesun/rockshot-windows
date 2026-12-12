@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 Capture/CaptureNaming 的默认模板
- * [OUTPUT]: RockshotConfig 及其分段（General、Capture、AfterCapture、QuickAccess、History、Clipboard、Shortcuts）、ImageFormat、QuickAccessPosition、ClipboardCaptureMode、ClipboardAppFilterMode、ShortcutAction
+ * [OUTPUT]: RockshotConfig 及其分段（General、Capture、AfterCapture、Ocr、Translate、QuickAccess、History、Clipboard、Shortcuts）、ImageFormat、OcrAfterAction、QuickAccessPosition、ClipboardCaptureMode、ClipboardAppFilterMode、ShortcutAction
  * [POS]: 全部用户设置的内存模型，带默认值。ConfigStore 负责与 config.toml 互转；
  *        App 层只读写这个对象，再调用 ConfigStore.Save。键名与默认值见 CROSS_PLATFORM.md 第 5 节。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -19,6 +19,8 @@ public enum QuickAccessPosition { TopLeading, TopTrailing, BottomLeading, Bottom
 public enum ClipboardCaptureMode { All, Light, CollectOnly }
 
 public enum ClipboardAppFilterMode { Exclude, Include }
+
+public enum OcrAfterAction { Copy, Window }
 
 /// <summary>可绑定全局快捷键的动作。存储名见 ShortcutActions.Key。</summary>
 public enum ShortcutAction { Area, Fullscreen, RepeatArea, ActiveWindow, Ocr, Clipboard, Annotate, ComposeBento, DelayedCapture, PickColor, ScrollingCapture, Record, Translate }
@@ -67,6 +69,7 @@ public sealed class RockshotConfig
     public CaptureSection Capture { get; set; } = new();
     public AfterCaptureSection AfterCapture { get; set; } = new();
     public RecordingSection Recording { get; set; } = new();
+    public OcrSection Ocr { get; set; } = new();
     public TranslateSection Translate { get; set; } = new();
     public AnnotateSection Annotate { get; set; } = new();
     public QuickAccessSection QuickAccess { get; set; } = new();
@@ -108,6 +111,12 @@ public sealed class RockshotConfig
         public int CountdownSeconds { get; set; } = 3;
         /// <summary>Windows 独有键 hide_desktop_icons：录制时隐藏桌面图标，结束后恢复。</summary>
         public bool HideDesktopIcons { get; set; }
+    }
+
+    public sealed class OcrSection
+    {
+        public OcrAfterAction AfterAction { get; set; } = OcrAfterAction.Copy;
+        public bool WindowAutoCopy { get; set; }
     }
 
     public sealed class TranslateSection

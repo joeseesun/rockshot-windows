@@ -59,7 +59,7 @@ public partial class LocalizationCoverageTests
     [GeneratedRegex("""\("([a-z]+\.[A-Za-z0-9_.]+)",\s*"[^"]*",\s*"[^"]*"\)""")]
     private static partial Regex TableRow();
 
-    [GeneratedRegex("""(?:L10n\.T\(|Add\(|Item\(|GlyphButton\([^,]+,\s*)"((?:tray|overlay|countdown|qa|pin|annotate|panel|settings|shortcut|notify|update|welcome|translate)\.[A-Za-z0-9_.]+)"|"((?:overlay|annotate\.tool)\.[A-Za-z0-9_.]+)"|l:Loc ([A-Za-z0-9_.]+)""")]
+    [GeneratedRegex("""(?:L10n\.T\(|Add\(|Item\(|GlyphButton\([^,]+,\s*)"((?:tray|overlay|countdown|qa|pin|annotate|panel|settings|shortcut|notify|update|welcome|translate|ocr)\.[A-Za-z0-9_.]+)"|"((?:overlay|annotate\.tool)\.[A-Za-z0-9_.]+)"|l:Loc ([A-Za-z0-9_.]+)""")]
     private static partial Regex UsedKey();
 
     private static HashSet<string> DefinedKeys() =>

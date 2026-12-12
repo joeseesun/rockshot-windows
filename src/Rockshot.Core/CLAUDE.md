@@ -34,7 +34,7 @@ Media/RecordingGuards.cs: 录屏防翻车：麦克风 dBFS 与电平表、开录
 Media/RecordingMath.cs: 录屏码率公式（与 mac 同）、偶数尺寸、GIF 尺寸与帧率上限、计时格式
 Input/DeepLink.cs: rockshot:// 与命令行动词的唯一路由表，路由与别名照抄 mac 版；不支持的功能解析为 null
 Input/HotkeyGesture.cs: 快捷键文本 "Ctrl+Alt+Shift+4" 的解析与输出
-Config/RockshotConfig.cs: config.toml 的强类型模型与默认快捷键；[capture.translate] 含 selected_engine、enabled_engines、primary_language、secondary_language、target_language；[recording] 段与 mac 同名键；Windows 独有键 [annotate] watermark_text、[recording] countdown_seconds 与 hide_desktop_icons、[clipboard] paste_queue_order
+Config/RockshotConfig.cs: config.toml 的强类型模型与默认快捷键；[capture.ocr] 含 after_action（copy|window）与 window_auto_copy；[capture.translate] 含 selected_engine、enabled_engines、primary_language、secondary_language、target_language；[recording] 段与 mac 同名键；Windows 独有键 [annotate] watermark_text、[recording] countdown_seconds 与 hide_desktop_icons、[clipboard] paste_queue_order
 Config/ConfigStore.cs: 读写 TOML；保留未知键；任一值非法则整份回退默认并报告问题
 Text/TextFold.cs: 搜索用的大小写与变音折叠（含纯 ASCII/CJK 单遍快路径）及 PngHeader 零解码读取 PNG 宽高
 Text/OcrText.cs: OCR 结果拼行，删去中日韩字间空格
@@ -43,6 +43,7 @@ Ocr/OcrRows.cs: 表格与代码共用的几何底座：按单词间距切单元�
 Ocr/OcrTable.cs: 表格还原（列间空白竖带、合并格、去空列、段落与编号列表排除、数字列修复、表头判定）与 TSV、CSV、Markdown、HTML 输出
 Ocr/OcrCode.cs: 代码还原（删行号单词、按左边缘量化缩进、按行距补空行、JSON 重排）与终端、JSON、YAML、源码分类
 Ocr/OcrStructuredAnalyzer.cs: 唯一裁决点：表格、代码还是文字；代码优先，YAML 与无块结构的多列源码让给表格
+Ocr/OcrResultSession.cs: OCR 可编辑结果窗纯领域状态机：交付策略裁决（含 Alt 临时反转）、阶段状态、未保存修改防误丢失焦守卫、选区优先文本、合并断行、还原原文与链接识别
 Translate/TranslationProviderCatalog.cs: SubCast / Capwise 常用推荐置顶、账号登录（Codex / ChatGPT）、中转平台、本机免 Key（Magpie / Ollama / LM Studio / MLX / vLLM）、更多厂商与自定义接口预设表，含渐进式披露展开规则、协议区分（OpenAI / Anthropic Messages）、OpenCode / Magpie 请求头与 14 项环境变量 Key 回退；预设携带 TranslationOAuthFlow；本机在线择优 Magpie → Ollama → LM Studio → MLX → vLLM；oauth: 凭据永不当普通 Key 发送
 Translate/TranslationOAuthProtocol.cs: 浏览器授权与账号登录纯协议（对齐 SubCast oauth.rs）：RFC 7636 PKCE、TokenDance / OpenRouter / Codex / ChatGPT 授权 URL 与回调解析、JWT 声明提取与 iss/aud/nonce/scope 校验、oauth:<base64> 凭据编解码、刷新请求、Responses 请求与 SSE 解析、账号模型目录过滤
 Translate/TranslationText.cs: Bob 式翻译纯规则：目标语言表、第一/第二语言对解析、双向自动选目标（30% 汉字混合中英阈值 + 15% 假名/谚文守卫）、同语种目标引导判定、PDF 合并换行 MergeLineBreaks、多服务列表解析、Google 语言码与 TTS 分片地址、gtx / OpenAI Chat / Anthropic Messages 请求与解析、模型发现 URL 与 JSON 解析、句界无损分块

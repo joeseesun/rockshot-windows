@@ -100,14 +100,17 @@ internal sealed class TranslationCard : Window
         Action? saveConfig = null,
         Func<Task<TranslationResnipResult?>>? resnipAsync = null,
         Action? openSettings = null,
-        string? sourceAppName = null)
+        string? sourceAppName = null,
+        bool initialPinned = false,
+        bool placeInPlace = false)
     {
-        if (activeUnpinned is { isClosing: false, isPinned: false } prev)
+        if (!initialPinned && activeUnpinned is { isClosing: false, isPinned: false } prev)
             prev.SafeClose();
 
-        var card = new TranslationCard(initialText, options, copy, saveConfig, resnipAsync, openSettings, sourceAppName, autoStart: true);
-        activeUnpinned = card;
-        card.ShowNear(region);
+        var card = new TranslationCard(initialText, options, copy, saveConfig, resnipAsync, openSettings, sourceAppName, autoStart: true, initialPinned: initialPinned);
+        if (!initialPinned) activeUnpinned = card;
+        if (placeInPlace) card.ShowAt(region);
+        else card.ShowNear(region);
         return card;
     }
 
@@ -119,7 +122,8 @@ internal sealed class TranslationCard : Window
         Func<Task<TranslationResnipResult?>>? resnipAsync = null,
         Action? openSettings = null,
         string? sourceAppName = null,
-        bool autoStart = true)
+        bool autoStart = true,
+        bool initialPinned = false)
     {
         this.options = options;
         this.copy = copy;
@@ -127,6 +131,7 @@ internal sealed class TranslationCard : Window
         this.resnipAsync = resnipAsync;
         this.openSettings = openSettings;
         this.sourceAppName = sourceAppName;
+        isPinned = initialPinned;
         selectedTarget = options.TargetLanguage;
         lastTranslatedText = initialText.Trim();
         speechPlayer.StateChanged += () => Dispatcher.BeginInvoke(RefreshSpeechStates);
@@ -477,6 +482,20 @@ internal sealed class TranslationCard : Window
         var x = physicalRegion.X + physicalRegion.Width + 8 + w <= area.X + area.Width ? physicalRegion.X + physicalRegion.Width + 8
             : physicalRegion.X - 8 - w >= area.X ? physicalRegion.X - 8 - w : Math.Clamp(physicalRegion.X + 8, area.X, Math.Max(area.X, area.X + area.Width - w));
         var y = Math.Clamp(physicalRegion.Y, area.Y, Math.Max(area.Y, area.Y + area.Height - h));
+        Native.SetWindowPos(new WindowInteropHelper(this).Handle, IntPtr.Zero, x, y, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOZORDER);
+        Activate();
+    }
+
+    public void ShowAt(Int32Rect physicalAnchor)
+    {
+        Show();
+        UpdateLayout();
+        var scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+        int w = (int)(ActualWidth * scale), h = (int)(ActualHeight * scale);
+        var area = Monitors.All().FirstOrDefault(m => Monitors.Contains(m.Bounds, physicalAnchor.X + physicalAnchor.Width / 2, physicalAnchor.Y + physicalAnchor.Height / 2))?.WorkArea
+                   ?? Monitors.AtCursor().WorkArea;
+        var x = Math.Clamp(physicalAnchor.X, area.X, Math.Max(area.X, area.X + area.Width - w));
+        var y = Math.Clamp(physicalAnchor.Y, area.Y, Math.Max(area.Y, area.Y + area.Height - h));
         Native.SetWindowPos(new WindowInteropHelper(this).Handle, IntPtr.Zero, x, y, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOZORDER);
         Activate();
     }

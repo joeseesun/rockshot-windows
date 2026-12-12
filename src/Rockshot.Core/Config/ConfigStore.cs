@@ -121,6 +121,9 @@ public sealed class ConfigStore
         r.Int("recording", "countdown_seconds", v => c.Recording.CountdownSeconds = v, 0, 10);
         r.Bool("recording", "hide_desktop_icons", v => c.Recording.HideDesktopIcons = v);
 
+        r.String("capture.ocr", "after_action", v => c.Ocr.AfterAction = v == "window" ? OcrAfterAction.Window : OcrAfterAction.Copy, "copy", "window");
+        r.Bool("capture.ocr", "window_auto_copy", v => c.Ocr.WindowAutoCopy = v);
+
         var hasEnabledEngines = false;
         r.String("capture.translate", "target_language", v => c.Translate.TargetLanguage = v);
         r.String("capture.translate", "primary_language", v => c.Translate.PrimaryLanguage = v);
@@ -224,6 +227,9 @@ public sealed class ConfigStore
         Set(doc, "recording", "show_cursor", c.Recording.ShowCursor);
         Set(doc, "recording", "countdown_seconds", (long)c.Recording.CountdownSeconds);
         Set(doc, "recording", "hide_desktop_icons", c.Recording.HideDesktopIcons);
+
+        Set(doc, "capture.ocr", "after_action", c.Ocr.AfterAction == OcrAfterAction.Window ? "window" : "copy");
+        Set(doc, "capture.ocr", "window_auto_copy", c.Ocr.WindowAutoCopy);
 
         var enabledEngines = c.Translate.EnabledEngines.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (enabledEngines.Count == 0)

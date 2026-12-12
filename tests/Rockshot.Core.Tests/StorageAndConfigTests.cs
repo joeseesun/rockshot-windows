@@ -137,6 +137,8 @@ public class ConfigTests
         Assert.Equal("system", c.Translate.PrimaryLanguage);
         Assert.Equal("en", c.Translate.SecondaryLanguage);
         Assert.Equal("", c.Translate.TargetLanguage);
+        Assert.Equal(OcrAfterAction.Copy, c.Ocr.AfterAction);
+        Assert.False(c.Ocr.WindowAutoCopy);
         Assert.True(c.AfterCapture.CopyFile);
     }
 
@@ -318,5 +320,47 @@ public class ConfigTests
 
         var colorTips = CaptureShortcutTips.TakeNext(CaptureTipMode.PickColor, ref cursor);
         Assert.Equal(2, colorTips.Count);
+    }
+
+    [Fact]
+    public void OcrSectionRoundTripsPreservesUnknownKeysAndRejectsInvalidAfterAction()
+    {
+        using var dir = new TempDir();
+        var cfgPath = System.IO.Path.Combine(dir.Path, "config.toml");
+        File.WriteAllText(cfgPath, """
+            schema_version = 1
+            [capture.ocr]
+            after_action = "window"
+            window_auto_copy = true
+            mac_recognition_level = "accurate"
+            """);
+
+        var store = new ConfigStore(cfgPath);
+        var loaded = store.Load(out var issues);
+        Assert.Empty(issues);
+        Assert.Equal(OcrAfterAction.Window, loaded.Ocr.AfterAction);
+        Assert.True(loaded.Ocr.WindowAutoCopy);
+
+        loaded.Ocr.AfterAction = OcrAfterAction.Copy;
+        loaded.Ocr.WindowAutoCopy = false;
+        store.Save(loaded);
+
+        var written = File.ReadAllText(cfgPath);
+        Assert.Contains("after_action = \"copy\"", written);
+        Assert.Contains("window_auto_copy = false", written);
+        Assert.Contains("mac_recognition_level = \"accurate\"", written);
+
+        var reloaded = new ConfigStore(cfgPath).Load(out var reloadIssues);
+        Assert.Empty(reloadIssues);
+        Assert.Equal(OcrAfterAction.Copy, reloaded.Ocr.AfterAction);
+        Assert.False(reloaded.Ocr.WindowAutoCopy);
+
+        var (invalidCfg, _, invalidIssues) = ConfigStore.Parse("""
+            [capture.ocr]
+            after_action = "popup"
+            """);
+        Assert.Null(invalidCfg);
+        Assert.Single(invalidIssues);
+        Assert.Equal("capture.ocr.after_action", invalidIssues[0].Key);
     }
 }

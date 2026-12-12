@@ -14,8 +14,8 @@ using Rockshot.Core.Capture;
 
 namespace Rockshot.App.Capture;
 
-/// <summary>一次截图的结果。ScreenRect 是虚拟屏物理像素，钉图用它放回原位；PinImmediately 为选区按 T 立即贴图。</summary>
-internal sealed record CaptureResult(BitmapSource Image, Int32Rect ScreenRect, NamingContext Context, bool PinImmediately = false);
+/// <summary>一次截图的结果。ScreenRect 是虚拟屏物理像素，钉图用它放回原位；PinImmediately 为选区按 T 立即贴图；AltHeld 为松手瞬间 Alt 状态。</summary>
+internal sealed record CaptureResult(BitmapSource Image, Int32Rect ScreenRect, NamingContext Context, bool PinImmediately = false, bool AltHeld = false);
 
 internal sealed class CaptureService
 {
@@ -137,7 +137,7 @@ internal sealed class CaptureService
             var context = result.Window is { } w
                 ? new NamingContext(w.AppName, w.Title)
                 : new NamingContext(WindowFinder.Foreground()?.AppName);
-            return new CaptureResult(img, result.Rect, context, result.PinImmediately);
+            return new CaptureResult(img, result.Rect, context, result.PinImmediately, result.AltHeld);
         }
         finally
         {

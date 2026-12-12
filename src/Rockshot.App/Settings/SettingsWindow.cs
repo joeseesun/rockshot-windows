@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 Shell/AppServices（Config、SaveConfig、Hotkeys）、Settings/SettingsControls 与 SettingsTranslateControls、Rockshot.Core（CaptureNaming、ShortcutAction）、Infrastructure/L10n、Updates/UpdateService
- * [OUTPUT]: SettingsWindow（左侧分页导航：通用、截图、快速访问、剪贴板、快捷键、高级、关于；支持直接定位到「截图翻译」分段）
+ * [OUTPUT]: SettingsWindow（左侧分页导航：通用、截图、快速访问、剪贴板、快捷键、高级、关于；支持直接定位到「文字识别」与「截图翻译」分段）
  * [POS]: 全部设置的界面。每个控件改动即写入 AppServices.Config 并 SaveConfig，没有「应用」按钮。
  *        卡片式布局，不常用的块放在「高级」页；对应 macOS 性能规则第 4 条（不用分组 Form 与常驻动画）。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -28,6 +28,7 @@ internal sealed class SettingsWindow : Window
     private readonly ContentControl page = new();
     private readonly ListBox nav = new();
     private readonly (string Key, Func<FrameworkElement> Build)[] pages;
+    private FrameworkElement? ocrSectionAnchor;
     private FrameworkElement? translateSectionAnchor;
     private RockshotConfig C => services.Config;
 
@@ -100,7 +101,8 @@ internal sealed class SettingsWindow : Window
     public void Navigate(string key)
     {
         var scrollToTranslate = key.Equals("translate", StringComparison.OrdinalIgnoreCase);
-        var targetPage = scrollToTranslate ? "capture" : key;
+        var scrollToOcr = key.Equals("ocr", StringComparison.OrdinalIgnoreCase);
+        var targetPage = (scrollToTranslate || scrollToOcr) ? "capture" : key;
         foreach (ListBoxItem item in nav.Items)
         {
             if ((string)item.Tag == targetPage)
@@ -113,6 +115,10 @@ internal sealed class SettingsWindow : Window
         if (scrollToTranslate)
         {
             Dispatcher.BeginInvoke(() => translateSectionAnchor?.BringIntoView(), DispatcherPriority.Loaded);
+        }
+        else if (scrollToOcr)
+        {
+            Dispatcher.BeginInvoke(() => ocrSectionAnchor?.BringIntoView(), DispatcherPriority.Loaded);
         }
     }
 
@@ -207,6 +213,35 @@ internal sealed class SettingsWindow : Window
                 [("0", "0s"), ("3", "3s")], C.Recording.CountdownSeconds > 0 ? "3" : "0",
                 v => { C.Recording.CountdownSeconds = int.Parse(v); Save(); }),
             SettingsControls.Toggle(L10n.T("settings.rec.hideIcons"), L10n.T("settings.rec.hideIconsHint"), C.Recording.HideDesktopIcons, v => { C.Recording.HideDesktopIcons = v; Save(); })));
+
+        var ocrGroup = new StackPanel();
+        ocrGroup.Children.Add(SettingsControls.SectionLabel(L10n.T("settings.ocr")));
+        var autoCopyRow = SettingsControls.Toggle(
+            L10n.T("settings.ocr.windowAutoCopy"),
+            L10n.T("settings.ocr.windowAutoCopyHint"),
+            C.Ocr.WindowAutoCopy,
+            v => { C.Ocr.WindowAutoCopy = v; Save(); });
+        void UpdateOcrAutoCopyRowState()
+        {
+            var isWindow = C.Ocr.AfterAction == OcrAfterAction.Window;
+            autoCopyRow.IsEnabled = isWindow;
+            autoCopyRow.Opacity = isWindow ? 1.0 : 0.45;
+        }
+        UpdateOcrAutoCopyRowState();
+        var afterActionRow = SettingsControls.Choice(
+            L10n.T("settings.ocr.afterAction"),
+            L10n.T("settings.ocr.afterActionHint"),
+            [("Copy", L10n.T("settings.ocr.afterAction.copy")), ("Window", L10n.T("settings.ocr.afterAction.window"))],
+            C.Ocr.AfterAction.ToString(),
+            v =>
+            {
+                C.Ocr.AfterAction = Enum.Parse<OcrAfterAction>(v);
+                Save();
+                UpdateOcrAutoCopyRowState();
+            });
+        ocrGroup.Children.Add(SettingsControls.Card(afterActionRow, autoCopyRow));
+        ocrSectionAnchor = ocrGroup;
+        p.Children.Add(ocrGroup);
 
         var translateGroup = new StackPanel();
         translateGroup.Children.Add(SettingsControls.SectionLabel(L10n.T("settings.translate")));
