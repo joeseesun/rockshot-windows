@@ -78,14 +78,14 @@ internal sealed class CaptureService
     public Task<CaptureResult?> SelectTextAsync() => SelectAsync(SelectionMode.Text);
 
     /// <summary>滚动长截图：期间隐藏自家浮层，避免卡片挡住被滚动的内容。</summary>
-    public async Task<BitmapSource?> ScrollingAsync(Int32Rect region)
+    public async Task<ScrollingCaptureResult> ScrollingWithOutcomeAsync(Int32Rect region)
     {
-        if (busy) return null;
+        if (busy) return new ScrollingCaptureResult(null, ScrollingCaptureOutcome.Cancelled);
         busy = true;
         ChromeVisibilityRequested?.Invoke(false);
         try
         {
-            return await ScrollingCapture.RunAsync(region);
+            return await ScrollingCapture.RunWithOutcomeAsync(region);
         }
         finally
         {
@@ -93,6 +93,10 @@ internal sealed class CaptureService
             busy = false;
         }
     }
+
+    /// <summary>滚动长截图（向后兼容调用方，直接返回拼接图）。</summary>
+    public async Task<BitmapSource?> ScrollingAsync(Int32Rect region) =>
+        (await ScrollingWithOutcomeAsync(region)).Image;
 
     public async Task<Color?> PickColorAsync()
     {

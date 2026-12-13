@@ -1,8 +1,8 @@
 /**
- * [INPUT]: 依赖 Theme/Palette 与 Glyphs、Capture/ScreenGrabber 的 Monitors、Translate/TranslationCardChrome、
- *          Rockshot.Core.Ocr（OcrResultSession、OcrResultPhase、OcrStructured、OcrStructuredKind）、Infrastructure/L10n、Native 与 ShellOpen
- * [OUTPUT]: OcrResnipResult、OcrResultCard（可编辑 OCR 结果悬浮窗：0ms 识别中骨架态、钉住/失焦防误丢、选区感知复制、
- *           合并断行、还原原文、内置表格/代码/链接动作条、一键原地接力 Bob 式翻译卡片）
+ * [INPUT]: 依赖 Theme/Palette 与 Glyphs、Capture/ScreenGrabber 的 Monitors、Translate/TranslationCardChrome 与 ComparisonImagePane、
+ *          Rockshot.Core.Ocr（OcrResultSession、OcrResultPhase、ComparisonWindowLayout、OcrStructured、OcrStructuredKind）、Infrastructure/L10n、Native 与 ShellOpen
+ * [OUTPUT]: OcrResnipResult、OcrResultCard（可编辑 OCR 双栏对照悬浮窗：可折叠左侧原图缩放预览、0ms 识别中骨架态、钉住/失焦防误丢、选区感知复制、
+ *           合并断行、还原原文、内置表格/代码/链接动作条、带图一键原地接力 Bob 式翻译卡片）
  * [POS]: 识别文字（OCR）配置为「打开可编辑结果窗」或按住 Alt 临时反转时的结果窗；视觉与生命周期对齐 TranslationCard，
  *        所有业务状态由 Rockshot.Core.Ocr.OcrResultSession 驱动。零悬停抖动、无左竖线、无原生浮层提示。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -13,6 +13,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Rockshot.App.Capture;
 using Rockshot.App.Infrastructure;
@@ -29,7 +30,8 @@ internal sealed record OcrResnipResult(
     string? SourceAppName = null,
     bool IsQrCode = false,
     bool AutoCopied = false,
-    string? ErrorMessage = null);
+    string? ErrorMessage = null,
+    BitmapSource? Image = null);
 
 internal sealed class OcrResultCard : Window
 {
@@ -38,10 +40,16 @@ internal sealed class OcrResultCard : Window
     private readonly OcrResultSession session = new();
     private readonly Action<string> copyText;
     private readonly Action<string, string> copyTable;
-    private readonly Action<string, Int32Rect, bool, string?> onTranslate;
-    private readonly Func<Action<Int32Rect>, Task<OcrResnipResult?>>? resnipAsync;
+    private readonly Action<string, Int32Rect, bool, string?, BitmapSource?> onTranslate;
+    private readonly Func<Action<Int32Rect, BitmapSource?>, Task<OcrResnipResult?>>? resnipAsync;
     private readonly Action? openSettings;
+    private readonly Action<bool>? setShowsImagePane;
 
+    private readonly ColumnDefinition imagePaneColumn;
+    private readonly ComparisonImagePane imagePane;
+    private readonly Button imageToggleButton;
+    private readonly TextBlock imageToggleIcon;
+    private readonly TextBlock imageToggleLabel;
     private readonly Border pinPill;
     private readonly TextBlock pinIcon;
     private readonly TextBlock pinLabel;
@@ -66,8 +74,10 @@ internal sealed class OcrResultCard : Window
     private readonly TextBlock copyPrimaryLabel;
 
     private DispatcherTimer? copyFlashTimer;
+    private BitmapSource? capturedImage;
     private Int32Rect lastCaptureRegion;
     private string? sourceAppName;
+    private bool showsImagePanePreference;
     private bool isPinned;
     private bool isResnipping;
     private bool isClosing;
@@ -80,15 +90,18 @@ internal sealed class OcrResultCard : Window
         Int32Rect region,
         Action<string> copyText,
         Action<string, string> copyTable,
-        Action<string, Int32Rect, bool, string?> onTranslate,
-        Func<Action<Int32Rect>, Task<OcrResnipResult?>>? resnipAsync = null,
+        Action<string, Int32Rect, bool, string?, BitmapSource?> onTranslate,
+        Func<Action<Int32Rect, BitmapSource?>, Task<OcrResnipResult?>>? resnipAsync = null,
         Action? openSettings = null,
-        string? sourceAppName = null)
+        string? sourceAppName = null,
+        BitmapSource? sourceImage = null,
+        bool initialShowsImagePane = true,
+        Action<bool>? setShowsImagePane = null)
     {
         if (activeUnpinned is { isClosing: false, isPinned: false } prev && prev.session.ShouldDismissOnDeactivate(isPinned: false))
             prev.SafeClose();
 
-        var card = new OcrResultCard(region, copyText, copyTable, onTranslate, resnipAsync, openSettings, sourceAppName);
+        var card = new OcrResultCard(region, copyText, copyTable, onTranslate, resnipAsync, openSettings, sourceAppName, sourceImage, initialShowsImagePane, setShowsImagePane);
         activeUnpinned = card;
         card.EnterRecognizingState();
         card.ShowNear(region);
@@ -99,10 +112,13 @@ internal sealed class OcrResultCard : Window
         Int32Rect initialRegion,
         Action<string> copyText,
         Action<string, string> copyTable,
-        Action<string, Int32Rect, bool, string?> onTranslate,
-        Func<Action<Int32Rect>, Task<OcrResnipResult?>>? resnipAsync,
+        Action<string, Int32Rect, bool, string?, BitmapSource?> onTranslate,
+        Func<Action<Int32Rect, BitmapSource?>, Task<OcrResnipResult?>>? resnipAsync,
         Action? openSettings,
-        string? sourceAppName)
+        string? sourceAppName,
+        BitmapSource? sourceImage,
+        bool initialShowsImagePane,
+        Action<bool>? setShowsImagePane)
     {
         lastCaptureRegion = initialRegion;
         this.copyText = copyText;
@@ -111,6 +127,9 @@ internal sealed class OcrResultCard : Window
         this.resnipAsync = resnipAsync;
         this.openSettings = openSettings;
         this.sourceAppName = sourceAppName;
+        capturedImage = sourceImage;
+        showsImagePanePreference = initialShowsImagePane;
+        this.setShowsImagePane = setShowsImagePane;
 
         Title = "Rockshot";
         WindowStyle = WindowStyle.None;
@@ -120,7 +139,7 @@ internal sealed class OcrResultCard : Window
         ShowInTaskbar = false;
         ResizeMode = ResizeMode.NoResize;
         SizeToContent = SizeToContent.Height;
-        Width = 476;
+        Width = ComparisonWindowLayout.CompactWidth;
         FontFamily = TranslationCardChrome.CjkFontStack;
 
         pinIcon = new TextBlock { Text = Glyphs.Pin, FontFamily = TranslationCardChrome.IconFont, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 5, 0) };
@@ -134,6 +153,21 @@ internal sealed class OcrResultCard : Window
             Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { pinIcon, pinLabel } },
         };
         pinPill.MouseLeftButtonDown += (_, e) => { e.Handled = true; TogglePin(); };
+
+        imageToggleIcon = new TextBlock { Text = Glyphs.Photo, FontFamily = TranslationCardChrome.IconFont, FontSize = 11.5, Foreground = Palette.Brush("Rs.TextMuted"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 5, 0) };
+        imageToggleLabel = new TextBlock { FontSize = 12, Foreground = Palette.Brush("Rs.Text"), VerticalAlignment = VerticalAlignment.Center };
+        imageToggleButton = TranslationCardChrome.MakeCustomButton(
+            new StackPanel { Orientation = Orientation.Horizontal, Children = { imageToggleIcon, imageToggleLabel } },
+            new Thickness(8, 4, 9, 4),
+            ToggleImagePane);
+        imageToggleButton.Margin = new Thickness(6, 0, 0, 0);
+
+        var topLeft = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { pinPill, imageToggleButton },
+        };
 
         var topRight = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         if (resnipAsync is not null)
@@ -154,10 +188,10 @@ internal sealed class OcrResultCard : Window
         }
         topRight.Children.Add(TranslationCardChrome.MakeIconButton(Glyphs.Close, SafeClose));
 
-        var topBar = new DockPanel { Background = Brushes.Transparent, Margin = new Thickness(0, 0, 0, 8) };
-        DockPanel.SetDock(pinPill, Dock.Left);
+        var topBar = new DockPanel { Background = Brushes.Transparent, Margin = new Thickness(14, 12, 14, 8) };
+        DockPanel.SetDock(topLeft, Dock.Left);
         DockPanel.SetDock(topRight, Dock.Right);
-        topBar.Children.Add(pinPill);
+        topBar.Children.Add(topLeft);
         topBar.Children.Add(topRight);
         var dragZone = new Border { Background = Brushes.Transparent, Cursor = Cursors.SizeAll };
         dragZone.MouseLeftButtonDown += (_, e) =>
@@ -384,10 +418,57 @@ internal sealed class OcrResultCard : Window
             Children = { translateButton, copyPrimaryButton },
         };
 
-        var footer = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
+        var footer = new DockPanel();
         DockPanel.SetDock(bottomButtons, Dock.Right);
         footer.Children.Add(bottomButtons);
         footer.Children.Add(footerHint);
+
+        var footerBar = new Border
+        {
+            BorderBrush = Palette.Brush("Rs.Stroke"),
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Padding = new Thickness(14, 8, 14, 8),
+            MinHeight = 46,
+            Child = footer,
+        };
+
+        var bodyGrid = new Grid { Margin = new Thickness(14, 0, 14, 10) };
+        bodyGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        bodyGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        bodyGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Grid.SetRow(recognizingPanel, 0);
+        Grid.SetRow(errorPanel, 0);
+        Grid.SetRow(editorCard, 0);
+        Grid.SetRow(utilityBar, 1);
+        Grid.SetRow(entityBar, 2);
+        bodyGrid.Children.Add(recognizingPanel);
+        bodyGrid.Children.Add(errorPanel);
+        bodyGrid.Children.Add(editorCard);
+        bodyGrid.Children.Add(utilityBar);
+        bodyGrid.Children.Add(entityBar);
+
+        var rightPane = new Grid();
+        rightPane.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        rightPane.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        rightPane.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Grid.SetRow(topBar, 0);
+        Grid.SetRow(bodyGrid, 1);
+        Grid.SetRow(footerBar, 2);
+        rightPane.Children.Add(topBar);
+        rightPane.Children.Add(bodyGrid);
+        rightPane.Children.Add(footerBar);
+
+        imagePane = new ComparisonImagePane();
+        imagePane.SetImage(capturedImage);
+
+        imagePaneColumn = new ColumnDefinition { Width = new GridLength(0) };
+        var shellGrid = new Grid();
+        shellGrid.ColumnDefinitions.Add(imagePaneColumn);
+        shellGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(imagePane, 0);
+        Grid.SetColumn(rightPane, 1);
+        shellGrid.Children.Add(imagePane);
+        shellGrid.Children.Add(rightPane);
 
         Content = new Border
         {
@@ -396,15 +477,12 @@ internal sealed class OcrResultCard : Window
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(12),
             Margin = new Thickness(12),
-            Child = new StackPanel
-            {
-                Margin = new Thickness(14, 12, 14, 12),
-                Children = { topBar, recognizingPanel, errorPanel, editorCard, utilityBar, entityBar, footer },
-            },
+            Child = shellGrid,
             Effect = new DropShadowEffect { BlurRadius = 20, ShadowDepth = 3, Opacity = 0.25, Direction = 270 },
         };
 
         UpdatePinVisual();
+        ApplyComparisonPaneLayout(clamp: false);
 
         PreviewKeyDown += OnPreviewKeyDown;
         Deactivated += OnWindowDeactivated;
@@ -746,6 +824,45 @@ internal sealed class OcrResultCard : Window
         isFlashingCopied = false;
     }
 
+    private void ToggleImagePane()
+    {
+        if (capturedImage is null) return;
+        showsImagePanePreference = !showsImagePanePreference;
+        setShowsImagePane?.Invoke(showsImagePanePreference);
+        ApplyComparisonPaneLayout(clamp: true);
+    }
+
+    private void ApplyComparisonPaneLayout(bool clamp)
+    {
+        var hasImage = capturedImage is not null;
+        var expanded = ComparisonWindowLayout.EffectiveShowsImagePane(hasImage, showsImagePanePreference);
+        imageToggleButton.Visibility = hasImage ? Visibility.Visible : Visibility.Collapsed;
+        imageToggleLabel.Text = L10n.T(expanded ? "compare.hideImage" : "compare.showImage");
+        imageToggleIcon.Foreground = Palette.Brush(expanded ? "Rs.Accent" : "Rs.TextMuted");
+        imagePane.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
+        imagePaneColumn.Width = expanded ? new GridLength(ComparisonWindowLayout.ImagePaneWidth) : new GridLength(0);
+
+        if (expanded)
+        {
+            SizeToContent = SizeToContent.Manual;
+            Width = ComparisonWindowLayout.ExpandedWidth;
+            Height = ComparisonWindowLayout.ExpandedHeight;
+            editorBox.MaxHeight = double.PositiveInfinity;
+            editorBox.VerticalAlignment = VerticalAlignment.Stretch;
+        }
+        else
+        {
+            Width = ComparisonWindowLayout.CompactWidth;
+            Height = double.NaN;
+            SizeToContent = SizeToContent.Height;
+            editorBox.MaxHeight = 280;
+            editorBox.VerticalAlignment = VerticalAlignment.Top;
+        }
+
+        if (clamp)
+            Dispatcher.BeginInvoke(ClampWithinWorkArea, DispatcherPriority.Loaded);
+    }
+
     private void HandoffToTranslate()
     {
         if (session.Phase != OcrResultPhase.Ready) return;
@@ -755,8 +872,9 @@ internal sealed class OcrResultCard : Window
         var anchor = CurrentPhysicalRect();
         var pinned = isPinned;
         var appName = sourceAppName;
+        var image = capturedImage;
         SafeClose();
-        onTranslate(effective, anchor, pinned, appName);
+        onTranslate(effective, anchor, pinned, appName, image);
     }
 
     private async Task ResnipFlowAsync()
@@ -766,9 +884,15 @@ internal sealed class OcrResultCard : Window
         try
         {
             Hide();
-            var result = await resnipAsync(region =>
+            var result = await resnipAsync((region, image) =>
             {
                 if (isClosing) return;
+                if (image is not null)
+                {
+                    capturedImage = image;
+                    imagePane.SetImage(image);
+                    ApplyComparisonPaneLayout(clamp: false);
+                }
                 EnterRecognizingState();
                 if (isPinned)
                 {
@@ -787,6 +911,12 @@ internal sealed class OcrResultCard : Window
                 Show();
                 Activate();
                 return;
+            }
+            if (result.Image is not null)
+            {
+                capturedImage = result.Image;
+                imagePane.SetImage(result.Image);
+                ApplyComparisonPaneLayout(clamp: true);
             }
             if (!string.IsNullOrWhiteSpace(result.ErrorMessage))
             {

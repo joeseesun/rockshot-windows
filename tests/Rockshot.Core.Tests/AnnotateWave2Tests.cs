@@ -163,4 +163,38 @@ public class AnnotateWave2Tests
         var clampedMin = SelectionOverlayMath.TranslateClamped(10, 20, 200, 100, dx: -100, dy: -100, boundX: 0, boundY: 0, boundW: 1920, boundH: 1080);
         Assert.Equal((0, 0, 200, 100), clampedMin);
     }
+
+    [Theory]
+    [InlineData(false, false, false, AnnotateCopyKeyAction.CopyCompositeImage)]
+    [InlineData(false, false, true, AnnotateCopyKeyAction.CopySelectedAnnotation)]
+    [InlineData(true, false, false, AnnotateCopyKeyAction.None)]
+    [InlineData(false, true, false, AnnotateCopyKeyAction.None)]
+    [InlineData(true, true, true, AnnotateCopyKeyAction.None)]
+    public void AnnotateCopyShortcutGuardResolvesCompositeVsAnnotationVsPassthrough(
+        bool isEditingText,
+        bool isModalOpen,
+        bool hasSelectedObject,
+        AnnotateCopyKeyAction expected) =>
+        Assert.Equal(expected, AnnotateShortcutRules.ResolveCopyShortcut(isEditingText, isModalOpen, hasSelectedObject));
+
+    [Theory]
+    [InlineData(false, false, false, false, false, AnnotateConfirmKeyAction.CopyCompositeAndClose)]
+    [InlineData(true, false, false, false, false, AnnotateConfirmKeyAction.CopyCompositeAndClose)]
+    [InlineData(true, false, false, false, true, AnnotateConfirmKeyAction.CopyCompositeAndClose)]
+    [InlineData(false, false, false, false, true, AnnotateConfirmKeyAction.BeginTextEdit)]
+    [InlineData(false, false, true, false, false, AnnotateConfirmKeyAction.FinishCrop)]
+    [InlineData(true, false, true, false, false, AnnotateConfirmKeyAction.None)]
+    [InlineData(false, true, false, false, false, AnnotateConfirmKeyAction.None)]
+    [InlineData(true, true, false, false, false, AnnotateConfirmKeyAction.None)]
+    [InlineData(false, false, false, true, false, AnnotateConfirmKeyAction.None)]
+    [InlineData(true, false, false, true, false, AnnotateConfirmKeyAction.None)]
+    public void AnnotateConfirmShortcutGuardHandlesIdleCropTextAndModalStates(
+        bool isCtrlHeld,
+        bool isEditingText,
+        bool isCropMode,
+        bool isModalOpen,
+        bool isSelectedTextAnnotation,
+        AnnotateConfirmKeyAction expected) =>
+        Assert.Equal(expected, AnnotateShortcutRules.ResolveConfirmShortcut(
+            isCtrlHeld, isEditingText, isCropMode, isModalOpen, isSelectedTextAnnotation));
 }

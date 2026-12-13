@@ -70,6 +70,8 @@ internal sealed partial class AnnotateWindow : Window
     private readonly StackPanel backgroundOptions = new() { Orientation = Orientation.Horizontal, Visibility = Visibility.Collapsed };
     private readonly Slider paddingSlider = new() { Minimum = 16, Maximum = 160, Width = 110, VerticalAlignment = VerticalAlignment.Center, Value = 64 };
     private readonly TextBlock statusLabel = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
+    private Button? copyButton;
+    private System.Windows.Threading.DispatcherTimer? copyFlashTimer;
     private ToggleButton? editImageTextButton;
     private TextBox? editor;
     private string editorOriginalText = "";
@@ -359,7 +361,8 @@ internal sealed partial class AnnotateWindow : Window
         actions.Children.Add(GlyphButton(Glyphs.ZoomIn, "annotate.zoomIn", () => SetZoom(zoom * 1.25)));
         actions.Children.Add(Divider());
         actions.Children.Add(TextButton("annotate.pin", () => PinWindow.Open(Render())));
-        actions.Children.Add(TextButton("annotate.copy", Copy));
+        copyButton = TextButton("annotate.copy", () => Copy(showFeedback: true));
+        actions.Children.Add(copyButton);
         actions.Children.Add(TextButton("annotate.saveAs", () => SaveAs()));
         var done = TextButton("annotate.done", () =>
         {
@@ -539,7 +542,9 @@ internal sealed partial class AnnotateWindow : Window
 
     private void OnKey(object sender, KeyEventArgs e)
     {
-        if (editor is not null) return;
+        var isEditingText = editor is not null;
+        if (isEditingText) return;
+        var isModalOpen = inPlaceBusy || OwnedWindows.Count > 0;
         var ctrl = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
         var shift = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
         if (ctrl)
@@ -551,7 +556,29 @@ internal sealed partial class AnnotateWindow : Window
                 case Key.Y: canvas.Redo(); break;
                 case Key.E when shift: SelectTool(AnnotateTool.EditImageText); break;
                 case Key.D: canvas.DuplicateSelected(); break;
-                case Key.C: Copy(); break;
+                case Key.C:
+                    var copyAction = AnnotateShortcutRules.ResolveCopyShortcut(isEditingText: false, isModalOpen, canvas.Selected is not null);
+                    if (copyAction == AnnotateCopyKeyAction.CopyCompositeImage)
+                        Copy(showFeedback: true);
+                    else if (copyAction == AnnotateCopyKeyAction.CopySelectedAnnotation && canvas.CopySelected())
+                        ShowStatus(L10n.T("annotate.copiedObjectStatus"));
+                    else return;
+                    break;
+                case Key.V when !isModalOpen:
+                    if (!canvas.PasteCopied()) return;
+                    break;
+                case Key.Enter or Key.Return:
+                    if (AnnotateShortcutRules.ResolveConfirmShortcut(
+                            isCtrlHeld: true,
+                            isEditingText: false,
+                            isCropMode: canvas.Tool == AnnotateTool.Crop,
+                            isModalOpen,
+                            isSelectedTextAnnotation: canvas.Selected is TextAnnotation) == AnnotateConfirmKeyAction.CopyCompositeAndClose)
+                    {
+                        CopyCompositeAndClose();
+                        break;
+                    }
+                    return;
                 case Key.S when shift: SaveAs(); break;
                 case Key.S: Save(); break;
                 case Key.D0: FitToWindow(); break;
@@ -580,13 +607,27 @@ internal sealed partial class AnnotateWindow : Window
                 canvas.DeleteSelected();
                 e.Handled = true;
                 return;
-            case Key.Enter or Key.Return when canvas.Tool == AnnotateTool.Crop:
-                SelectTool(AnnotateTool.Select);
-                e.Handled = true;
-                return;
-            case Key.Enter or Key.Return when canvas.Selected is TextAnnotation selectedText:
-                canvas.BeginTextEdit(selectedText);
-                e.Handled = true;
+            case Key.Enter or Key.Return:
+                switch (AnnotateShortcutRules.ResolveConfirmShortcut(
+                            isCtrlHeld: false,
+                            isEditingText: false,
+                            isCropMode: canvas.Tool == AnnotateTool.Crop,
+                            isModalOpen,
+                            isSelectedTextAnnotation: canvas.Selected is TextAnnotation))
+                {
+                    case AnnotateConfirmKeyAction.FinishCrop:
+                        SelectTool(AnnotateTool.Select);
+                        e.Handled = true;
+                        return;
+                    case AnnotateConfirmKeyAction.BeginTextEdit when canvas.Selected is TextAnnotation selectedText:
+                        canvas.BeginTextEdit(selectedText);
+                        e.Handled = true;
+                        return;
+                    case AnnotateConfirmKeyAction.CopyCompositeAndClose:
+                        CopyCompositeAndClose();
+                        e.Handled = true;
+                        return;
+                }
                 return;
             case Key.Escape:
                 if (canvas.Tool == AnnotateTool.Crop) { canvas.ResetCrop(); SelectTool(AnnotateTool.Select); }
@@ -611,7 +652,29 @@ internal sealed partial class AnnotateWindow : Window
         return AnnotateRenderer.Export(canvas.Document);
     }
 
-    private void Copy() => ClipboardWriter.WriteImage(Render(), null, ingest: true);
+    private void Copy(bool showFeedback = true)
+    {
+        ClipboardWriter.WriteImage(Render(), null, ingest: true);
+        if (!showFeedback) return;
+        ShowStatus(L10n.T("annotate.copiedStatus"));
+        if (copyButton is null) return;
+        copyButton.Content = L10n.T("annotate.copied");
+        copyFlashTimer?.Stop();
+        copyFlashTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1.4) };
+        copyFlashTimer.Tick += (_, _) =>
+        {
+            copyFlashTimer?.Stop();
+            if (copyButton is not null) copyButton.Content = L10n.T("annotate.copy");
+        };
+        copyFlashTimer.Start();
+    }
+
+    private void CopyCompositeAndClose()
+    {
+        Copy(showFeedback: false);
+        dirty = false;
+        Close();
+    }
 
     public bool Save()
     {

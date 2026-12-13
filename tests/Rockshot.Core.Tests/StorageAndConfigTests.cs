@@ -79,6 +79,39 @@ public class StorageTests
     }
 
     [Fact]
+    public void CaptureTagsPersistNormalizeFilterAndCleanUpOnDelete()
+    {
+        using var dir = new TempDir();
+        var dbPath = System.IO.Path.Combine(dir.Path, "db.sqlite");
+        var cap = new CaptureRecord { FilePath = "C:\\shot.png", Width = 1920, Height = 1080 };
+
+        using (var store = new LibraryStore(dbPath))
+        {
+            store.AddCapture(cap);
+            store.SetCaptureTags(cap.Id, ["#UI Review", "Bug", "ui-review", " "]);
+            var tags = store.CaptureTags();
+            Assert.True(tags.ContainsKey(cap.Id));
+            Assert.Equal(["ui-review", "bug"], tags[cap.Id]);
+        }
+
+        // Reopen DB to verify persistence across sessions
+        using (var reopened = new LibraryStore(dbPath))
+        {
+            Assert.Equal(["ui-review", "bug"], reopened.CaptureTags()[cap.Id]);
+
+            // Clearing tags removes the row
+            reopened.SetCaptureTags(cap.Id, []);
+            Assert.False(reopened.CaptureTags().ContainsKey(cap.Id));
+
+            // Re-add and verify deletion cleans up captureTag
+            reopened.SetCaptureTags(cap.Id, ["design"]);
+            Assert.Equal(["design"], reopened.CaptureTags()[cap.Id]);
+            reopened.DeleteCaptures([cap.Id]);
+            Assert.Empty(reopened.CaptureTags());
+        }
+    }
+
+    [Fact]
     public void PayloadRoundTripAndOrphans()
     {
         using var dir = new TempDir();
@@ -132,6 +165,7 @@ public class ConfigTests
         Assert.Equal("Ctrl+Shift+4", c.Shortcuts[ShortcutAction.Area]);
         Assert.Equal("Ctrl+Shift+1", c.Shortcuts[ShortcutAction.Translate]);
         Assert.True(c.Capture.ShowShortcutTips);
+        Assert.True(c.Capture.ComparisonWindowShowsImagePane);
         Assert.Equal("free:google", c.Translate.SelectedEngine);
         Assert.Equal(["free:google"], c.Translate.EnabledEngines);
         Assert.Equal("system", c.Translate.PrimaryLanguage);
@@ -362,5 +396,26 @@ public class ConfigTests
         Assert.Null(invalidCfg);
         Assert.Single(invalidIssues);
         Assert.Equal("capture.ocr.after_action", invalidIssues[0].Key);
+    }
+
+    [Fact]
+    public void ComparisonWindowShowsImagePaneDefaultsTrueAndRoundTrips()
+    {
+        using var dir = new TempDir();
+        var cfgPath = System.IO.Path.Combine(dir.Path, "config.toml");
+        var store = new ConfigStore(cfgPath);
+        var cfg = store.Load(out var issues);
+        Assert.Empty(issues);
+        Assert.True(cfg.Capture.ComparisonWindowShowsImagePane);
+
+        cfg.Capture.ComparisonWindowShowsImagePane = false;
+        store.Save(cfg);
+
+        var written = File.ReadAllText(cfgPath);
+        Assert.Contains("comparison_window_shows_image_pane = false", written);
+
+        var reloaded = new ConfigStore(cfgPath).Load(out var reloadIssues);
+        Assert.Empty(reloadIssues);
+        Assert.False(reloaded.Capture.ComparisonWindowShowsImagePane);
     }
 }

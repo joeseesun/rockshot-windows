@@ -68,7 +68,9 @@ internal sealed class FloatingBar : Window
         column.Children.Add(notice);
         Content = new Border
         {
-            Background = new SolidColorBrush(Color.FromArgb(0xEE, 0x18, 0x18, 0x1B)),
+            Background = new SolidColorBrush(Color.FromArgb(0xF2, 0x14, 0x14, 0x18)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x38, 0xFF, 0xFF, 0xFF)),
+            BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(20),
             Child = column,
         };
@@ -91,6 +93,12 @@ internal sealed class FloatingBar : Window
         if (dot is not null) dot.Opacity = opacity;
     }
 
+    /// <summary>切换状态指示点颜色（如滚动中绿色、暂停琥珀色、录制红色）。</summary>
+    public void SetDotColor(Color color)
+    {
+        if (dot is not null) dot.Fill = new SolidColorBrush(color);
+    }
+
     /// <summary>电平表：null 隐藏，0…1 为长度。</summary>
     public void SetMeter(double? level, string? tooltip = null)
     {
@@ -110,14 +118,61 @@ internal sealed class FloatingBar : Window
         }
     }
 
+    public void AddDivider()
+    {
+        buttons.Children.Add(new Border
+        {
+            Width = 1,
+            Height = 16,
+            Margin = new Thickness(8, 0, 4, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Background = new SolidColorBrush(Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF)),
+        });
+    }
+
     public Button AddButton(string text, Action onClick, bool accent = false)
     {
+        var baseBg = accent
+            ? new SolidColorBrush(Color.FromRgb(0x25, 0x63, 0xEB))
+            : new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
+        var hoverBg = accent
+            ? new SolidColorBrush(Color.FromRgb(0x3B, 0x82, 0xF6))
+            : new SolidColorBrush(Color.FromArgb(0x42, 0xFF, 0xFF, 0xFF));
+
+        var template = new ControlTemplate(typeof(Button));
+        var bd = new FrameworkElementFactory(typeof(Border), "Bd");
+        bd.SetValue(Border.CornerRadiusProperty, new CornerRadius(12));
+        bd.SetValue(Border.PaddingProperty, new Thickness(11, 4, 11, 4));
+        bd.SetBinding(Border.BackgroundProperty, new System.Windows.Data.Binding(nameof(Control.Background))
+        {
+            RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent,
+        });
+        var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
+        presenter.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+        presenter.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+        bd.AppendChild(presenter);
+        template.VisualTree = bd;
+
+        var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+        hover.Setters.Add(new Setter(Border.BackgroundProperty, hoverBg, "Bd"));
+        template.Triggers.Add(hover);
+
+        var pressed = new Trigger { Property = System.Windows.Controls.Primitives.ButtonBase.IsPressedProperty, Value = true };
+        pressed.Setters.Add(new Setter(UIElement.OpacityProperty, 0.80, "Bd"));
+        template.Triggers.Add(pressed);
+
         var b = new Button
         {
-            Content = text, Margin = new Thickness(4, 0, 0, 0), Padding = new Thickness(12, 4, 12, 4),
-            Foreground = accent ? Brushes.White : new SolidColorBrush(Color.FromRgb(0xE4, 0xE4, 0xE7)),
-            Background = accent ? new SolidColorBrush(Color.FromRgb(0x25, 0x63, 0xEB)) : new SolidColorBrush(Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF)),
-            BorderThickness = new Thickness(0), Focusable = false, Cursor = System.Windows.Input.Cursors.Hand,
+            Content = text,
+            Margin = new Thickness(4, 0, 0, 0),
+            FontSize = 12,
+            FontWeight = accent ? FontWeights.SemiBold : FontWeights.Normal,
+            Foreground = accent ? Brushes.White : new SolidColorBrush(Color.FromRgb(0xF4, 0xF4, 0xF5)),
+            Background = baseBg,
+            BorderThickness = new Thickness(0),
+            Focusable = false,
+            Cursor = System.Windows.Input.Cursors.Hand,
+            Template = template,
         };
         b.Click += (_, _) => onClick();
         buttons.Children.Add(b);

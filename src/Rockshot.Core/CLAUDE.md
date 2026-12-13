@@ -20,13 +20,13 @@ Clips/ClipTextTransform.cs: 12 种文本转换（大小写、命名风格、JSON
 Clips/FeedBuilder.cs: 合并剪贴与截图、按分类与查询过滤、按天分组
 Clips/CfHtml.cs: HTML 片段包成 CF_HTML，偏移按 UTF-8 字节；表格粘到 Excel、WPS、飞书靠它
 Storage/AppPaths.cs: 数据目录与配置路径，支持 ROCKSHOT_DATA_DIR / ROCKSHOT_CONFIG 覆盖
-Storage/LibraryStore.cs: SQLite 资料库（clipRecord、captureHistory、captureFavorite、captureText），支持条数/天数/磁盘配额修剪与仅清理图片，写后发 Changed
+Storage/LibraryStore.cs: SQLite 资料库（clipRecord、captureHistory、captureFavorite、captureText、captureTag，v2 迁移），支持截图标签读写、条数/天数/磁盘配额修剪与仅清理图片，写后发 Changed
 Storage/PayloadStore.cs: 剪贴载荷目录 <uuid>/manifest.json + N.bin / image.png + thumb.png（PNG 表示与原图共用同一文件消除双份落盘），统计占用与清理孤儿
 Capture/AreaSelectionStateMachine.cs: 区域截图选区纯状态机（Hovering / PendingDrag / Dragging 隔离），防止松手瞬间 MouseMove(Released)、快拖、孤立 MouseUp 或捕获丢失把拖拽选区覆写成下方整窗
 Capture/SelectionOverlayMath.cs: 选区覆盖层快捷键纯规则：HEX/RGB 颜色格式化（C/X 键）与 Space 拖动平移选区边界夹紧
 Capture/CaptureShortcutTips.cs: 截屏选区左下角 1–2 条上下文快捷键提示轮换器（按 Area / Text / PickColor 模式轮换）
 Capture/CaptureNaming.cs: 文件名模板渲染与重名追加 _2
-Capture/ScrollStitcher.cs: 滚动长截图拼接：行签名找位移、原像素复核、吸顶栏与底栏只留一份、高度上限；PixelFrame 是 BGRA 帧的通用载体
+Capture/ScrollStitcher.cs: 滚动长截图拼接与控制几何：行签名找位移、原像素复核、吸顶栏与底栏只留一份、高度上限、ScrollingCaptureOutcome 与安全内点目标坐标 ScrollingCaptureMath；PixelFrame 是 BGRA 帧的通用载体
 Media/GifEncoder.cs: 流式 GIF 编码：只写变化的外接矩形、未变像素透明、静止帧并入上一帧；中位切分调色板与变长 LZW
 Media/FrameScaler.cs: 面积平均缩小 BGRA 帧（GIF 长边 960）
 Media/ImageAdjust.cs: 图片调整的像素算法：亮度、对比度、饱和度、色温、暗角与九个滤镜预设（mac 预设名的子集），恒等参数不改像素
@@ -44,15 +44,15 @@ Ocr/OcrRows.cs: 表格与代码共用的几何底座：按单词间距切单元�
 Ocr/OcrTable.cs: 表格还原（列间空白竖带、合并格、去空列、段落与编号列表排除、数字列修复、表头判定）与 TSV、CSV、Markdown、HTML 输出
 Ocr/OcrCode.cs: 代码还原（删行号单词、按左边缘量化缩进、按行距补空行、JSON 重排）与终端、JSON、YAML、源码分类
 Ocr/OcrStructuredAnalyzer.cs: 唯一裁决点：表格、代码还是文字；代码优先，YAML 与无块结构的多列源码让给表格
-Ocr/OcrResultSession.cs: OCR 可编辑结果窗纯领域状态机：交付策略裁决（含 Alt 临时反转）、阶段状态、未保存修改防误丢失焦守卫、选区优先文本、合并断行、还原原文与链接识别
+Ocr/OcrResultSession.cs: OCR 可编辑结果窗纯领域状态机与双栏对照窗口布局规则 ComparisonWindowLayout：交付策略裁决（含 Alt 临时反转）、阶段状态、未保存修改防误丢失焦守卫、选区优先文本、合并断行、还原原文与链接识别
 Translate/TranslationProviderCatalog.cs: SubCast / Capwise 常用推荐置顶、账号登录（Codex / ChatGPT）、中转平台、本机免 Key（Magpie / Ollama / LM Studio / MLX / vLLM）、更多厂商与自定义接口预设表，含渐进式披露展开规则、协议区分（OpenAI / Anthropic Messages）、OpenCode / Magpie 请求头与 14 项环境变量 Key 回退；预设携带 TranslationOAuthFlow；本机在线择优 Magpie → Ollama → LM Studio → MLX → vLLM；oauth: 凭据永不当普通 Key 发送
 Translate/TranslationOAuthProtocol.cs: 浏览器授权与账号登录纯协议（对齐 SubCast oauth.rs）：RFC 7636 PKCE、TokenDance / OpenRouter / Codex / ChatGPT 授权 URL 与回调解析、JWT 声明提取与 iss/aud/nonce/scope 校验、oauth:<base64> 凭据编解码、刷新请求、Responses 请求与 SSE 解析、账号模型目录过滤
-Translate/TranslationText.cs: Bob 式翻译纯规则：目标语言表、第一/第二语言对解析、双向自动选目标（30% 汉字混合中英阈值 + 15% 假名/谚文守卫）、同语种目标引导判定、PDF 合并换行 MergeLineBreaks、多服务列表解析、Google 语言码与 TTS 分片地址、gtx / OpenAI Chat / Anthropic Messages 请求与解析、模型发现 URL 与 JSON 解析、句界无损分块
+Translate/TranslationText.cs: Bob 式翻译纯规则：目标语言表、第一/第二语言对解析、双向自动选目标（30% 汉字混合中英阈值 + 15% 假名/谚文守卫）、同语种目标引导判定、PDF 合并换行 MergeLineBreaks、多服务列表解析、Google 语言码与 TTS 分片地址、gtx / OpenAI Chat / Anthropic Messages（含 system+user 分离）请求与解析、包装标签剥离 StripWrapperTags 与提示词泄露检测 IsPromptLeak、模型发现 URL 与 JSON 解析、句界无损分块
 Translate/TranslationResultCache.cs: 64 条线程安全 LRU 内存翻译缓存，按 (TextHash, EngineKey, SourceCode, TargetCode) 索引
 Annotate/AnnotateMath.cs: 标注第二批工具的纯规则：贴纸表（与 mac 同色同字）、水印平铺网格、放大镜倍率与外公切线、测量吸附与文案
 Annotate/TextAnnotationMath.cs: 文字标注与反差描边纯规则：多行按键裁决（Enter 换行 / Ctrl+Enter 提交 / Esc 取消）、字号夹取与等比缩放、标签内边距与圆角、精选字体表（含可选开源中文字体）、浅深色反差描边色与箭头描边宽
 Annotate/InPlaceTextPatch.cs: 原位改字纯算法（BGRA32）：OCR 单击整行与框选多行匹配（合并中日韩字间空格）、外侧 2px 三邻域中位数采样 + Coons 双线性背景补丁合成、前景色/字号/粗体估算
-Annotate/AnnotateCoreRules.cs: 标注核心几何与像素算子：直/弯箭头与锥形箭头多边形（ArrowGeometryMath）、实线/虚线/点线规则（LineDashRules）、高斯模糊与骨架屏采样（RedactionPixelOps）、90° 旋转与翻转坐标/像素变换（ImageTransformMath）
+Annotate/AnnotateCoreRules.cs: 标注核心几何、像素算子与快捷键守卫：AnnotateShortcutRules（Ctrl+C 与 Enter/Ctrl+Enter 纯守卫）、直/弯箭头与锥形箭头多边形（ArrowGeometryMath）、实线/虚线/点线规则（LineDashRules）、高斯模糊与骨架屏采样（RedactionPixelOps）、90° 旋转与翻转坐标/像素变换（ImageTransformMath）
 Composer/ComposerLayout.cs: 拼图工作室纯几何：多图条带（Smart 按 1.35 宽高比选方向）与六种前后对比/Bento 版式，照抄 mac 常量
 Composer/SmartSlicer.cs: 长图切片：逐行能量、目标页高、在空白谷里下刀，照抄 mac SmartImageSlicerService
 Composer/MockupPreset.cs: 八个 3D 倾斜预设（角度、透视、留白）与相机视角换算

@@ -94,4 +94,26 @@ public class ScrollStitcherTests
         Assert.Equal(ScrollStepKind.LimitReached, result.Kind);
         Assert.Equal(400, stitcher.Compose().Height);
     }
+
+    [Fact]
+    public void AutoScrollTargetPointTargetsSafeInteriorAndScalesNotches()
+    {
+        var (x, y) = ScrollingCaptureMath.AutoScrollTargetPoint(100, 200, 800, 600);
+        Assert.Equal(500, x);
+        Assert.Equal(530, y);
+
+        // Negative secondary monitor coordinates remain strictly inside region
+        var (nx, ny) = ScrollingCaptureMath.AutoScrollTargetPoint(-1000, -500, 400, 300);
+        Assert.InRange(nx, -1000 + 48, -1000 + 400 - 48);
+        Assert.InRange(ny, -500 + 64, -500 + 300 - 64);
+
+        // Tiny region does not invert bounds
+        var (tx, ty) = ScrollingCaptureMath.AutoScrollTargetPoint(10, 20, 20, 20);
+        Assert.InRange(tx, 10, 30);
+        Assert.InRange(ty, 20, 40);
+
+        Assert.Equal(1, ScrollingCaptureMath.WheelNotchesForHeight(100));
+        Assert.Equal(2, ScrollingCaptureMath.WheelNotchesForHeight(550));
+        Assert.Equal(4, ScrollingCaptureMath.WheelNotchesForHeight(2000));
+    }
 }

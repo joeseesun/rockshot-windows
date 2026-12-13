@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 Microsoft.Data.Sqlite；依赖 Clips/ClipRecord、Clips/ClipFeed 的 CaptureRecord
- * [OUTPUT]: LibraryStore（clipRecord / captureHistory / captureFavorite / captureText 四表的读写、去重、保留清理、Changed 事件）
+ * [OUTPUT]: LibraryStore（clipRecord / captureHistory / captureFavorite / captureText / captureTag 五表的读写、去重、保留清理、Changed 事件）
  * [POS]: 资料库唯一的数据库入口。剪贴历史与截图历史分表存储、各自保留，
  *        由 App 层 ClipLibrary 合成 feed。表结构见 macOS 仓库 docs/spec/CROSS_PLATFORM.md 第 3 节。
  *        单连接加锁：写入频率低（每次复制或截图一次），换取实现简单。
@@ -13,7 +13,7 @@ namespace Rockshot.Core.Storage;
 
 public sealed class LibraryStore : IDisposable
 {
-    private const int SchemaVersion = 1;
+    private const int SchemaVersion = 2;
     private readonly SqliteConnection db;
     private readonly Lock gate = new();
 
@@ -38,22 +38,33 @@ public sealed class LibraryStore : IDisposable
     {
         var version = Convert.ToInt32(Scalar("PRAGMA user_version"));
         if (version >= SchemaVersion) return;
-        Exec("""
-            CREATE TABLE IF NOT EXISTS clipRecord (
-              id TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, plainText TEXT, ocrText TEXT,
-              contentHash TEXT NOT NULL, sourceAppId TEXT, sourceAppName TEXT,
-              createdAt INTEGER NOT NULL, lastUsedAt INTEGER NOT NULL, useCount INTEGER NOT NULL DEFAULT 0,
-              isFavorite INTEGER NOT NULL DEFAULT 0, tagsStorage TEXT NOT NULL DEFAULT '',
-              byteSize INTEGER NOT NULL DEFAULT 0, imageWidth INTEGER, imageHeight INTEGER, filePaths TEXT);
-            CREATE UNIQUE INDEX IF NOT EXISTS clipRecord_hash ON clipRecord(contentHash);
-            CREATE INDEX IF NOT EXISTS clipRecord_created ON clipRecord(createdAt);
-            CREATE TABLE IF NOT EXISTS captureHistory (
-              id TEXT PRIMARY KEY, filePath TEXT NOT NULL, captureType TEXT NOT NULL, capturedAt INTEGER NOT NULL,
-              width INTEGER NOT NULL DEFAULT 0, height INTEGER NOT NULL DEFAULT 0, byteSize INTEGER NOT NULL DEFAULT 0,
-              isTemporary INTEGER NOT NULL DEFAULT 0);
-            CREATE TABLE IF NOT EXISTS captureFavorite (captureID TEXT PRIMARY KEY);
-            CREATE TABLE IF NOT EXISTS captureText (captureID TEXT PRIMARY KEY, text TEXT NOT NULL);
-            """);
+        if (version < 1)
+        {
+            Exec("""
+                CREATE TABLE IF NOT EXISTS clipRecord (
+                  id TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, plainText TEXT, ocrText TEXT,
+                  contentHash TEXT NOT NULL, sourceAppId TEXT, sourceAppName TEXT,
+                  createdAt INTEGER NOT NULL, lastUsedAt INTEGER NOT NULL, useCount INTEGER NOT NULL DEFAULT 0,
+                  isFavorite INTEGER NOT NULL DEFAULT 0, tagsStorage TEXT NOT NULL DEFAULT '',
+                  byteSize INTEGER NOT NULL DEFAULT 0, imageWidth INTEGER, imageHeight INTEGER, filePaths TEXT);
+                CREATE UNIQUE INDEX IF NOT EXISTS clipRecord_hash ON clipRecord(contentHash);
+                CREATE INDEX IF NOT EXISTS clipRecord_created ON clipRecord(createdAt);
+                CREATE TABLE IF NOT EXISTS captureHistory (
+                  id TEXT PRIMARY KEY, filePath TEXT NOT NULL, captureType TEXT NOT NULL, capturedAt INTEGER NOT NULL,
+                  width INTEGER NOT NULL DEFAULT 0, height INTEGER NOT NULL DEFAULT 0, byteSize INTEGER NOT NULL DEFAULT 0,
+                  isTemporary INTEGER NOT NULL DEFAULT 0);
+                CREATE TABLE IF NOT EXISTS captureFavorite (captureID TEXT PRIMARY KEY);
+                CREATE TABLE IF NOT EXISTS captureText (captureID TEXT PRIMARY KEY, text TEXT NOT NULL);
+                """);
+        }
+        if (version < 2)
+        {
+            Exec("""
+                CREATE TABLE IF NOT EXISTS captureTag (
+                  captureID TEXT PRIMARY KEY,
+                  tagsStorage TEXT NOT NULL DEFAULT '');
+                """);
+        }
         Exec($"PRAGMA user_version = {SchemaVersion}");
     }
 
@@ -239,6 +250,7 @@ public sealed class LibraryStore : IDisposable
                 Exec("DELETE FROM captureHistory WHERE id=$id", ("$id", id.ToString()));
                 Exec("DELETE FROM captureFavorite WHERE captureID=$id", ("$id", id.ToString()));
                 Exec("DELETE FROM captureText WHERE captureID=$id", ("$id", id.ToString()));
+                Exec("DELETE FROM captureTag WHERE captureID=$id", ("$id", id.ToString()));
             }
             tx.Commit();
             Notify();
@@ -276,6 +288,31 @@ public sealed class LibraryStore : IDisposable
     public void SetCaptureText(Guid id, string text) =>
         Mutate("INSERT OR REPLACE INTO captureText (captureID, text) VALUES ($id, $t)", ("$id", id.ToString()), ("$t", text));
 
+    public IReadOnlyDictionary<Guid, IReadOnlyList<string>> CaptureTags()
+    {
+        lock (gate)
+        {
+            using var cmd = Command("SELECT captureID, tagsStorage FROM captureTag");
+            using var r = cmd.ExecuteReader();
+            var map = new Dictionary<Guid, IReadOnlyList<string>>();
+            while (r.Read())
+            {
+                var decoded = ClipTags.Decode(r.GetString(1));
+                if (decoded.Count > 0) map[Guid.Parse(r.GetString(0))] = decoded;
+            }
+            return map;
+        }
+    }
+
+    public void SetCaptureTags(Guid id, IEnumerable<string> tags)
+    {
+        var encoded = ClipTags.Encode(tags);
+        if (encoded.Length == 0)
+            Mutate("DELETE FROM captureTag WHERE captureID=$id", ("$id", id.ToString()));
+        else
+            Mutate("INSERT OR REPLACE INTO captureTag (captureID, tagsStorage) VALUES ($id, $t)", ("$id", id.ToString()), ("$t", encoded));
+    }
+
     /// <summary>按条数与天数清理截图历史，收藏不清理。返回被删记录，调用方删除临时文件。</summary>
     public IReadOnlyList<CaptureRecord> PruneCaptures(int maxCount, int retentionDays, DateTimeOffset now)
     {
@@ -295,6 +332,7 @@ public sealed class LibraryStore : IDisposable
                 {
                     Exec("DELETE FROM captureHistory WHERE id=$id", ("$id", id.ToString()));
                     Exec("DELETE FROM captureText WHERE captureID=$id", ("$id", id.ToString()));
+                    Exec("DELETE FROM captureTag WHERE captureID=$id", ("$id", id.ToString()));
                 }
                 tx.Commit();
                 Notify();

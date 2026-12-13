@@ -32,6 +32,7 @@ internal sealed partial class AnnotateCanvas : FrameworkElement
 
     private TextAnnotation? editingText;
     private TextAnnotation? editBackup;
+    private Annotation? copiedAnnotation;
 
     public AnnotateDocument Document { get; }
     public Annotation? Selected { get; private set; }
@@ -614,6 +615,26 @@ internal sealed partial class AnnotateCanvas : FrameworkElement
         Commit(() => Document.Items.Add(copy));
         SetSelected(copy);
         InvalidateVisual();
+    }
+
+    public bool CopySelected()
+    {
+        if (editingText is not null || Selected is not { } s) return false;
+        copiedAnnotation = s.Clone();
+        return true;
+    }
+
+    public bool PasteCopied()
+    {
+        if (editingText is not null || copiedAnnotation is null) return false;
+        var pasted = copiedAnnotation.Clone();
+        pasted.Offset(new Vector(16, 16));
+        if (pasted is CounterAnnotation c) c.Number = Document.NextCounter;
+        Commit(() => Document.Items.Add(pasted));
+        copiedAnnotation = pasted.Clone();
+        SetSelected(pasted);
+        InvalidateVisual();
+        return true;
     }
 
     public void NudgeSelected(double dx, double dy)

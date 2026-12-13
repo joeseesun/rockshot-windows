@@ -1,6 +1,7 @@
 /**
  * [INPUT]: 无外部依赖（纯几何、像素滤波、图像变换与虚线规则）
  * [OUTPUT]: ArrowPathStyle、ArrowBodyStyle、LineDashStyle、BlurStyle、ImageTransformKind、
+ *           AnnotateCopyKeyAction、AnnotateConfirmKeyAction、AnnotateShortcutRules、
  *           LineDashRules、ArrowGeometryMath、RedactionPixelOps、ImageTransformMath
  * [POS]: 标注编辑器第二波核心功能的纯 .NET 规则与算法底座（无 WPF 依赖，macOS/Windows 均可通过 Core 单测）。
  *        App 层 AnnotateDocument、AnnotateRenderer、AnnotateCanvas、AnnotateToolOptionsBar 共用这些契约。
@@ -17,6 +18,41 @@ public enum LineDashStyle { Solid, Dashed, Dotted }
 public enum BlurStyle { Pixelated, Gaussian, Skeleton, Solid }
 
 public enum ImageTransformKind { Rotate90CW, Rotate90CCW, FlipHorizontal, FlipVertical }
+
+public enum AnnotateCopyKeyAction { None, CopyCompositeImage, CopySelectedAnnotation }
+
+public enum AnnotateConfirmKeyAction { None, FinishCrop, BeginTextEdit, CopyCompositeAndClose }
+
+/// <summary>标注编辑器 Snipaste / 微信风格快捷键守卫规则（纯逻辑，零 UI 依赖）。</summary>
+public static class AnnotateShortcutRules
+{
+    /// <summary>
+    /// 解析 Ctrl+C：文本编辑中或存在模态浮层时放行原生复制；选中标注对象时复制标注；
+    /// 无选中标注时复制整张合成后的标注图。
+    /// </summary>
+    public static AnnotateCopyKeyAction ResolveCopyShortcut(bool isEditingText, bool isModalOpen, bool hasSelectedObject)
+    {
+        if (isEditingText || isModalOpen) return AnnotateCopyKeyAction.None;
+        return hasSelectedObject ? AnnotateCopyKeyAction.CopySelectedAnnotation : AnnotateCopyKeyAction.CopyCompositeImage;
+    }
+
+    /// <summary>
+    /// 解析 Enter / Ctrl+Enter：文本编辑中或存在模态浮层时不拦截；裁剪模式按 Enter 结束裁剪；
+    /// 选中文字标注且未按 Ctrl 时进入文字编辑；其余空闲态一键复制合成图并关闭编辑器。
+    /// </summary>
+    public static AnnotateConfirmKeyAction ResolveConfirmShortcut(
+        bool isCtrlHeld,
+        bool isEditingText,
+        bool isCropMode,
+        bool isModalOpen,
+        bool isSelectedTextAnnotation)
+    {
+        if (isEditingText || isModalOpen) return AnnotateConfirmKeyAction.None;
+        if (isCropMode) return isCtrlHeld ? AnnotateConfirmKeyAction.None : AnnotateConfirmKeyAction.FinishCrop;
+        if (!isCtrlHeld && isSelectedTextAnnotation) return AnnotateConfirmKeyAction.BeginTextEdit;
+        return AnnotateConfirmKeyAction.CopyCompositeAndClose;
+    }
+}
 
 /// <summary>WPF Pen.DashStyle 接受线宽倍数的虚线数组。</summary>
 public static class LineDashRules

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 Config/OcrAfterAction、Ocr/OcrStructured、Clips/ClipClassifier.IsLink、Translate/TranslationText.MergeLineBreaks
- * [OUTPUT]: OcrResultPhase、OcrDeliveryPlan、OcrResultSession（交付裁决、阶段状态机、未保存编辑防误丢、选区优先文本、合并断行、还原原文与链接识别）
+ * [OUTPUT]: OcrResultPhase、OcrDeliveryPlan、ComparisonWindowLayout、OcrResultSession（交付裁决、双栏对照窗口布局与缩放规则、阶段状态机、未保存编辑防误丢、选区优先文本、合并断行、还原原文与链接识别）
  * [POS]: OCR 可编辑结果窗口的纯领域状态机，不依赖 WPF。所有分支规则（Alt 临时反转、失焦关闭守卫、局部选区优先、断行合并）在此收口并由 Core.Tests 单测覆盖。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
@@ -13,6 +13,32 @@ namespace Rockshot.Core.Ocr;
 public enum OcrResultPhase { Recognizing, Ready, Failed }
 
 public readonly record struct OcrDeliveryPlan(bool OpenWindow, bool AutoCopy);
+
+/// <summary>OCR 与截图翻译共用的双栏对照窗口布局与原图缩放规则（纯逻辑，跨平台可测）。</summary>
+public static class ComparisonWindowLayout
+{
+    public const double CompactWidth = 476;
+    public const double ExpandedWidth = 880;
+    public const double ExpandedHeight = 520;
+    public const double ImagePaneWidth = 376;
+    public const double MinZoom = 0.5;
+    public const double MaxZoom = 4.0;
+    public const double ZoomStepFactor = 1.25;
+
+    public static bool EffectiveShowsImagePane(bool hasImage, bool preference) => hasImage && preference;
+
+    public static double TargetWidth(bool hasImage, bool preference) =>
+        EffectiveShowsImagePane(hasImage, preference) ? ExpandedWidth : CompactWidth;
+
+    public static double ClampZoom(double value) =>
+        double.IsNaN(value) || double.IsInfinity(value) ? 1.0 : Math.Clamp(value, MinZoom, MaxZoom);
+
+    public static double StepZoom(double current, bool zoomIn)
+    {
+        var safe = ClampZoom(current);
+        return ClampZoom(zoomIn ? safe * ZoomStepFactor : safe / ZoomStepFactor);
+    }
+}
 
 public sealed class OcrResultSession
 {

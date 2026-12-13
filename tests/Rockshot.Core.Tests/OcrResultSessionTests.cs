@@ -143,4 +143,23 @@ public class OcrResultSessionTests
         session.RestoreOriginal();
         Assert.Equal("https://www.example.com/docs", session.DetectedUrl);
     }
+
+    [Fact]
+    public void ComparisonWindowLayoutComputesExpandedWidthAndClampsZoom()
+    {
+        Assert.True(ComparisonWindowLayout.EffectiveShowsImagePane(hasImage: true, preference: true));
+        Assert.False(ComparisonWindowLayout.EffectiveShowsImagePane(hasImage: true, preference: false));
+        Assert.False(ComparisonWindowLayout.EffectiveShowsImagePane(hasImage: false, preference: true));
+        Assert.False(ComparisonWindowLayout.EffectiveShowsImagePane(hasImage: false, preference: false));
+
+        Assert.Equal(ComparisonWindowLayout.ExpandedWidth, ComparisonWindowLayout.TargetWidth(hasImage: true, preference: true));
+        Assert.Equal(ComparisonWindowLayout.CompactWidth, ComparisonWindowLayout.TargetWidth(hasImage: true, preference: false));
+        Assert.Equal(ComparisonWindowLayout.CompactWidth, ComparisonWindowLayout.TargetWidth(hasImage: false, preference: true));
+
+        Assert.Equal(ComparisonWindowLayout.MinZoom, ComparisonWindowLayout.ClampZoom(0.1));
+        Assert.Equal(ComparisonWindowLayout.MaxZoom, ComparisonWindowLayout.ClampZoom(12.0));
+        Assert.Equal(1.0, ComparisonWindowLayout.ClampZoom(double.NaN));
+        Assert.Equal(1.25, ComparisonWindowLayout.StepZoom(1.0, zoomIn: true), 3);
+        Assert.Equal(0.8, ComparisonWindowLayout.StepZoom(1.0, zoomIn: false), 3);
+    }
 }

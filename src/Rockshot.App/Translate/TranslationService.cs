@@ -224,24 +224,27 @@ internal static class TranslationService
             return await ChatWithOAuthAccountAsync(model, apiKey!, text, target, sourceCode, sourceAppName, token);
 
         var output = new StringBuilder();
+        var instructions = TranslationText.SystemInstructions(target, sourceAppName, sourceCode);
         foreach (var chunk in TranslationText.Chunk(text, TranslationText.LlmChunkLimit))
         {
-            var prompt = TranslationText.Prompt(chunk, target, sourceAppName, sourceCode);
-            var spec = TranslationProviderCatalog.BuildChatEndpointRequest(baseUrl, model, prompt, apiKey, OpenCodeSessionId);
-            using var request = new HttpRequestMessage(HttpMethod.Post, spec.Url)
+            var userMessage = TranslationText.UserMessage(chunk);
+            var primarySpec = TranslationProviderCatalog.BuildChatEndpointRequest(
+                baseUrl, model, instructions, userMessage, apiKey, OpenCodeSessionId);
+            var rawPiece = await SendChatSpecAsync(primarySpec, token);
+            var piece = TranslationText.StripWrapperTags(rawPiece);
+
+            if (TranslationText.IsPromptLeak(piece, chunk))
             {
-                Content = new StringContent(spec.BodyJson, Encoding.UTF8, "application/json"),
-            };
-            ApplyHeaders(request, spec.Headers);
+                Log.Warn("Custom translation endpoint leaked prompt; retrying with minimal direct prompt");
+                var retryPrompt = TranslationText.MinimalDirectPrompt(chunk, target);
+                var retrySpec = TranslationProviderCatalog.BuildChatEndpointRequest(
+                    baseUrl, model, retryPrompt, apiKey, OpenCodeSessionId);
+                var retriedRaw = await SendChatSpecAsync(retrySpec, token);
+                piece = TranslationText.StripWrapperTags(retriedRaw);
+                if (TranslationText.IsPromptLeak(piece, chunk))
+                    throw new InvalidOperationException(L10n.T("translate.promptLeakFailed"));
+            }
 
-            using var response = await Http.SendAsync(request, token);
-            var json = await response.Content.ReadAsStringAsync(token);
-            if (!response.IsSuccessStatusCode)
-                throw new InvalidOperationException($"HTTP {(int)response.StatusCode}");
-
-            var piece = spec.Protocol == TranslationEndpointProtocol.AnthropicMessages
-                ? TranslationText.ParseAnthropic(json)
-                : TranslationText.ParseChat(json);
             if (string.IsNullOrWhiteSpace(piece))
                 throw new InvalidOperationException("empty translation");
 
@@ -249,6 +252,27 @@ internal static class TranslationService
             output.Append(piece);
         }
         return output.ToString();
+    }
+
+    private static async Task<string> SendChatSpecAsync(TranslationEndpointRequestSpec spec, CancellationToken token)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, spec.Url)
+        {
+            Content = new StringContent(spec.BodyJson, Encoding.UTF8, "application/json"),
+        };
+        ApplyHeaders(request, spec.Headers);
+
+        using var response = await Http.SendAsync(request, token);
+        var json = await response.Content.ReadAsStringAsync(token);
+        if (!response.IsSuccessStatusCode)
+            throw new InvalidOperationException($"HTTP {(int)response.StatusCode}");
+
+        var piece = spec.Protocol == TranslationEndpointProtocol.AnthropicMessages
+            ? TranslationText.ParseAnthropic(json)
+            : TranslationText.ParseChat(json);
+        if (string.IsNullOrWhiteSpace(piece))
+            throw new InvalidOperationException("empty translation");
+        return piece;
     }
 
     private static async Task<IReadOnlyList<string>> DiscoverOAuthAccountModelsAsync(string storedKey, CancellationToken token)
@@ -286,31 +310,20 @@ internal static class TranslationService
 
         foreach (var chunk in TranslationText.Chunk(text, TranslationText.LlmChunkLimit))
         {
-            var prompt = TranslationText.Prompt(chunk, target, sourceAppName, sourceCode);
-            var spec = TranslationOAuthProtocol.BuildResponsesRequest(credentials, model, instructions, prompt);
-            using var request = new HttpRequestMessage(HttpMethod.Post, spec.Url)
-            {
-                Content = new StringContent(spec.BodyJson ?? "{}", Encoding.UTF8, "application/json"),
-            };
-            ApplyHeaders(request, spec.Headers);
+            var userMessage = TranslationText.UserMessage(chunk);
+            var rawPiece = await SendOAuthResponsesAsync(credentials, model, instructions, userMessage, token);
+            var piece = TranslationText.StripWrapperTags(rawPiece);
 
-            using var response = await Http.SendAsync(request, token);
-            var sseBody = await response.Content.ReadAsStringAsync(token);
-            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-                throw new InvalidOperationException(L10n.T("translate.oauthExpired"));
-            if (!response.IsSuccessStatusCode)
+            if (TranslationText.IsPromptLeak(piece, chunk))
             {
-                var detail = TranslationOAuthProtocol.ExtractErrorDetail(sseBody);
-                throw new InvalidOperationException(string.IsNullOrWhiteSpace(detail)
-                    ? $"HTTP {(int)response.StatusCode}"
-                    : $"HTTP {(int)response.StatusCode}: {detail}");
+                Log.Warn("OAuth translation endpoint leaked prompt; retrying with minimal direct prompt");
+                var retryPrompt = TranslationText.MinimalDirectPrompt(chunk, target);
+                var retriedRaw = await SendOAuthResponsesAsync(credentials, model, "Translate accurately. Output only the translation.", retryPrompt, token);
+                piece = TranslationText.StripWrapperTags(retriedRaw);
+                if (TranslationText.IsPromptLeak(piece, chunk))
+                    throw new InvalidOperationException(L10n.T("translate.promptLeakFailed"));
             }
 
-            var parsed = TranslationOAuthProtocol.ParseResponsesStream(sseBody);
-            if (!parsed.IsSuccess)
-                throw new InvalidOperationException(string.IsNullOrWhiteSpace(parsed.ErrorMessage) ? L10n.T("translate.failed") : parsed.ErrorMessage);
-
-            var piece = parsed.Text.Trim();
             if (string.IsNullOrWhiteSpace(piece))
                 throw new InvalidOperationException("empty translation");
 
@@ -319,6 +332,42 @@ internal static class TranslationService
         }
 
         return output.ToString();
+    }
+
+    private static async Task<string> SendOAuthResponsesAsync(
+        OAuthAccountCredentials credentials,
+        string model,
+        string instructions,
+        string input,
+        CancellationToken token)
+    {
+        var spec = TranslationOAuthProtocol.BuildResponsesRequest(credentials, model, instructions, input);
+        using var request = new HttpRequestMessage(HttpMethod.Post, spec.Url)
+        {
+            Content = new StringContent(spec.BodyJson ?? "{}", Encoding.UTF8, "application/json"),
+        };
+        ApplyHeaders(request, spec.Headers);
+
+        using var response = await Http.SendAsync(request, token);
+        var sseBody = await response.Content.ReadAsStringAsync(token);
+        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+            throw new InvalidOperationException(L10n.T("translate.oauthExpired"));
+        if (!response.IsSuccessStatusCode)
+        {
+            var detail = TranslationOAuthProtocol.ExtractErrorDetail(sseBody);
+            throw new InvalidOperationException(string.IsNullOrWhiteSpace(detail)
+                ? $"HTTP {(int)response.StatusCode}"
+                : $"HTTP {(int)response.StatusCode}: {detail}");
+        }
+
+        var parsed = TranslationOAuthProtocol.ParseResponsesStream(sseBody);
+        if (!parsed.IsSuccess)
+            throw new InvalidOperationException(string.IsNullOrWhiteSpace(parsed.ErrorMessage) ? L10n.T("translate.failed") : parsed.ErrorMessage);
+
+        var piece = parsed.Text.Trim();
+        if (string.IsNullOrWhiteSpace(piece))
+            throw new InvalidOperationException("empty translation");
+        return piece;
     }
 
     private static string? ResolveStoredKeyForEndpoint(string? baseUrl)

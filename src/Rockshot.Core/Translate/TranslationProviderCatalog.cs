@@ -720,6 +720,26 @@ public static class TranslationProviderCatalog
         return new TranslationEndpointRequestSpec(url, protocol, body, headers);
     }
 
+    public static TranslationEndpointRequestSpec BuildChatEndpointRequest(
+        string baseUrl,
+        string model,
+        string systemInstruction,
+        string userContent,
+        string? storedKey,
+        string openCodeSessionId,
+        Func<string, string?>? envReader = null)
+    {
+        var protocol = TranslationText.DetectProtocol(baseUrl);
+        var url = protocol == TranslationEndpointProtocol.AnthropicMessages
+            ? TranslationText.MessagesUrl(baseUrl)
+            : TranslationText.ChatUrl(baseUrl);
+        var body = protocol == TranslationEndpointProtocol.AnthropicMessages
+            ? TranslationText.AnthropicRequest(model, systemInstruction, userContent)
+            : TranslationText.ChatRequest(model, systemInstruction, userContent);
+        var headers = BuildEndpointHeaders(baseUrl, protocol, storedKey, openCodeSessionId, envReader);
+        return new TranslationEndpointRequestSpec(url, protocol, body, headers);
+    }
+
     private static IEnumerable<string> CandidateEnvKeys(string? baseUrl, TranslationProviderPreset matched)
     {
         var yielded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

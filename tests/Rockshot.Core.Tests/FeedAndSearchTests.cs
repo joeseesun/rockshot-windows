@@ -102,4 +102,27 @@ public class FeedAndSearchTests
         Assert.Equal(",design,ui-kit,", ClipTags.Encode(["#Design", "UI kit", "design", " "]));
         Assert.Equal(["design", "ui-kit"], ClipTags.Decode(",design,ui-kit,"));
     }
+
+    [Fact]
+    public void CaptureFeedItemsSupportTagFilteringAndHashSearch()
+    {
+        var cap1 = new CaptureRecord { FilePath = "C:\\s\\Rockshot_a.png", CapturedAt = DateTimeOffset.Now };
+        var cap2 = new CaptureRecord { FilePath = "C:\\s\\Rockshot_b.png", CapturedAt = DateTimeOffset.Now.AddMinutes(-1) };
+        var tagMap = new Dictionary<Guid, IReadOnlyList<string>>
+        {
+            [cap1.Id] = ["design", "release"],
+        };
+        var feed = FeedBuilder.Build([], [cap1, cap2], new HashSet<Guid>(), new Dictionary<Guid, string>(), includeCaptures: true, captureTags: tagMap);
+        Assert.Equal(2, feed.Count);
+        Assert.Equal(["design", "release"], feed[0].Tags);
+        Assert.Empty(feed[1].Tags);
+
+        var bySidebarTag = FeedBuilder.Filter(feed, new FeedFilter(Tag: "design"), FeedCategories.Memberships);
+        Assert.Single(bySidebarTag);
+        Assert.Equal(cap1.Id, bySidebarTag[0].Id);
+
+        var byHashSearch = FeedBuilder.Filter(feed, new FeedFilter(Search: "#release /shot"), FeedCategories.Memberships);
+        Assert.Single(byHashSearch);
+        Assert.Equal(cap1.Id, byHashSearch[0].Id);
+    }
 }

@@ -130,7 +130,7 @@ internal sealed class ClipLibrary
     {
         var c = config();
         var captures = c.History.Enabled ? store.AllCaptures().Where(r => File.Exists(r.FilePath)) : [];
-        return FeedBuilder.Build(store.AllClips(), captures, store.FavoriteCaptureIds(), store.CaptureTexts(), c.Clipboard.IncludeCaptures);
+        return FeedBuilder.Build(store.AllClips(), captures, store.FavoriteCaptureIds(), store.CaptureTexts(), c.Clipboard.IncludeCaptures, store.CaptureTags());
     }
 
     /// <summary>面板打开时调用：删掉磁盘上已不存在的截图与本地文件剪贴。</summary>
@@ -214,7 +214,11 @@ internal sealed class ClipLibrary
 
     public void SetTags(FeedItem item, IEnumerable<string> tags)
     {
-        if (item is ClipFeedItem clip) store.SetClipTags(clip.Id, tags);
+        switch (item)
+        {
+            case ClipFeedItem clip: store.SetClipTags(clip.Id, tags); break;
+            case CaptureFeedItem cap: store.SetCaptureTags(cap.Id, tags); break;
+        }
     }
 
     /// <summary>删除条目。临时截图连文件一起删；已保存的截图只从历史移除。</summary>

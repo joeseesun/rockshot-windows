@@ -110,6 +110,7 @@ public sealed class ConfigStore
         r.Int("capture.screenshot", "delayed_capture_seconds", v => c.Capture.DelayedCaptureSeconds = v, 1, 60);
         r.Bool("capture.screenshot", "show_magnifier_by_default", v => c.Capture.ShowMagnifier = v);
         r.Bool("capture.screenshot", "show_shortcut_tips", v => c.Capture.ShowShortcutTips = v);
+        r.Bool("capture.screenshot", "comparison_window_shows_image_pane", v => c.Capture.ComparisonWindowShowsImagePane = v);
 
         r.String("capture.naming", "recording_template", v => c.Recording.Template = v);
         r.String("recording", "output_mode", v => c.Recording.Output = v == "gif" ? RecordingOutput.Gif : RecordingOutput.Video, "video", "gif");
@@ -217,6 +218,7 @@ public sealed class ConfigStore
         Set(doc, "capture.screenshot", "delayed_capture_seconds", (long)c.Capture.DelayedCaptureSeconds);
         Set(doc, "capture.screenshot", "show_magnifier_by_default", c.Capture.ShowMagnifier);
         Set(doc, "capture.screenshot", "show_shortcut_tips", c.Capture.ShowShortcutTips);
+        Set(doc, "capture.screenshot", "comparison_window_shows_image_pane", c.Capture.ComparisonWindowShowsImagePane);
 
         Set(doc, "capture.naming", "recording_template", c.Recording.Template);
         Set(doc, "recording", "output_mode", c.Recording.Output == RecordingOutput.Gif ? "gif" : "video");

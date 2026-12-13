@@ -57,7 +57,7 @@ internal sealed class PinWindow : Window
     /// <summary>需要用标注打开时回调（由 AppController 注入）。</summary>
     public static Action<BitmapSource>? OpenInEditor { get; set; }
     /// <summary>钉图识别出文字后在钉图旁打开悬浮翻译窗（由 AppController 注入）。</summary>
-    public static Action<string, Int32Rect>? TranslateRecognizedText { get; set; }
+    public static Action<string, Int32Rect, BitmapSource?>? TranslateRecognizedText { get; set; }
     /// <summary>读取与保存配置（供边框美化记忆上次选择）。</summary>
     public static Func<RockshotConfig>? ConfigAccessor { get; set; }
     public static Action? SaveConfigAction { get; set; }
@@ -515,7 +515,7 @@ internal sealed class PinWindow : Window
             return;
         }
         hud.Hide();
-        TranslateRecognizedText?.Invoke(text, PhysicalImageRect());
+        TranslateRecognizedText?.Invoke(text, PhysicalImageRect(), cleanImage);
     }
 
     private Int32Rect PhysicalImageRect()

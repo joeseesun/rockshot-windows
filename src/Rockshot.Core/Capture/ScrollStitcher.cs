@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 无（纯像素运算）
- * [OUTPUT]: PixelFrame（BGRA 像素帧）、ScrollStepResult、ScrollStitcher（Add 逐帧拼接、Compose 输出长图）
+ * [OUTPUT]: PixelFrame（BGRA 像素帧）、ScrollStepResult、ScrollingCaptureOutcome、ScrollingCaptureMath、ScrollStitcher（Add 逐帧拼接、Compose 输出长图）
  * [POS]: 滚动长截图的拼接核心，参照 macOS 版 ScrollingCaptureGlobalMatcher 与 StickyEdges 的思路重写：
  *        1. 吸顶栏与底栏：上下两帧逐行相同的连续行，不参与匹配，最后各保留一份。
  *        2. 位移搜索：每行取若干列的亮度与边缘强度做签名，枚举位移求平均差，取最小者；
@@ -23,7 +23,29 @@ public sealed record PixelFrame(int Width, int Height, byte[] Bgra)
 
 public enum ScrollStepKind { Appended, Unchanged, NoMatch, LimitReached }
 
+public enum ScrollingCaptureOutcome { Done, FinishAndAnnotate, Cancelled }
+
 public readonly record struct ScrollStepResult(ScrollStepKind Kind, int Delta);
+
+/// <summary>滚动长截图自动滚动安全目标点与滚轮步长计算（避开吸顶栏、底栏与右侧滚动条）。</summary>
+public static class ScrollingCaptureMath
+{
+    public static (int X, int Y) AutoScrollTargetPoint(int x, int y, int width, int height)
+    {
+        var safeW = Math.Max(1, width);
+        var safeH = Math.Max(1, height);
+        var padX = Math.Min(48, safeW / 4);
+        var padY = Math.Min(64, safeH / 4);
+        var usableRight = Math.Max(padX, safeW - Math.Max(padX, 24));
+        var rawX = safeW / 2;
+        var rawY = (int)Math.Round(safeH * 0.55);
+        var clampedX = Math.Clamp(rawX, padX, Math.Max(padX, usableRight));
+        var clampedY = Math.Clamp(rawY, padY, Math.Max(padY, safeH - padY));
+        return (x + clampedX, y + clampedY);
+    }
+
+    public static int WheelNotchesForHeight(int height) => Math.Clamp(height / 250, 1, 4);
+}
 
 public sealed class ScrollStitcher
 {

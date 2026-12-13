@@ -79,12 +79,17 @@ public sealed record ClipFeedItem(ClipRecord Record) : FeedItem
         Record.ImageWidth is { } w && Record.ImageHeight is { } h ? (w, h) : null;
 }
 
-public sealed record CaptureFeedItem(CaptureRecord Record, string? RecognizedText, bool Favorite) : FeedItem
+public sealed record CaptureFeedItem(
+    CaptureRecord Record,
+    string? RecognizedText,
+    bool Favorite,
+    IReadOnlyList<string>? CaptureTags = null) : FeedItem
 {
     public override Guid Id => Record.Id;
     public override DateTimeOffset Date => Record.CapturedAt;
     public override bool IsFavorite => Favorite;
     public override string Title => Record.FileName;
+    public override IReadOnlyList<string> Tags => CaptureTags ?? [];
     public override string? SourceAppName => "Rockshot";
     public override string? SourceAppId => "rockshot.exe";
 

@@ -1,8 +1,8 @@
 /**
  * [INPUT]: 依赖 Theme/Palette 与 Glyphs、Capture/ScreenGrabber 的 Monitors、
- *          Translate（TranslationService、TranslationCardChrome、TranslationSpeechPlayer）、
- *          Rockshot.Core.Config.TranslateSection、Rockshot.Core.Translate.TranslationText、Infrastructure/L10n 与 Native
- * [OUTPUT]: TranslationResnipResult、TranslationCard（Bob 式轻量悬浮翻译窗：钉住常驻/失焦即走、重新截图、多服务并列卡片、
+ *          Translate（TranslationService、TranslationCardChrome、TranslationSpeechPlayer、ComparisonImagePane）、
+ *          Rockshot.Core.Config.TranslateSection、Rockshot.Core.Ocr.ComparisonWindowLayout、Rockshot.Core.Translate.TranslationText、Infrastructure/L10n 与 Native
+ * [OUTPUT]: TranslationResnipResult、TranslationCard（Bob 式双栏对照悬浮翻译窗：可折叠左侧原图缩放预览、钉住常驻/失焦即走、重新截图、多服务并列卡片、
  *           译文自然语音朗读、原文展开编辑/合并换行/抽屉内朗读、会话级目标语言切换与全局互译对菜单、同语种目标引导横幅）
  * [POS]: 全部翻译入口（Ctrl+Shift+1、快速访问「翻译」、超级钉图 T 键、剪贴板面板 Ctrl+T）共用的唯一结果窗。
  *        支持选区释放即刻弹出识别中占位态，再无缝过渡到多引擎翻译结果；绝不涂抹原图；无原生浮层提示，悬停无几何抖动。
@@ -15,16 +15,18 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Rockshot.App.Capture;
 using Rockshot.App.Infrastructure;
 using Rockshot.App.Theme;
 using Rockshot.Core.Config;
+using Rockshot.Core.Ocr;
 using Rockshot.Core.Translate;
 
 namespace Rockshot.App.Translate;
 
-internal sealed record TranslationResnipResult(string Text, Int32Rect Region, string? SourceAppName = null);
+internal sealed record TranslationResnipResult(string Text, Int32Rect Region, string? SourceAppName = null, BitmapSource? Image = null);
 
 internal sealed class TranslationCard : Window
 {
@@ -36,8 +38,14 @@ internal sealed class TranslationCard : Window
     private readonly Action? saveConfig;
     private readonly Func<Task<TranslationResnipResult?>>? resnipAsync;
     private readonly Action? openSettings;
+    private readonly Action<bool>? setShowsImagePane;
     private readonly TranslationSpeechPlayer speechPlayer = new();
 
+    private readonly ColumnDefinition imagePaneColumn;
+    private readonly ComparisonImagePane imagePane;
+    private readonly Button imageToggleButton;
+    private readonly TextBlock imageToggleIcon;
+    private readonly TextBlock imageToggleLabel;
     private readonly Border pinPill;
     private readonly TextBlock pinIcon;
     private readonly TextBlock pinLabel;
@@ -53,6 +61,7 @@ internal sealed class TranslationCard : Window
     private readonly TextBlock sourceLangLabel;
     private readonly TextBlock targetLangLabel;
     private readonly Border guidanceHost;
+    private readonly ScrollViewer cardsScroll;
     private readonly StackPanel cardsStack = new();
     private readonly TextBlock footerHint;
     private readonly Button copyPrimaryButton;
@@ -60,10 +69,12 @@ internal sealed class TranslationCard : Window
 
     private Popup? activePopup;
     private CancellationTokenSource? activeCts;
+    private BitmapSource? capturedImage;
     private string? sourceAppName;
     private string selectedSource = "auto";
     private string selectedTarget;
     private string lastTranslatedText;
+    private bool showsImagePanePreference;
     private bool isPinned;
     private bool isSourceExpanded;
     private bool isSourceDirty;
@@ -80,12 +91,16 @@ internal sealed class TranslationCard : Window
         Action? saveConfig = null,
         Func<Task<TranslationResnipResult?>>? resnipAsync = null,
         Action? openSettings = null,
-        string? sourceAppName = null)
+        string? sourceAppName = null,
+        BitmapSource? sourceImage = null,
+        bool initialShowsImagePane = true,
+        Action<bool>? setShowsImagePane = null)
     {
         if (activeUnpinned is { isClosing: false, isPinned: false } prev)
             prev.SafeClose();
 
-        var card = new TranslationCard("", options, copy, saveConfig, resnipAsync, openSettings, sourceAppName, autoStart: false);
+        var card = new TranslationCard("", options, copy, saveConfig, resnipAsync, openSettings, sourceAppName, autoStart: false,
+            sourceImage: sourceImage, initialShowsImagePane: initialShowsImagePane, setShowsImagePane: setShowsImagePane);
         activeUnpinned = card;
         card.EnterRecognizingState();
         card.ShowNear(region);
@@ -102,12 +117,16 @@ internal sealed class TranslationCard : Window
         Action? openSettings = null,
         string? sourceAppName = null,
         bool initialPinned = false,
-        bool placeInPlace = false)
+        bool placeInPlace = false,
+        BitmapSource? sourceImage = null,
+        bool initialShowsImagePane = true,
+        Action<bool>? setShowsImagePane = null)
     {
         if (!initialPinned && activeUnpinned is { isClosing: false, isPinned: false } prev)
             prev.SafeClose();
 
-        var card = new TranslationCard(initialText, options, copy, saveConfig, resnipAsync, openSettings, sourceAppName, autoStart: true, initialPinned: initialPinned);
+        var card = new TranslationCard(initialText, options, copy, saveConfig, resnipAsync, openSettings, sourceAppName, autoStart: true,
+            initialPinned: initialPinned, sourceImage: sourceImage, initialShowsImagePane: initialShowsImagePane, setShowsImagePane: setShowsImagePane);
         if (!initialPinned) activeUnpinned = card;
         if (placeInPlace) card.ShowAt(region);
         else card.ShowNear(region);
@@ -123,7 +142,10 @@ internal sealed class TranslationCard : Window
         Action? openSettings = null,
         string? sourceAppName = null,
         bool autoStart = true,
-        bool initialPinned = false)
+        bool initialPinned = false,
+        BitmapSource? sourceImage = null,
+        bool initialShowsImagePane = true,
+        Action<bool>? setShowsImagePane = null)
     {
         this.options = options;
         this.copy = copy;
@@ -131,6 +153,9 @@ internal sealed class TranslationCard : Window
         this.resnipAsync = resnipAsync;
         this.openSettings = openSettings;
         this.sourceAppName = sourceAppName;
+        this.setShowsImagePane = setShowsImagePane;
+        capturedImage = sourceImage;
+        showsImagePanePreference = initialShowsImagePane;
         isPinned = initialPinned;
         selectedTarget = options.TargetLanguage;
         lastTranslatedText = initialText.Trim();
@@ -144,7 +169,7 @@ internal sealed class TranslationCard : Window
         ShowInTaskbar = false;
         ResizeMode = ResizeMode.NoResize;
         SizeToContent = SizeToContent.Height;
-        Width = 476;
+        Width = ComparisonWindowLayout.CompactWidth;
         FontFamily = TranslationCardChrome.CjkFontStack;
 
         pinIcon = new TextBlock { Text = Glyphs.Pin, FontFamily = TranslationCardChrome.IconFont, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 5, 0) };
@@ -158,6 +183,21 @@ internal sealed class TranslationCard : Window
             Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { pinIcon, pinLabel } },
         };
         pinPill.MouseLeftButtonDown += (_, e) => { e.Handled = true; TogglePin(); };
+
+        imageToggleIcon = new TextBlock { Text = Glyphs.Photo, FontFamily = TranslationCardChrome.IconFont, FontSize = 11.5, Foreground = Palette.Brush("Rs.TextMuted"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 5, 0) };
+        imageToggleLabel = new TextBlock { FontSize = 12, Foreground = Palette.Brush("Rs.Text"), VerticalAlignment = VerticalAlignment.Center };
+        imageToggleButton = TranslationCardChrome.MakeCustomButton(
+            new StackPanel { Orientation = Orientation.Horizontal, Children = { imageToggleIcon, imageToggleLabel } },
+            new Thickness(8, 4, 9, 4),
+            ToggleImagePane);
+        imageToggleButton.Margin = new Thickness(6, 0, 0, 0);
+
+        var topLeft = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { pinPill, imageToggleButton },
+        };
 
         var topRight = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         if (resnipAsync is not null)
@@ -189,10 +229,10 @@ internal sealed class TranslationCard : Window
         }
         topRight.Children.Add(TranslationCardChrome.MakeIconButton(Glyphs.Close, SafeClose));
 
-        var topBar = new DockPanel { Background = Brushes.Transparent, Margin = new Thickness(0, 0, 0, 8) };
-        DockPanel.SetDock(pinPill, Dock.Left);
+        var topBar = new DockPanel { Background = Brushes.Transparent, Margin = new Thickness(14, 12, 14, 8) };
+        DockPanel.SetDock(topLeft, Dock.Left);
         DockPanel.SetDock(topRight, Dock.Right);
-        topBar.Children.Add(pinPill);
+        topBar.Children.Add(topLeft);
         topBar.Children.Add(topRight);
         var dragZone = new Border { Background = Brushes.Transparent, Cursor = Cursors.SizeAll };
         dragZone.MouseLeftButtonDown += (_, e) =>
@@ -333,7 +373,7 @@ internal sealed class TranslationCard : Window
 
         guidanceHost = new Border { Margin = new Thickness(0, 6, 0, 0), Visibility = Visibility.Collapsed };
 
-        var cardsScroll = new ScrollViewer
+        cardsScroll = new ScrollViewer
         {
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
@@ -360,10 +400,56 @@ internal sealed class TranslationCard : Window
         };
         copyPrimaryButton.Click += (_, _) => CopyFirstAndClose();
 
-        var footer = new DockPanel { Margin = new Thickness(0, 6, 0, 0) };
+        var footer = new DockPanel();
         DockPanel.SetDock(copyPrimaryButton, Dock.Right);
         footer.Children.Add(copyPrimaryButton);
         footer.Children.Add(footerHint);
+
+        var footerBar = new Border
+        {
+            BorderBrush = Palette.Brush("Rs.Stroke"),
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Padding = new Thickness(14, 8, 14, 8),
+            MinHeight = 46,
+            Child = footer,
+        };
+
+        var bodyGrid = new Grid { Margin = new Thickness(14, 0, 14, 6) };
+        bodyGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        bodyGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        bodyGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        bodyGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        Grid.SetRow(sourceCard, 0);
+        Grid.SetRow(langBar, 1);
+        Grid.SetRow(guidanceHost, 2);
+        Grid.SetRow(cardsScroll, 3);
+        bodyGrid.Children.Add(sourceCard);
+        bodyGrid.Children.Add(langBar);
+        bodyGrid.Children.Add(guidanceHost);
+        bodyGrid.Children.Add(cardsScroll);
+
+        var rightPane = new Grid();
+        rightPane.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        rightPane.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        rightPane.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Grid.SetRow(topBar, 0);
+        Grid.SetRow(bodyGrid, 1);
+        Grid.SetRow(footerBar, 2);
+        rightPane.Children.Add(topBar);
+        rightPane.Children.Add(bodyGrid);
+        rightPane.Children.Add(footerBar);
+
+        imagePane = new ComparisonImagePane();
+        imagePane.SetImage(capturedImage);
+
+        imagePaneColumn = new ColumnDefinition { Width = new GridLength(0) };
+        var shellGrid = new Grid();
+        shellGrid.ColumnDefinitions.Add(imagePaneColumn);
+        shellGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(imagePane, 0);
+        Grid.SetColumn(rightPane, 1);
+        shellGrid.Children.Add(imagePane);
+        shellGrid.Children.Add(rightPane);
 
         Content = new Border
         {
@@ -372,11 +458,12 @@ internal sealed class TranslationCard : Window
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(12),
             Margin = new Thickness(12),
-            Child = new StackPanel { Margin = new Thickness(14, 12, 14, 12), Children = { topBar, sourceCard, langBar, guidanceHost, cardsScroll, footer } },
+            Child = shellGrid,
             Effect = new DropShadowEffect { BlurRadius = 20, ShadowDepth = 3, Opacity = 0.25, Direction = 270 },
         };
 
         UpdatePinVisual();
+        ApplyComparisonPaneLayout(clamp: false);
         UpdateLanguageLabels(ResolveEffectiveTarget(initialText));
         UpdateGuidanceBanner(initialText);
 
@@ -548,6 +635,43 @@ internal sealed class TranslationCard : Window
         try { Close(); } catch (InvalidOperationException) { }
     }
 
+    private void ToggleImagePane()
+    {
+        if (capturedImage is null) return;
+        showsImagePanePreference = !showsImagePanePreference;
+        setShowsImagePane?.Invoke(showsImagePanePreference);
+        ApplyComparisonPaneLayout(clamp: true);
+    }
+
+    private void ApplyComparisonPaneLayout(bool clamp)
+    {
+        var hasImage = capturedImage is not null;
+        var expanded = ComparisonWindowLayout.EffectiveShowsImagePane(hasImage, showsImagePanePreference);
+        imageToggleButton.Visibility = hasImage ? Visibility.Visible : Visibility.Collapsed;
+        imageToggleLabel.Text = L10n.T(expanded ? "compare.hideImage" : "compare.showImage");
+        imageToggleIcon.Foreground = Palette.Brush(expanded ? "Rs.Accent" : "Rs.TextMuted");
+        imagePane.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
+        imagePaneColumn.Width = expanded ? new GridLength(ComparisonWindowLayout.ImagePaneWidth) : new GridLength(0);
+
+        if (expanded)
+        {
+            SizeToContent = SizeToContent.Manual;
+            Width = ComparisonWindowLayout.ExpandedWidth;
+            Height = ComparisonWindowLayout.ExpandedHeight;
+            cardsScroll.MaxHeight = double.PositiveInfinity;
+        }
+        else
+        {
+            Width = ComparisonWindowLayout.CompactWidth;
+            Height = double.NaN;
+            SizeToContent = SizeToContent.Height;
+            cardsScroll.MaxHeight = 360;
+        }
+
+        if (clamp)
+            Dispatcher.BeginInvoke(ClampWithinWorkArea, DispatcherPriority.Loaded);
+    }
+
     private async Task ResnipFlowAsync()
     {
         if (resnipAsync is null || isResnipping) return;
@@ -561,6 +685,12 @@ internal sealed class TranslationCard : Window
             if (isClosing) return;
             if (shot is null) { Show(); Activate(); return; }
             sourceAppName = shot.SourceAppName;
+            if (shot.Image is not null)
+            {
+                capturedImage = shot.Image;
+                imagePane.SetImage(shot.Image);
+                ApplyComparisonPaneLayout(clamp: false);
+            }
             sourceBox.Text = shot.Text;
             lastTranslatedText = shot.Text.Trim();
             isSourceDirty = false;
@@ -580,6 +710,12 @@ internal sealed class TranslationCard : Window
         {
             if (activePopup is { IsOpen: true }) { CloseActivePopup(); e.Handled = true; return; }
             SafeClose();
+            e.Handled = true;
+            return;
+        }
+        if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key == Key.J)
+        {
+            MergeLineBreaksAndRetranslate();
             e.Handled = true;
             return;
         }

@@ -229,7 +229,7 @@ internal sealed class ClipboardPanelViewModel : Observable
 
     public bool HasSelection => selected is not null;
     public bool CanEdit => selected is not null && library.ImagePathOf(selected.Item) is not null;
-    public bool CanTag => selected?.Item is ClipFeedItem;
+    public bool CanTag => selected is not null;
 
     public string? PreviewText => selected?.Item switch
     {

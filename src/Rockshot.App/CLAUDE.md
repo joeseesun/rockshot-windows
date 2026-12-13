@@ -23,8 +23,8 @@ Capture/SelectionMagnifier.cs: 选区放大镜控件（17×17 像素 8× 放大�
 Capture/CountdownWindow.cs: 延时截图倒计时，Esc 取消
 Capture/CaptureService.cs: 区域、全屏、窗口、重复区域、延时、选文字、取色；选区期间隐藏自家浮层
 Capture/ImageCodec.cs: PNG/JPEG 用 WPF 编码，WebP 用 SkiaSharp；解码、缩略图、像素格式规范化
-Capture/ScrollingCapture.cs: 滚动长截图会话：光标移到区域中心发滚轮，等画面静止抓帧交给 ScrollStitcher；到底、连续失配、Esc、点完成即结束
-Capture/FloatingBar.cs: 滚动截图、录屏与粘贴栈共用的深色胶囊控制条（状态、电平表、按钮、可点的提醒行），不抢焦点、排除截屏，摆在区域外侧或屏幕底部
+Capture/ScrollingCapture.cs: 滚动长截图会话：安全内点自动滚动与暂停切换、高对比深色胶囊 HUD（实时高度 + [自动滚动/暂停] | [取消] [完成并标注] [完成]），支持手动补滚与完成即标注
+Capture/FloatingBar.cs: 滚动截图、录屏与粘贴栈共用的高对比深色胶囊控制条（状态点、状态文字、电平表、零抖动分组按钮与分割线、可点的提醒行），不抢焦点、排除截屏，摆在区域外侧或屏幕底部
 Capture/PostCaptureHandler.cs: 截图后续：快门声、按模板命名保存或放临时目录、复制、入历史、请求快速访问或标注
 Clipboard/ClipboardIO.cs: 读取剪贴板为 ClipboardSnapshot（尊重排除格式与来源过滤规则）；写入（含表格 TSV+CF_HTML）并用序号区分抑制回写与主动入库
 Clipboard/ClipboardMonitor.cs: AddClipboardFormatListener + 120 ms 去抖；支持暂停、30 分钟定时自动恢复、忽略下一次与 ClipboardCapturePolicy 准入过滤
@@ -42,7 +42,8 @@ Recording/AudioMixer.cs: NAudio WASAPI 系统声音（loopback）与麦克风，
 Recording/RegionFrame.cs: 录制区域外圈虚线框，鼠标穿透、排除截屏
 Translate/TranslationService.cs: 翻译与模型探测网络层：支持 TranslateWithEngineAsync 多服务并发与 64 条 LRU 缓存；Google gtx 直连失败按 280 字句界无损走中转、Index-Translate 35B、OpenAI 兼容 Chat 与 Anthropic 原生 /v1/messages（含 OpenCode 会话头、Magpie 本机免 Key、凭据管理器与环境变量 Key 回退）；oauth: 账号凭据改走 Codex / ChatGPT Responses SSE 与账号模型目录；DiscoverModelsAsync 与 1.2s 本机存活探测
 Translate/TranslationOAuthService.cs: 浏览器一键授权 I/O 壳层：TcpListener 环回监听（TokenDance / OpenRouter 临时端口，Codex / ChatGPT 固定 1455），取消即 Stop 释放端口，非回调路径回 404；唤起浏览器、HTTP 令牌交换；SemaphoreSlim 互斥刷新临期 3 分钟的 oauth: 凭据并回写凭据库
-Translate/TranslationCard.cs: Bob 式轻量悬浮翻译窗：钉住常驻（Ctrl+P）/失焦即走、重新截图（Ctrl+R）、多服务并列卡片、译文自然语音朗读、展开原文编辑/合并换行/抽屉内朗读、会话级目标语言切换与全局互译对菜单、同语种目标引导横幅、Ctrl+Enter 复制首条译文并关闭；支持从 OCR 结果窗原地继承钉住态打开
+Translate/TranslationCard.cs: Bob 式双栏对照悬浮翻译窗：可折叠左侧原图缩放预览（持久化记住偏好）、钉住常驻（Ctrl+P）/失焦即走、重新截图（Ctrl+R）、多服务并列卡片独立滚动、译文自然语音朗读、展开原文编辑/合并换行（Ctrl+Shift+J）/抽屉内朗读、会话级目标语言切换与全局互译对菜单、同语种目标引导横幅、Ctrl+Enter 复制首条译文并关闭；支持从 OCR 结果窗带原图原地接力打开
+Translate/ComparisonImagePane.cs: OCR 与截图翻译共用的左侧可缩放原图预览区（Ctrl+滚轮缩放、拖拽平移、双击切换适应/100%、底栏像素尺寸与缩放控制并与右侧页脚对齐）
 Translate/TranslationCardChrome.cs: 悬浮翻译窗的视觉配件：单服务结果卡片视图（含朗读/复制）、会话目标与默认互译对浮层菜单、同语种目标引导胶囊横幅、零悬停抖动按钮构造器
 Translate/TranslationSpeechPlayer.cs: 自然神经语音朗读器：按句分片请求并缓存 Google Neural TTS MP3 经 WPF MediaPlayer 播放，离线或受阻回退本机 SpeechSynthesizer，关窗自动停止
 Composer/ComposerRenderer.cs: 拼图工作室像素层：拼接条带、Bento 卡片（阴影、角标、步骤箭头、前后分割线）、长图切页（渐变框与页码）、切片用灰度行
@@ -60,11 +61,11 @@ Annotate/MockupWindow.cs: Mockup：离屏 Viewport3D 把成图放到 3D 倾斜�
 Annotate/AnnotateRenderer.cs: 把文档渲染为位图（导出与预览同一条路径，支持隐藏编辑中对象杜绝重影），渲染背景胶囊与自动反差描边文字、直/弯/锥形与反差描边箭头、4 款打码样式、序号指针箭头、PatchAnnotation 与渐变预设
 Annotate/AnnotateCanvas.cs: 交互画布主文件：工具状态机、文字与原位改字交互、序号拖出指针箭头、Ctrl+D 复制、方向键微调、图像旋转/翻转与撤销重做
 Annotate/AnnotateCanvas.Handles.cs: 交互画布手柄分部：框选八方向缩放手柄、直线/曲线箭头起终点与贝塞尔控制点手柄、文字四角等比缩放与右边换宽手柄、序号指针尖端手柄与悬停光标
-Annotate/AnnotateWindow.cs: 标注窗口主文件：主工具栏、原位改字入口、颜色/线宽、背景、印章与水印面板、自动打码菜单、复制/贴图/保存/另存为、Esc 逐层退出与未保存提示
+Annotate/AnnotateWindow.cs: 标注窗口主文件：主工具栏、原位改字入口、颜色/线宽、背景、印章与水印面板、自动打码菜单、Snipaste/微信风格快捷复制（无选中对象 Ctrl+C 复制成图并即时反馈、空闲态 Enter/Ctrl+Enter 复制成图并关闭）、贴图/保存/另存为、Esc 逐层退出与未保存提示
 Annotate/AnnotateWindow.TextEdit.cs: 标注窗口分部：上下文文字样式条接线、原位改字调度、无重影多行内联 TextBox 生命周期（Enter 换行 / Ctrl+Enter 提交 / Esc 取消）
 Annotate/AutoRedactor.cs: 自动打码执行者：OCR 与人脸 → Core 算区域 → 一次 Commit 加模糊框，跳过已盖住的区域
 Ocr/OcrService.cs: Windows.Media.Ocr 识别（按系统语言选引擎），RecognizeLinesAsync 输出原图像素的单词框；ZXing 二维码解码
-Ocr/OcrResultCard.cs: OCR 可编辑结果悬浮窗：0ms 识别中骨架屏、钉住/防误丢失焦守卫、选区感知复制、合并断行（Ctrl+Shift+J）、还原原文、内置表格/代码/链接动作条、一键原地接力翻译卡片（Ctrl+T）
+Ocr/OcrResultCard.cs: OCR 可编辑双栏对照悬浮窗：可折叠左侧原图缩放预览、0ms 识别中骨架屏、钉住/防误丢失焦守卫、选区感知复制、合并断行（Ctrl+Shift+J）、还原原文、内置表格/代码/链接动作条、带原图一键原地接力翻译卡片（Ctrl+T）
 Ocr/FaceService.cs: Windows.Media.FaceAnalysis 人脸检测，Gray8 输入，大图缩小后换算回原图
 Settings/SettingsWindow.cs: 单例设置窗口，七个页面，修改即保存；支持直接滚动定位到截图页「文字识别（OCR）」与「截图翻译」区域
 Settings/SettingsTranslateControls.cs: 截图页「截图翻译」渐进式披露卡片工厂：首屏互译语言行、默认服务单选、本机在线横幅、按需展开的常用推荐大模型快捷配置（免 Key 自动隐藏密钥框，账号预设换成登录行）与默认折叠的「高级翻译选项」抽屉；Loaded 探测本机服务，未配置接口时自动选中在线预设并填模型；Unloaded 与切换预设取消授权和探测

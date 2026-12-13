@@ -95,6 +95,7 @@ public sealed class RockshotConfig
         public int DelayedCaptureSeconds { get; set; } = 3;
         public bool ShowMagnifier { get; set; } = true;
         public bool ShowShortcutTips { get; set; } = true;
+        public bool ComparisonWindowShowsImagePane { get; set; } = true;
     }
 
     /// <summary>[recording] 段，键与 macOS 同名。format 只认 mp4（mac 的 mov 读到时按 mp4 处理）。</summary>
