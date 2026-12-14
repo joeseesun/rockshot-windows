@@ -189,6 +189,7 @@ internal sealed class SettingsWindow : Window
             SettingsControls.Text(L10n.T("settings.namingTemplate"), L10n.T("settings.namingHint"), C.Capture.ScreenshotTemplate,
                 v => { C.Capture.ScreenshotTemplate = v.Trim().Length == 0 ? CaptureNaming.DefaultScreenshotTemplate : v.Trim(); Save(); UpdatePreview(); }, preview),
             SettingsControls.Toggle(L10n.T("settings.showCursor"), null, C.Capture.ShowCursor, v => { C.Capture.ShowCursor = v; Save(); }),
+            SettingsControls.Toggle(L10n.T("settings.includeRockshot"), L10n.T("settings.includeRockshotHint"), C.Capture.IncludeRockshotInScreenshots, v => { C.Capture.IncludeRockshotInScreenshots = v; Save(); }),
             SettingsControls.Toggle(L10n.T("settings.showMagnifier"), null, C.Capture.ShowMagnifier, v => { C.Capture.ShowMagnifier = v; Save(); }),
             SettingsControls.Toggle(L10n.T("settings.showShortcutTips"), L10n.T("settings.showShortcutTipsHint"), C.Capture.ShowShortcutTips, v => { C.Capture.ShowShortcutTips = v; Save(); }),
             SettingsControls.Choice(L10n.T("settings.delay"), null,

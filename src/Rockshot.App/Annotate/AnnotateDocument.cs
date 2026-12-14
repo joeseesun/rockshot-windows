@@ -251,6 +251,7 @@ internal sealed class AnnotateDocument
     /// <summary>底图的亮度、对比度、滤镜等调整；只影响显示与导出，不改 Base。</summary>
     public ImageAdjustments Adjustments { get; set; } = ImageAdjustments.Identity;
     private (ImageAdjustments Key, BitmapSource Image)? adjusted;
+    private (BitmapSource Base, Int32Rect Area, bool HasSolidEdges, (byte R, byte G, byte B) EdgeColor)? edgeAnalysisCache;
 
     public AnnotateDocument(BitmapSource image) => Base = image;
 
@@ -274,15 +275,56 @@ internal sealed class AnnotateDocument
 
     public Int32Rect ImageArea => Crop ?? new Int32Rect(0, 0, Base.PixelWidth, Base.PixelHeight);
 
-    /// <summary>导出尺寸：裁剪区加背景补边。</summary>
+    /// <summary>导出尺寸：由 BackdropStudioMath 统一计算，覆盖 Padding / Inset / WindowChrome / AspectRatio。</summary>
     public Size OutputSize
     {
         get
         {
-            var a = ImageArea;
-            var pad = Background.Enabled ? Background.Padding * 2 : 0;
-            return new Size(a.Width + pad, a.Height + pad);
+            var layout = ComputeBackdropLayout();
+            return new Size(layout.CanvasWidth, layout.CanvasHeight);
         }
+    }
+
+    internal (bool HasSolidEdges, (byte R, byte G, byte B) EdgeColor) AnalyzeOuterEdges(Int32Rect area)
+    {
+        if (edgeAnalysisCache is { } cached && ReferenceEquals(cached.Base, Base) && cached.Area == area)
+            return (cached.HasSolidEdges, cached.EdgeColor);
+
+        var w = Math.Clamp(area.Width, 0, Math.Max(0, Base.PixelWidth - area.X));
+        var h = Math.Clamp(area.Height, 0, Math.Max(0, Base.PixelHeight - area.Y));
+        if (w < 4 || h < 4)
+            return (false, (255, 255, 255));
+
+        var src = Base.Format == PixelFormats.Bgra32 ? Base : new FormatConvertedBitmap(Base, PixelFormats.Bgra32, null, 0);
+        var stride = w * 4;
+        var px = new byte[stride * h];
+        src.CopyPixels(new Int32Rect(area.X, area.Y, w, h), px, stride, 0);
+        var solid = BackdropStudioMath.HasSolidOuterEdges(px, w, h);
+        var edge = BackdropStudioMath.SampleEdgeColor(px, w, h);
+        edgeAnalysisCache = (Base, area, solid, edge);
+        return (solid, edge);
+    }
+
+    internal BackdropLayout ComputeBackdropLayout(bool showFullImage = false)
+    {
+        var area = showFullImage ? new Int32Rect(0, 0, Base.PixelWidth, Base.PixelHeight) : ImageArea;
+        if (showFullImage || !Background.Enabled)
+        {
+            return BackdropStudioMath.ComputeLayout(
+                area.Width, area.Height, enabled: false, 0, 0, 0, false, BackdropAspectRatio.Auto);
+        }
+
+        var hasSolid = Background.Inset > 0 && AnalyzeOuterEdges(area).HasSolidEdges;
+        return BackdropStudioMath.ComputeLayout(
+            area.Width,
+            area.Height,
+            enabled: true,
+            padding: Background.Padding,
+            cornerRadius: Background.CornerRadius,
+            inset: Background.Inset,
+            hasWindowChrome: Background.WindowChrome,
+            aspectRatio: Background.AspectRatio,
+            hasSolidEdges: hasSolid);
     }
 
     public int NextCounter => Items.OfType<CounterAnnotation>().Select(c => c.Number).DefaultIfEmpty(0).Max() + 1;

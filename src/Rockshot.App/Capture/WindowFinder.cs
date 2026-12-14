@@ -25,8 +25,8 @@ internal static class WindowFinder
         "NotifyIconOverflowWindow", "TopLevelWindowForOverflowXamlIsland", "XamlExplorerHostIslandWindow",
     };
 
-    /// <summary>可见顶层窗口，前到后。</summary>
-    public static List<WindowCandidate> List()
+    /// <summary>可见顶层窗口，前到后。includeSelf 为 true 时允许吸附 Rockshot 自身窗口（跳过防截屏浮层）。</summary>
+    public static List<WindowCandidate> List(bool includeSelf = false)
     {
         var self = Environment.ProcessId;
         var result = new List<WindowCandidate>();
@@ -34,7 +34,7 @@ internal static class WindowFinder
         {
             if (!Native.IsWindowVisible(hWnd) || Native.IsIconic(hWnd) || Native.IsCloaked(hWnd)) return true;
             Native.GetWindowThreadProcessId(hWnd, out var pid);
-            if (pid == self) return true;
+            if (pid == self && (!includeSelf || Native.IsExcludedFromCapture(hWnd))) return true;
             if (IgnoredClasses.Contains(Native.ClassName(hWnd))) return true;
             var ex = Native.GetWindowLong(hWnd, Native.GWL_EXSTYLE);
             var title = Native.WindowTitle(hWnd);
@@ -47,12 +47,12 @@ internal static class WindowFinder
         return result;
     }
 
-    public static WindowCandidate? Foreground()
+    public static WindowCandidate? Foreground(bool includeSelf = false)
     {
         var hWnd = Native.GetAncestor(Native.GetForegroundWindow(), Native.GA_ROOT);
         if (hWnd == IntPtr.Zero) return null;
         Native.GetWindowThreadProcessId(hWnd, out var pid);
-        if (pid == Environment.ProcessId) return null;
+        if (pid == Environment.ProcessId && (!includeSelf || Native.IsExcludedFromCapture(hWnd))) return null;
         if (IgnoredClasses.Contains(Native.ClassName(hWnd))) return null;
         var r = Native.VisibleBounds(hWnd);
         return new WindowCandidate(hWnd, new Int32Rect(r.Left, r.Top, r.Width, r.Height), Native.WindowTitle(hWnd), Native.ProcessPath(hWnd));

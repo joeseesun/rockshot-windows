@@ -107,6 +107,7 @@ public sealed class ConfigStore
             _ => ImageFormat.Png,
         }, "png", "jpeg", "jpg", "webp", "heic", "avif");
         r.Bool("capture.screenshot", "show_cursor", v => c.Capture.ShowCursor = v);
+        r.Bool("capture.screenshot", "include_rockshot", v => c.Capture.IncludeRockshotInScreenshots = v);
         r.Int("capture.screenshot", "delayed_capture_seconds", v => c.Capture.DelayedCaptureSeconds = v, 1, 60);
         r.Bool("capture.screenshot", "show_magnifier_by_default", v => c.Capture.ShowMagnifier = v);
         r.Bool("capture.screenshot", "show_shortcut_tips", v => c.Capture.ShowShortcutTips = v);
@@ -215,6 +216,7 @@ public sealed class ConfigStore
         Set(doc, "capture.naming", "screenshot_template", c.Capture.ScreenshotTemplate);
         Set(doc, "capture.screenshot", "format", c.Capture.Format.ToString().ToLowerInvariant());
         Set(doc, "capture.screenshot", "show_cursor", c.Capture.ShowCursor);
+        Set(doc, "capture.screenshot", "include_rockshot", c.Capture.IncludeRockshotInScreenshots);
         Set(doc, "capture.screenshot", "delayed_capture_seconds", (long)c.Capture.DelayedCaptureSeconds);
         Set(doc, "capture.screenshot", "show_magnifier_by_default", c.Capture.ShowMagnifier);
         Set(doc, "capture.screenshot", "show_shortcut_tips", c.Capture.ShowShortcutTips);

@@ -1,10 +1,11 @@
 /**
- * [INPUT]: 依赖 Annotate/AnnotateDocument、Annotate/BackgroundStyle、Annotate/AnnotateExtras、Rockshot.Core.Annotate（TextAnnotationRules、ContrastHalo、LineDashRules、ArrowGeometryMath、RedactionPixelOps）
- * [OUTPUT]: AnnotateRenderer（Draw、DrawAnnotation、Pixelate、Export）、BackgroundStyle 与渐变预设
+ * [INPUT]: 依赖 Annotate/AnnotateDocument、Annotate/BackgroundStyle、Annotate/AnnotateExtras、Rockshot.Core.Annotate（BackdropStudioMath、TextAnnotationRules、ContrastHalo、LineDashRules、ArrowGeometryMath、RedactionPixelOps）
+ * [OUTPUT]: AnnotateRenderer（Draw、DrawAnnotation、Pixelate、Export）、BackgroundStyle（美化引擎 2.0 参数与渐变/纹理/壁纸/纯色/光影/比例/Inset/环境投影渲染）
  * [POS]: 标注的唯一渲染器。画布预览与导出共用 Draw，保证所见即所得（对应 macOS「同一个渲染器」原则）。
  *        支持虚线框/线、直/弯与经典/锥形反差描边箭头、带指针箭头的序号标、四种打码（马赛克/高斯/骨架屏/纯色）、多行文字胶囊与原位改字补丁。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
+using System.IO;
 using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Media;
@@ -13,10 +14,32 @@ using Rockshot.Core.Annotate;
 
 namespace Rockshot.App.Annotate;
 
-/// <summary>截图背景：渐变补边、圆角、阴影。参数名与 macOS 版一致。</summary>
-internal sealed record BackgroundStyle(bool Enabled, int Preset, int Padding, double CornerRadius, bool Shadow)
+/// <summary>截图背景：支持渐变/影棚纹理/壁纸/纯色、光影遮罩、画布比例、Inset 同心内圆角、窗口顶栏与环境染色投影。</summary>
+internal sealed record BackgroundStyle(
+    bool Enabled,
+    int Preset,
+    int Padding,
+    double CornerRadius,
+    bool Shadow,
+    BackdropSourceKind SourceKind = BackdropSourceKind.Gradient,
+    BackdropPatternKind Pattern = BackdropPatternKind.Dots,
+    BackdropLightingKind Lighting = BackdropLightingKind.None,
+    string SolidHex = "#1E293B",
+    string? WallpaperPath = null,
+    WallpaperFitMode WallpaperFit = WallpaperFitMode.Fill,
+    double WallpaperBlur = 0,
+    double WallpaperDim = 0,
+    BackdropAspectRatio AspectRatio = BackdropAspectRatio.Auto,
+    int Inset = 0,
+    bool WindowChrome = false,
+    bool AmbientShadow = false)
 {
     public static readonly BackgroundStyle None = new(false, 0, 64, 12, true);
+
+    public static readonly string[] SolidPresets =
+    [
+        "#1E293B", "#0F172A", "#F8FAFC", "#FAF7F2", "#312E81", "#064E3B", "#7C2D12", "#831843",
+    ];
 
     /// <summary>渐变预设：左上 → 右下。</summary>
     public static readonly (Color From, Color To)[] Presets =
@@ -33,31 +56,61 @@ internal sealed record BackgroundStyle(bool Enabled, int Preset, int Padding, do
 internal static class AnnotateRenderer
 {
     private static readonly ConditionalWeakTable<BitmapSource, Dictionary<(Rect Rect, BlurStyle Style), BitmapSource>> BlurCache = new();
+    private static readonly Dictionary<(string Path, int BlurRadius), BitmapSource> WallpaperCache = new();
     private static readonly SolidColorBrush SolidRedactionBrush = FreezeBrush(Color.FromRgb(0x1E, 0x29, 0x3B));
 
     /// <summary>
-    /// 画整份文档。原点是导出图左上角；底图像素 (x, y) 落在 (x - crop.X + pad, y - crop.Y + pad)。
+    /// 画整份文档。原点是导出图左上角；支持 Backdrop Studio 2.0 统一布局计算。
     /// showFullImage 为 true 时（裁剪工具中）忽略裁剪与背景，画整张底图；hidden 跳过正在内联编辑的标注避免重影。
     /// </summary>
     public static void Draw(DrawingContext dc, AnnotateDocument doc, bool showFullImage = false, Annotation? live = null, Annotation? hidden = null)
     {
         var area = showFullImage ? new Int32Rect(0, 0, doc.Base.PixelWidth, doc.Base.PixelHeight) : doc.ImageArea;
         var bg = showFullImage ? BackgroundStyle.None : doc.Background;
-        var pad = bg.Enabled ? bg.Padding : 0;
-        var imageRect = new Rect(pad, pad, area.Width, area.Height);
+        var layout = doc.ComputeBackdropLayout(showFullImage);
+        var canvasRect = new Rect(0, 0, layout.CanvasWidth, layout.CanvasHeight);
+        var cardRect = new Rect(layout.CardRect.X, layout.CardRect.Y, layout.CardRect.Width, layout.CardRect.Height);
+        var imageRect = new Rect(layout.ImageRect.X, layout.ImageRect.Y, layout.ImageRect.Width, layout.ImageRect.Height);
 
         if (bg.Enabled)
         {
-            var (from, to) = BackgroundStyle.Presets[Math.Clamp(bg.Preset, 0, BackgroundStyle.Presets.Length - 1)];
-            var gradient = new LinearGradientBrush(from, to, new Point(0, 0), new Point(1, 1));
-            gradient.Freeze();
-            dc.DrawRectangle(gradient, null, new Rect(0, 0, area.Width + pad * 2, area.Height + pad * 2));
-            if (bg.Shadow) DrawSoftShadow(dc, imageRect, bg.CornerRadius);
+            var shadowRgb = DrawBackdrop(dc, canvasRect, bg);
+            if (bg.Shadow)
+            {
+                var tint = bg.AmbientShadow
+                    ? BackdropStudioMath.AmbientShadowRgb(shadowRgb.R, shadowRgb.G, shadowRgb.B)
+                    : ((byte)0, (byte)0, (byte)0);
+                DrawSoftShadow(dc, cardRect, layout.OuterCornerRadius, tint);
+            }
+
+            if (bg.WindowChrome || layout.Inset > 0)
+            {
+                var cardFill = bg.Inset > 0
+                    ? doc.AnalyzeOuterEdges(area).EdgeColor
+                    : ((byte)0x1E, (byte)0x24, (byte)0x30);
+                var cardColor = Color.FromRgb(cardFill.Item1, cardFill.Item2, cardFill.Item3);
+                dc.DrawRoundedRectangle(FreezeBrush(cardColor), null, cardRect, layout.OuterCornerRadius, layout.OuterCornerRadius);
+
+                if (bg.WindowChrome)
+                {
+                    dc.PushClip(new RectangleGeometry(cardRect, layout.OuterCornerRadius, layout.OuterCornerRadius));
+                    var headerColor = BackdropStudioMath.IsLightRgb(cardColor.R, cardColor.G, cardColor.B)
+                        ? Color.FromRgb(0xF1, 0xF5, 0xF9)
+                        : Color.FromRgb(0x1E, 0x24, 0x30);
+                    dc.DrawRectangle(FreezeBrush(headerColor), null, new Rect(cardRect.X, cardRect.Y, cardRect.Width, layout.HeaderHeight));
+                    Color[] dots = [Color.FromRgb(0xEF, 0x44, 0x44), Color.FromRgb(0xF5, 0x9E, 0x0B), Color.FromRgb(0x22, 0xC5, 0x5E)];
+                    for (var i = 0; i < dots.Length; i++)
+                    {
+                        dc.DrawEllipse(FreezeBrush(dots[i]), null, new Point(cardRect.X + 18 + i * 20, cardRect.Y + layout.HeaderHeight * 0.5), 5.5, 5.5);
+                    }
+                    dc.Pop();
+                }
+            }
         }
 
-        var radius = bg.Enabled ? bg.CornerRadius : 0;
-        dc.PushClip(new RectangleGeometry(imageRect, radius, radius));
-        dc.PushTransform(new TranslateTransform(pad - area.X, pad - area.Y));
+        var innerRadius = bg.Enabled ? layout.InnerCornerRadius : 0;
+        dc.PushClip(new RectangleGeometry(imageRect, innerRadius, innerRadius));
+        dc.PushTransform(new TranslateTransform(imageRect.X - area.X, imageRect.Y - area.Y));
         var items = live is null ? doc.Items : [.. doc.Items, live];
         var blurs = items.OfType<BoxAnnotation>().Where(b => b.Kind == BoxKind.Blur).ToList();
         // 底图连同打码一起画；放大镜也用这一步，打码区域在镜片里同样不可逆隐藏
@@ -80,6 +133,11 @@ internal static class AnnotateRenderer
 
         dc.Pop();
         dc.Pop();
+
+        if (bg.Enabled && bg.Lighting != BackdropLightingKind.None)
+        {
+            DrawLightingOverlay(dc, canvasRect, bg.Lighting);
+        }
     }
 
     public static void DrawAnnotation(DrawingContext dc, Annotation a)
@@ -275,14 +333,262 @@ internal static class AnnotateRenderer
     private static Brush ContrastText(Color c) =>
         0.299 * c.R + 0.587 * c.G + 0.114 * c.B > 170 ? Brushes.Black : Brushes.White;
 
-    private static void DrawSoftShadow(DrawingContext dc, Rect rect, double radius)
+    private static (byte R, byte G, byte B) DrawBackdrop(DrawingContext dc, Rect canvasRect, BackgroundStyle bg)
+    {
+        var (from, to) = BackgroundStyle.Presets[Math.Clamp(bg.Preset, 0, BackgroundStyle.Presets.Length - 1)];
+        var baseRgb = ((byte)((from.R + to.R) / 2), (byte)((from.G + to.G) / 2), (byte)((from.B + to.B) / 2));
+
+        switch (bg.SourceKind)
+        {
+            case BackdropSourceKind.Solid:
+            {
+                if (BackdropStudioMath.TryParseHexColor(bg.SolidHex, out var r, out var g, out var b))
+                {
+                    dc.DrawRectangle(FreezeBrush(Color.FromRgb(r, g, b)), null, canvasRect);
+                    baseRgb = (r, g, b);
+                }
+                else
+                {
+                    dc.DrawRectangle(FreezeBrush(from), null, canvasRect);
+                }
+                break;
+            }
+            case BackdropSourceKind.Pattern:
+            {
+                var spec = BackdropStudioMath.PresetFor(bg.Pattern);
+                var (br, bgc, bb) = BackdropStudioMath.UnpackRgb(spec.BackgroundRgb);
+                var (ir, ig, ib) = BackdropStudioMath.UnpackRgb(spec.InkRgb);
+                dc.DrawRectangle(FreezeBrush(Color.FromRgb(br, bgc, bb)), null, canvasRect);
+                var inkBrush = FreezeBrush(Color.FromArgb((byte)Math.Clamp((int)Math.Round(spec.InkAlpha * 255), 8, 220), ir, ig, ib));
+                DrawProceduralPattern(dc, canvasRect, spec, inkBrush);
+                baseRgb = (br, bgc, bb);
+                break;
+            }
+            case BackdropSourceKind.Wallpaper when !string.IsNullOrWhiteSpace(bg.WallpaperPath) && File.Exists(bg.WallpaperPath):
+            {
+                var wp = LoadWallpaper(bg.WallpaperPath!, (int)Math.Round(Math.Clamp(bg.WallpaperBlur, 0, 24)));
+                if (wp is not null)
+                {
+                    dc.DrawRectangle(FreezeBrush(Color.FromRgb(0x0F, 0x17, 0x2A)), null, canvasRect);
+                    dc.PushClip(new RectangleGeometry(canvasRect));
+                    if (bg.WallpaperFit == WallpaperFitMode.Tile)
+                    {
+                        var tileBrush = new ImageBrush(wp)
+                        {
+                            TileMode = TileMode.Tile,
+                            Viewport = new Rect(0, 0, wp.PixelWidth, wp.PixelHeight),
+                            ViewportUnits = BrushMappingMode.Absolute,
+                        };
+                        tileBrush.Freeze();
+                        dc.DrawRectangle(tileBrush, null, canvasRect);
+                    }
+                    else
+                    {
+                        var dest = BackdropStudioMath.ComputeWallpaperRect(canvasRect.Width, canvasRect.Height, wp.PixelWidth, wp.PixelHeight, bg.WallpaperFit);
+                        dc.DrawImage(wp, new Rect(dest.X, dest.Y, dest.Width, dest.Height));
+                    }
+                    if (bg.WallpaperDim > 0.005)
+                    {
+                        var alpha = (byte)Math.Clamp((int)Math.Round(bg.WallpaperDim * 255), 0, 200);
+                        dc.DrawRectangle(FreezeBrush(Color.FromArgb(alpha, 0, 0, 0)), null, canvasRect);
+                    }
+                    dc.Pop();
+                    baseRgb = (20, 24, 38);
+                    break;
+                }
+                goto default;
+            }
+            default:
+            {
+                var gradient = new LinearGradientBrush(from, to, new Point(0, 0), new Point(1, 1));
+                gradient.Freeze();
+                dc.DrawRectangle(gradient, null, canvasRect);
+                break;
+            }
+        }
+        return baseRgb;
+    }
+
+    private static BitmapSource? LoadWallpaper(string path, int blurRadius)
+    {
+        var key = (path, blurRadius);
+        lock (WallpaperCache)
+        {
+            if (WallpaperCache.TryGetValue(key, out var cached))
+                return cached;
+        }
+        try
+        {
+            var bi = new BitmapImage();
+            bi.BeginInit();
+            bi.CacheOption = BitmapCacheOption.OnLoad;
+            bi.UriSource = new Uri(path, UriKind.Absolute);
+            bi.DecodePixelWidth = 1024;
+            bi.EndInit();
+            bi.Freeze();
+            BitmapSource result = bi;
+            if (blurRadius >= 1)
+            {
+                var bgra = result.Format == PixelFormats.Bgra32 ? result : new FormatConvertedBitmap(result, PixelFormats.Bgra32, null, 0);
+                var stride = bgra.PixelWidth * 4;
+                var px = new byte[stride * bgra.PixelHeight];
+                bgra.CopyPixels(px, stride, 0);
+                var blurred = RedactionPixelOps.ApplyGaussianBlur(px, bgra.PixelWidth, bgra.PixelHeight, blurRadius);
+                var outBmp = BitmapSource.Create(bgra.PixelWidth, bgra.PixelHeight, 96, 96, PixelFormats.Bgra32, null, blurred, stride);
+                outBmp.Freeze();
+                result = outBmp;
+            }
+            lock (WallpaperCache)
+            {
+                if (WallpaperCache.Count >= 6) WallpaperCache.Clear();
+                WallpaperCache[key] = result;
+            }
+            return result;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static void DrawProceduralPattern(DrawingContext dc, Rect bounds, BackdropPatternPreset spec, Brush inkBrush)
+    {
+        var step = Math.Max(8, spec.CellSize);
+        var pen = new Pen(inkBrush, Math.Max(0.8, spec.LineWidth));
+        pen.Freeze();
+        dc.PushClip(new RectangleGeometry(bounds));
+        switch (spec.Kind)
+        {
+            case BackdropPatternKind.Dots:
+                for (var y = step * 0.5; y < bounds.Height; y += step)
+                for (var x = step * 0.5; x < bounds.Width; x += step)
+                    dc.DrawEllipse(inkBrush, null, new Point(x, y), spec.LineWidth, spec.LineWidth);
+                break;
+            case BackdropPatternKind.Grid:
+                for (var x = 0.0; x <= bounds.Width; x += step) dc.DrawLine(pen, new Point(x, 0), new Point(x, bounds.Height));
+                for (var y = 0.0; y <= bounds.Height; y += step) dc.DrawLine(pen, new Point(0, y), new Point(bounds.Width, y));
+                break;
+            case BackdropPatternKind.Diagonal:
+                for (var d = -bounds.Height; d < bounds.Width + bounds.Height; d += step)
+                    dc.DrawLine(pen, new Point(d, 0), new Point(d + bounds.Height, bounds.Height));
+                break;
+            case BackdropPatternKind.Crosshatch:
+                for (var d = -bounds.Height; d < bounds.Width + bounds.Height; d += step)
+                {
+                    dc.DrawLine(pen, new Point(d, 0), new Point(d + bounds.Height, bounds.Height));
+                    dc.DrawLine(pen, new Point(d + bounds.Height, 0), new Point(d, bounds.Height));
+                }
+                break;
+            case BackdropPatternKind.Ripples:
+            {
+                var center = new Point(bounds.Width * 0.5, bounds.Height * 0.5);
+                var maxR = Math.Sqrt(bounds.Width * bounds.Width + bounds.Height * bounds.Height) * 0.65;
+                for (var r = step; r <= maxR; r += step)
+                    dc.DrawEllipse(null, pen, center, r, r);
+                break;
+            }
+            case BackdropPatternKind.Topo:
+                for (var y = step * 0.5; y < bounds.Height + step; y += step * 0.7)
+                {
+                    var g = new StreamGeometry();
+                    using (var ctx = g.Open())
+                    {
+                        ctx.BeginFigure(new Point(0, y), false, false);
+                        for (var x = 24.0; x <= bounds.Width + 24; x += 24)
+                            ctx.LineTo(new Point(x, y + Math.Sin(x * 0.015 + y * 0.03) * 14), true, false);
+                    }
+                    g.Freeze();
+                    dc.DrawGeometry(null, pen, g);
+                }
+                break;
+            case BackdropPatternKind.Paper:
+                for (var x = 0.0; x < bounds.Width; x += step)
+                    dc.DrawLine(pen, new Point(x, 0), new Point(x, bounds.Height));
+                break;
+            case BackdropPatternKind.Fluted:
+            {
+                for (var x = 0.0; x < bounds.Width; x += step)
+                {
+                    var band = new LinearGradientBrush(
+                        Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF),
+                        Color.FromArgb(0x00, 0x00, 0x00, 0x00),
+                        new Point(0, 0), new Point(1, 0));
+                    band.Freeze();
+                    dc.DrawRectangle(band, null, new Rect(x, 0, step * 0.55, bounds.Height));
+                }
+                break;
+            }
+        }
+        dc.Pop();
+    }
+
+    private static void DrawLightingOverlay(DrawingContext dc, Rect bounds, BackdropLightingKind lighting)
+    {
+        dc.PushClip(new RectangleGeometry(bounds));
+        switch (lighting)
+        {
+            case BackdropLightingKind.WindowFrame:
+            case BackdropLightingKind.Blinds:
+            {
+                var shade = FreezeBrush(Color.FromArgb(0x26, 0x05, 0x08, 0x10));
+                var rays = lighting == BackdropLightingKind.Blinds ? 8 : 3;
+                var stripW = bounds.Width / (rays * 1.4);
+                dc.PushTransform(new RotateTransform(-18, bounds.Width * 0.5, bounds.Height * 0.5));
+                for (var i = 0; i < rays; i++)
+                    dc.DrawRectangle(shade, null, new Rect(i * stripW * 1.5 - 40, -bounds.Height, stripW * 0.55, bounds.Height * 3));
+                dc.Pop();
+                break;
+            }
+            case BackdropLightingKind.Foliage:
+            {
+                var leaf = FreezeBrush(Color.FromArgb(0x1C, 0x04, 0x09, 0x08));
+                var spots = new[] { (0.14, 0.18, 0.18), (0.32, 0.08, 0.14), (0.78, 0.22, 0.20), (0.88, 0.72, 0.17), (0.18, 0.84, 0.16) };
+                foreach (var (fx, fy, fr) in spots)
+                    dc.DrawEllipse(leaf, null, new Point(bounds.Width * fx, bounds.Height * fy), bounds.Width * fr, bounds.Height * fr * 0.65);
+                break;
+            }
+            case BackdropLightingKind.StudioBeam:
+            {
+                var beam = new RadialGradientBrush(
+                    Color.FromArgb(0x38, 0xFF, 0xFA, 0xE6),
+                    Color.FromArgb(0x00, 0xFF, 0xFA, 0xE6))
+                {
+                    Center = new Point(0.22, 0.15), GradientOrigin = new Point(0.22, 0.15), RadiusX = 0.72, RadiusY = 0.72,
+                };
+                beam.Freeze();
+                dc.DrawRectangle(beam, null, bounds);
+                break;
+            }
+            case BackdropLightingKind.Prism:
+            {
+                var prism = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(1, 0.8),
+                    GradientStops =
+                    {
+                        new GradientStop(Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), 0.20),
+                        new GradientStop(Color.FromArgb(0x22, 0xEC, 0x48, 0x99), 0.45),
+                        new GradientStop(Color.FromArgb(0x22, 0x38, 0xBD, 0xF8), 0.60),
+                        new GradientStop(Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), 0.85),
+                    },
+                };
+                prism.Freeze();
+                dc.DrawRectangle(prism, null, bounds);
+                break;
+            }
+        }
+        dc.Pop();
+    }
+
+    private static void DrawSoftShadow(DrawingContext dc, Rect rect, double radius, (byte R, byte G, byte B) rgb)
     {
         for (var i = 8; i >= 1; i--)
         {
             var r = rect;
             r.Inflate(i * 1.5, i * 1.5);
             r.Offset(0, i * 1.2);
-            dc.DrawRoundedRectangle(FreezeBrush(Color.FromArgb((byte)(10 - i), 0, 0, 0)), null, r, radius + i, radius + i);
+            dc.DrawRoundedRectangle(FreezeBrush(Color.FromArgb((byte)(10 - i), rgb.R, rgb.G, rgb.B)), null, r, radius + i, radius + i);
         }
     }
 

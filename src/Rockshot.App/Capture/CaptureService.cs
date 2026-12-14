@@ -22,6 +22,7 @@ internal sealed class CaptureService
     private readonly Func<bool> showCursor;
     private readonly Func<bool> showMagnifier;
     private readonly Func<bool> showShortcutTips;
+    private readonly Func<bool> includeRockshot;
     private int shortcutTipCursor;
     private Int32Rect? lastArea;
     private bool busy;
@@ -29,11 +30,12 @@ internal sealed class CaptureService
     /// <summary>截图前隐藏、截图后恢复本应用的浮窗。</summary>
     public event Action<bool>? ChromeVisibilityRequested;
 
-    public CaptureService(Func<bool> showCursor, Func<bool> showMagnifier, Func<bool>? showShortcutTips = null)
+    public CaptureService(Func<bool> showCursor, Func<bool> showMagnifier, Func<bool>? showShortcutTips = null, Func<bool>? includeRockshot = null)
     {
         this.showCursor = showCursor;
         this.showMagnifier = showMagnifier;
         this.showShortcutTips = showShortcutTips ?? (() => true);
+        this.includeRockshot = includeRockshot ?? (() => false);
     }
 
     public bool HasLastArea => lastArea is not null;
@@ -44,7 +46,7 @@ internal sealed class CaptureService
     public async Task<IReadOnlyList<CaptureResult>> FullscreenAsync()
     {
         var screen = await FreezeAsync();
-        var app = WindowFinder.Foreground()?.AppName;
+        var app = WindowFinder.Foreground(includeRockshot())?.AppName;
         return screen.Monitors
             .Select(m => screen.Crop(m.Bounds) is { } img ? new CaptureResult(img, m.Bounds, new NamingContext(app)) : null)
             .OfType<CaptureResult>()
@@ -53,7 +55,7 @@ internal sealed class CaptureService
 
     public async Task<CaptureResult?> ActiveWindowAsync()
     {
-        var window = WindowFinder.Foreground();
+        var window = WindowFinder.Foreground(includeRockshot());
         if (window is null) return await AreaAsync();
         var screen = await FreezeAsync();
         var img = screen.Crop(window.Bounds);
@@ -65,7 +67,7 @@ internal sealed class CaptureService
         if (lastArea is not { } rect) return await AreaAsync();
         var screen = await FreezeAsync();
         var img = screen.Crop(rect);
-        return img is null ? null : new CaptureResult(img, rect, new NamingContext(WindowFinder.Foreground()?.AppName));
+        return img is null ? null : new CaptureResult(img, rect, new NamingContext(WindowFinder.Foreground(includeRockshot())?.AppName));
     }
 
     public async Task<CaptureResult?> DelayedAsync(int seconds)
@@ -82,14 +84,15 @@ internal sealed class CaptureService
     {
         if (busy) return new ScrollingCaptureResult(null, ScrollingCaptureOutcome.Cancelled);
         busy = true;
-        ChromeVisibilityRequested?.Invoke(false);
+        var hideChrome = !includeRockshot();
+        if (hideChrome) ChromeVisibilityRequested?.Invoke(false);
         try
         {
             return await ScrollingCapture.RunWithOutcomeAsync(region);
         }
         finally
         {
-            ChromeVisibilityRequested?.Invoke(true);
+            if (hideChrome) ChromeVisibilityRequested?.Invoke(true);
             busy = false;
         }
     }
@@ -121,11 +124,12 @@ internal sealed class CaptureService
         busy = true;
         try
         {
-            var windows = WindowFinder.List();
+            var includeSelf = includeRockshot();
+            var windows = WindowFinder.List(includeSelf);
             var screen = await FreezeAsync();
             var tips = NextTipsFor(mode);
             Func<Task<(ScreenImage Screen, IReadOnlyList<WindowCandidate> Windows)>>? refreeze = mode == SelectionMode.Area
-                ? async () => (await FreezeAsync(), WindowFinder.List())
+                ? async () => (await FreezeAsync(), WindowFinder.List(includeRockshot()))
                 : null;
             var result = await SelectionSession.RunAsync(screen, windows, mode, showMagnifier(), tips, refreeze);
             if (result is null)
@@ -140,7 +144,7 @@ internal sealed class CaptureService
             if (mode == SelectionMode.Area) lastArea = result.Rect;
             var context = result.Window is { } w
                 ? new NamingContext(w.AppName, w.Title)
-                : new NamingContext(WindowFinder.Foreground()?.AppName);
+                : new NamingContext(WindowFinder.Foreground(includeRockshot())?.AppName);
             return new CaptureResult(img, result.Rect, context, result.PinImmediately, result.AltHeld);
         }
         finally
@@ -161,18 +165,22 @@ internal sealed class CaptureService
         return CaptureShortcutTips.TakeNext(tipMode, ref shortcutTipCursor);
     }
 
-    /// <summary>隐藏本应用浮窗，等合成器刷新一帧，再冻结屏幕。</summary>
+    /// <summary>隐藏本应用浮窗，等合成器刷新一帧，再冻结屏幕（开启「包含 Rockshot 窗口」时不隐藏）。</summary>
     private async Task<ScreenImage> FreezeAsync()
     {
-        ChromeVisibilityRequested?.Invoke(false);
-        await Task.Delay(60);
+        var hideChrome = !includeRockshot();
+        if (hideChrome)
+        {
+            ChromeVisibilityRequested?.Invoke(false);
+            await Task.Delay(60);
+        }
         try
         {
             return ScreenGrabber.Grab(showCursor());
         }
         finally
         {
-            ChromeVisibilityRequested?.Invoke(true);
+            if (hideChrome) ChromeVisibilityRequested?.Invoke(true);
         }
     }
 }

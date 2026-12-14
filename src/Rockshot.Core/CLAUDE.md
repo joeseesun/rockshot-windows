@@ -53,6 +53,7 @@ Annotate/AnnotateMath.cs: 标注第二批工具的纯规则：贴纸表（与 ma
 Annotate/TextAnnotationMath.cs: 文字标注与反差描边纯规则：多行按键裁决（Enter 换行 / Ctrl+Enter 提交 / Esc 取消）、字号夹取与等比缩放、标签内边距与圆角、精选字体表（含可选开源中文字体）、浅深色反差描边色与箭头描边宽
 Annotate/InPlaceTextPatch.cs: 原位改字纯算法（BGRA32）：OCR 单击整行与框选多行匹配（合并中日韩字间空格）、外侧 2px 三邻域中位数采样 + Coons 双线性背景补丁合成、前景色/字号/粗体估算
 Annotate/AnnotateCoreRules.cs: 标注核心几何、像素算子与快捷键守卫：AnnotateShortcutRules（Ctrl+C 与 Enter/Ctrl+Enter 纯守卫）、直/弯箭头与锥形箭头多边形（ArrowGeometryMath）、实线/虚线/点线规则（LineDashRules）、高斯模糊与骨架屏采样（RedactionPixelOps）、90° 旋转与翻转坐标/像素变换（ImageTransformMath）
+Annotate/BackdropStudioModels.cs: 截图美化 2.0 共享模型与纯计算（8 套纹理预设、5 套光影枚举、8 种画布比例布局、同心内圆角、壁纸填充计算、纯色外缘采样与环境染色阴影）
 Composer/ComposerLayout.cs: 拼图工作室纯几何：多图条带（Smart 按 1.35 宽高比选方向）与六种前后对比/Bento 版式，照抄 mac 常量
 Composer/SmartSlicer.cs: 长图切片：逐行能量、目标页高、在空白谷里下刀，照抄 mac SmartImageSlicerService
 Composer/MockupPreset.cs: 八个 3D 倾斜预设（角度、透视、留白）与相机视角换算

@@ -47,7 +47,8 @@ internal sealed class AppController : IQuickAccessActions
         Capture = new CaptureService(
             () => services.Config.Capture.ShowCursor,
             () => services.Config.Capture.ShowMagnifier,
-            () => services.Config.Capture.ShowShortcutTips);
+            () => services.Config.Capture.ShowShortcutTips,
+            () => services.Config.Capture.IncludeRockshotInScreenshots);
         PostCapture = new PostCaptureHandler(config, services.Paths, services.Library);
         QuickAccess = new QuickAccessManager(config, this);
         Recording = new RecordingController(services, Capture, (title, body, click) => tray?.Notify(title, body, click));

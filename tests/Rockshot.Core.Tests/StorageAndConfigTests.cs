@@ -342,6 +342,27 @@ public class ConfigTests
     }
 
     [Fact]
+    public void IncludeRockshotInScreenshotsRoundTrips()
+    {
+        using var dir = new TempDir();
+        var cfgPath = System.IO.Path.Combine(dir.Path, "config.toml");
+        var store = new ConfigStore(cfgPath);
+        var cfg = store.Load(out var issues);
+        Assert.Empty(issues);
+        Assert.False(cfg.Capture.IncludeRockshotInScreenshots);
+
+        cfg.Capture.IncludeRockshotInScreenshots = true;
+        store.Save(cfg);
+
+        var toml = File.ReadAllText(cfgPath);
+        Assert.Contains("include_rockshot = true", toml);
+
+        var reloaded = new ConfigStore(cfgPath).Load(out var reloadIssues);
+        Assert.Empty(reloadIssues);
+        Assert.True(reloaded.Capture.IncludeRockshotInScreenshots);
+    }
+
+    [Fact]
     public void CaptureShortcutTipsRotatesTwoPerSessionWithoutRepeats()
     {
         var cursor = 0;

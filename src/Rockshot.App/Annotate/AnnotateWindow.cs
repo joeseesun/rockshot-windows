@@ -340,13 +340,20 @@ internal sealed partial class AnnotateWindow : Window
                 Style = (Style)Application.Current.Resources["Rs.GradientButton"],
                 Background = new LinearGradientBrush(from, to, 45),
             };
-            b.Click += (_, _) => canvas.SetBackground(canvas.Document.Background with { Enabled = true, Preset = preset });
+            b.Click += (_, _) => canvas.SetBackground(canvas.Document.Background with { Enabled = true, SourceKind = BackdropSourceKind.Gradient, Preset = preset });
             backgroundOptions.Children.Add(b);
         }
         backgroundOptions.Children.Add(new TextBlock { Text = L10n.T("annotate.padding"), Margin = new Thickness(12, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center, Foreground = Palette.Brush("Rs.TextMuted") });
         paddingSlider.PreviewMouseLeftButtonUp += (_, _) =>
             canvas.SetBackground(canvas.Document.Background with { Padding = (int)paddingSlider.Value });
         backgroundOptions.Children.Add(paddingSlider);
+        backgroundOptions.Children.Add(AnnotateExtrasMenus.BackdropStudioButton(
+            () => canvas.Document.Background,
+            style =>
+            {
+                canvas.SetBackground(style);
+                SyncControls();
+            }));
         bg.Children.Add(backgroundOptions);
         DockPanel.SetDock(bg, Dock.Left);
         bar.Children.Add(bg);

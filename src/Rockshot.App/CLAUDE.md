@@ -51,14 +51,14 @@ Composer/ComposerWindow.cs: 拼图工作室窗口：拼接、对比与拼图、�
 Pin/PinWindow.cs: 超级钉图：滚轮缩放（顶到工作区后窗口内放大、中键平移）、≥300% 像素网格、T 识别文字并在旁弹出 Bob 式悬浮翻译窗（不改原图）、[ ] 透明度、E 或拖到边缘收纳至暂存架、O 识别文字复制、B 边框美化
 Pin/PinChrome.cs: 钉图视觉配件：像素网格层、顶部 HUD 胶囊、穿透模式解锁药丸
 Pin/PinEdgeTab.cs: 钉图折叠到屏幕边缘的细条，悬停探出缩略图，点击展开
-Annotate/AnnotateDocument.cs: 标注模型：框、线与带反差描边箭头、画笔与荧光笔、多行富样式文字（字体/字号/粗体/背景胶囊/换行宽）、原位改字补丁 PatchAnnotation、序号、模糊、聚光、裁剪、背景、底图调整（按参数缓存调整后的底图，进撤销快照）
+Annotate/AnnotateDocument.cs: 标注模型：框、线与带反差描边箭头、画笔与荧光笔、多行富样式文字（字体/字号/粗体/背景胶囊/换行宽）、原位改字补丁 PatchAnnotation、序号、模糊、聚光、裁剪、Backdrop Studio 2.0 布局计算与边缘采样缓存、底图调整（按参数缓存调整后的底图，进撤销快照）
 Annotate/AnnotateExtras.cs: 第二批标注的模型与绘制：水印（平铺/斜向/右下角）、印章贴纸、放大镜（光锥 + 带马赛克的放大底图）、测量线
-Annotate/AnnotateExtrasMenus.cs: 工具栏上的印章贴纸面板、水印面板、图片调整面板（滤镜 + 五个滑块，松手才记一步撤销）
+Annotate/AnnotateExtrasMenus.cs: 工具栏与底栏弹出面板：印章贴纸面板、水印面板、图片调整面板、旋转翻转菜单与 Backdrop Studio 2.0 精调面板
 Annotate/AnnotateTextStyleBar.cs: 上下文文字样式条（字体下拉含本机开源中文字体置顶、字号步进与滑块、粗体、背景胶囊色板、按键提示），按钮不抢焦点避免打断内联输入
 Annotate/AnnotateToolOptionsBar.cs: 上下文工具选项条（箭头路径/经典与渐宽/自动对比描边/虚线、框线线型、4 款打码样式：像素格/高斯模糊/骨架屏/实心遮挡），与文字样式条互斥共享第二栏
 Annotate/InPlaceTextService.cs: 原位改字执行者：ROI/全图 Windows OCR → Core Coons 背景补丁与样式估算 → 一次 Commit 加入 PatchAnnotation + TextAnnotation 并进入内联编辑
 Annotate/MockupWindow.cs: Mockup：离屏 Viewport3D 把成图放到 3D 倾斜的圆角卡片上，渐变背景 + 投影；八个预设与 mac 同值
-Annotate/AnnotateRenderer.cs: 把文档渲染为位图（导出与预览同一条路径，支持隐藏编辑中对象杜绝重影），渲染背景胶囊与自动反差描边文字、直/弯/锥形与反差描边箭头、4 款打码样式、序号指针箭头、PatchAnnotation 与渐变预设
+Annotate/AnnotateRenderer.cs: 把文档渲染为位图（导出与预览同一条路径，支持隐藏编辑中对象杜绝重影），渲染背景胶囊与自动反差描边文字、直/弯/锥形与反差描边箭头、4 款打码样式、序号指针箭头、PatchAnnotation 与美化 2.0 四背景源/五光影/八比例/Inset 顶栏/环境投影
 Annotate/AnnotateCanvas.cs: 交互画布主文件：工具状态机、文字与原位改字交互、序号拖出指针箭头、Ctrl+D 复制、方向键微调、图像旋转/翻转与撤销重做
 Annotate/AnnotateCanvas.Handles.cs: 交互画布手柄分部：框选八方向缩放手柄、直线/曲线箭头起终点与贝塞尔控制点手柄、文字四角等比缩放与右边换宽手柄、序号指针尖端手柄与悬停光标
 Annotate/AnnotateWindow.cs: 标注窗口主文件：主工具栏、原位改字入口、颜色/线宽、背景、印章与水印面板、自动打码菜单、Snipaste/微信风格快捷复制（无选中对象 Ctrl+C 复制成图并即时反馈、空闲态 Enter/Ctrl+Enter 复制成图并关闭）、贴图/保存/另存为、Esc 逐层退出与未保存提示

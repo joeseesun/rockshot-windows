@@ -102,20 +102,21 @@ internal sealed partial class AnnotateCanvas : FrameworkElement
     }
 
     private bool ShowFullImage => tool == AnnotateTool.Crop;
-    private int Pad => !ShowFullImage && Document.Background.Enabled ? Document.Background.Padding : 0;
 
     public Point ToImage(Point canvas)
     {
         if (ShowFullImage) return canvas;
         var a = Document.ImageArea;
-        return new Point(canvas.X - Pad + a.X, canvas.Y - Pad + a.Y);
+        var imgRect = Document.ComputeBackdropLayout().ImageRect;
+        return new Point(canvas.X - imgRect.X + a.X, canvas.Y - imgRect.Y + a.Y);
     }
 
     public Point ToCanvas(Point image)
     {
         if (ShowFullImage) return image;
         var a = Document.ImageArea;
-        return new Point(image.X + Pad - a.X, image.Y + Pad - a.Y);
+        var imgRect = Document.ComputeBackdropLayout().ImageRect;
+        return new Point(image.X + imgRect.X - a.X, image.Y + imgRect.Y - a.Y);
     }
 
     private void SetSelected(Annotation? value)

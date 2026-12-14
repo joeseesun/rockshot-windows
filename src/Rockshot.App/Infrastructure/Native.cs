@@ -177,6 +177,7 @@ internal static partial class Native
     [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern bool SetWindowDisplayAffinity(IntPtr hWnd, uint affinity);
+    [DllImport("user32.dll")] public static extern bool GetWindowDisplayAffinity(IntPtr hWnd, out uint affinity);
     [DllImport("kernel32.dll")] public static extern bool AttachConsole(int processId);
     [DllImport("user32.dll", SetLastError = true)] public static extern IntPtr SetWindowsHookEx(int idHook, LowLevelKeyboardProc fn, IntPtr module, uint threadId);
     [DllImport("user32.dll")] public static extern bool UnhookWindowsHookEx(IntPtr hook);
@@ -308,6 +309,9 @@ internal static partial class Native
 
     /// <summary>让窗口不被截进画面。旧系统不支持时返回 false，调用方改为把窗口放到区域外。</summary>
     public static bool ExcludeFromCapture(IntPtr hWnd) => SetWindowDisplayAffinity(hWnd, WDA_EXCLUDEFROMCAPTURE);
+
+    public static bool IsExcludedFromCapture(IntPtr hWnd) =>
+        GetWindowDisplayAffinity(hWnd, out var affinity) && affinity == WDA_EXCLUDEFROMCAPTURE;
 
     /// <summary>只切换 WS_EX_TRANSPARENT：钉图穿透临摹时随指针进出解锁热区反复开关。</summary>
     public static void SetInputTransparent(IntPtr hWnd, bool transparent)

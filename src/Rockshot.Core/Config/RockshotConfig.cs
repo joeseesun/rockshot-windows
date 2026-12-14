@@ -92,6 +92,7 @@ public sealed class RockshotConfig
         public string ScreenshotTemplate { get; set; } = CaptureNaming.DefaultScreenshotTemplate;
         public ImageFormat Format { get; set; } = ImageFormat.Png;
         public bool ShowCursor { get; set; }
+        public bool IncludeRockshotInScreenshots { get; set; }
         public int DelayedCaptureSeconds { get; set; } = 3;
         public bool ShowMagnifier { get; set; } = true;
         public bool ShowShortcutTips { get; set; } = true;
