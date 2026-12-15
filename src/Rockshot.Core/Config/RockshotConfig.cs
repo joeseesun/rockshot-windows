@@ -134,13 +134,13 @@ public sealed class RockshotConfig
         public string EndpointModel { get; set; } = "";
     }
 
-    /// <summary>[annotate] 段：标注水印、记忆的非白色背景纯色/内边色与默认侧栏折叠状态。</summary>
+    /// <summary>[annotate] 段：标注水印、记忆的非白色背景纯色/内边色与默认侧栏展开状态。</summary>
     public sealed class AnnotateSection
     {
         public string WatermarkText { get; set; } = "";
         public string LastSolidColor { get; set; } = "#1E293B";
         public string LastInsetColor { get; set; } = "#0F172A";
-        public bool ShowSidebarOnOpen { get; set; }
+        public bool ShowSidebarOnOpen { get; set; } = true;
         public bool ScrollWheelAdjustEnabled { get; set; } = true;
     }
 

@@ -476,24 +476,24 @@ public class ConfigTests
         Assert.Empty(issues);
         Assert.Equal(AreaSelectionStyle.Instant, cfg.Capture.AreaSelectionStyle);
         Assert.Equal("#1E293B", cfg.Annotate.LastSolidColor);
-        Assert.False(cfg.Annotate.ShowSidebarOnOpen);
+        Assert.True(cfg.Annotate.ShowSidebarOnOpen);
 
         cfg.Capture.AreaSelectionStyle = AreaSelectionStyle.Floating;
         cfg.Annotate.LastSolidColor = "#312E81";
         cfg.Annotate.LastInsetColor = "#0F172A";
-        cfg.Annotate.ShowSidebarOnOpen = true;
+        cfg.Annotate.ShowSidebarOnOpen = false;
         store.Save(cfg);
 
         var written = File.ReadAllText(cfgPath);
         Assert.Contains("area_selection_style = \"floating\"", written);
         Assert.Contains("last_solid_color = \"#312E81\"", written);
-        Assert.Contains("show_sidebar_on_open = true", written);
+        Assert.Contains("show_sidebar_on_open = false", written);
 
         var reloaded = new ConfigStore(cfgPath).Load(out var reloadIssues);
         Assert.Empty(reloadIssues);
         Assert.Equal(AreaSelectionStyle.Floating, reloaded.Capture.AreaSelectionStyle);
         Assert.Equal("#312E81", reloaded.Annotate.LastSolidColor);
         Assert.Equal("#0F172A", reloaded.Annotate.LastInsetColor);
-        Assert.True(reloaded.Annotate.ShowSidebarOnOpen);
+        Assert.False(reloaded.Annotate.ShowSidebarOnOpen);
     }
 }
