@@ -192,6 +192,40 @@ public class TextAnnotationTests
         Assert.Null(InPlaceTextPatch.SelectOcrRegion(lines, 10, 10, 2, 2));
     }
 
+    [Fact]
+    public void HitTestTextBoxDoesNotSwallowEdgesOn20PxSingleLineBox()
+    {
+        const double w = 100, h = 20;
+        Assert.Equal(TextBoxHitZone.TopLeft, TextAnnotationRules.HitTestTextBox(0, 0, w, h));
+        Assert.Equal(TextBoxHitZone.TopLeft, TextAnnotationRules.HitTestTextBox(-8, -8, w, h));
+        Assert.Equal(TextBoxHitZone.TopRight, TextAnnotationRules.HitTestTextBox(100, 0, w, h));
+        Assert.Equal(TextBoxHitZone.BottomLeft, TextAnnotationRules.HitTestTextBox(0, 20, w, h));
+        Assert.Equal(TextBoxHitZone.BottomRight, TextAnnotationRules.HitTestTextBox(100, 20, w, h));
+
+        Assert.Equal(TextBoxHitZone.Left, TextAnnotationRules.HitTestTextBox(0, 10, w, h));
+        Assert.Equal(TextBoxHitZone.Left, TextAnnotationRules.HitTestTextBox(-4, 10, w, h));
+        Assert.Equal(TextBoxHitZone.Right, TextAnnotationRules.HitTestTextBox(100, 10, w, h));
+        Assert.Equal(TextBoxHitZone.Right, TextAnnotationRules.HitTestTextBox(104, 10, w, h));
+
+        Assert.Equal(TextBoxHitZone.Top, TextAnnotationRules.HitTestTextBox(50, 0, w, h));
+        Assert.Equal(TextBoxHitZone.Bottom, TextAnnotationRules.HitTestTextBox(50, 20, w, h));
+        Assert.Equal(TextBoxHitZone.None, TextAnnotationRules.HitTestTextBox(50, 10, w, h));
+
+        // 退化极矮框关闭上下边带
+        Assert.Equal(TextBoxHitZone.None, TextAnnotationRules.HitTestTextBox(40, 3, 80, 6));
+        Assert.Equal(TextBoxHitZone.Left, TextAnnotationRules.HitTestTextBox(0, 3, 80, 6));
+    }
+
+    [Fact]
+    public void ExplicitMinHeightClearsWhenCompressedAndScalesWithCorners()
+    {
+        Assert.Null(TextAnnotationRules.ResolveExplicitMinHeight(24.3, 24.0));
+        Assert.Equal(110.0, TextAnnotationRules.ResolveExplicitMinHeight(110.0, 24.0));
+        Assert.Equal(220.0, TextAnnotationRules.ScaleExplicitMinHeight(110.0, 2.0, 48.0));
+        Assert.Equal(60.0, TextAnnotationRules.ScaleExplicitMinHeight(100.0, 0.5, 60.0));
+        Assert.Null(TextAnnotationRules.ScaleExplicitMinHeight(null, 2.0, 48.0));
+    }
+
     private static byte[] MakeBgra(int w, int h, Func<int, int, (byte R, byte G, byte B)> pixel)
     {
         var buf = new byte[w * h * 4];

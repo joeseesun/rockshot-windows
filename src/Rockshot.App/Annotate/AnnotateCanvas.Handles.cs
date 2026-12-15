@@ -28,6 +28,7 @@ internal sealed partial class AnnotateCanvas
     private Rect resizeStartBounds;
     private double resizeStartFontSize;
     private double? resizeStartMaxWidth;
+    private double? resizeStartMinHeight;
     private Point lineDragStartA;
     private Point lineDragStartB;
     private Point? lineDragStartCtrl;
@@ -149,11 +150,19 @@ internal sealed partial class AnnotateCanvas
         foreach (var pt in new[] { r.TopLeft, r.TopRight, r.BottomLeft, r.BottomRight })
             dc.DrawRoundedRectangle(Brushes.White, handlePen, new Rect(pt.X - hs / 2, pt.Y - hs / 2, hs, hs), 2, 2);
 
-        // 右侧中点胶囊手柄：拖动调整自动换行宽度
+        // 四边中点胶囊手柄：左右调自动换行宽度，上下调显式最小高度
         const double pw = 6;
-        var ph = Math.Clamp(r.Height * 0.42, 12, 22);
-        var pill = new Rect(r.Right - pw / 2, r.Top + (r.Height - ph) / 2, pw, ph);
-        dc.DrawRoundedRectangle(Brushes.White, handlePen, pill, pw / 2, pw / 2);
+        const double phEdge = 6;
+        var vPillH = Math.Clamp(r.Height * 0.42, 10, 22);
+        var hPillW = Math.Clamp(r.Width * 0.42, 12, 24);
+        var leftPill = new Rect(r.Left - pw / 2, r.Top + (r.Height - vPillH) / 2, pw, vPillH);
+        var rightPill = new Rect(r.Right - pw / 2, r.Top + (r.Height - vPillH) / 2, pw, vPillH);
+        var topPill = new Rect(r.Left + (r.Width - hPillW) / 2, r.Top - phEdge / 2, hPillW, phEdge);
+        var bottomPill = new Rect(r.Left + (r.Width - hPillW) / 2, r.Bottom - phEdge / 2, hPillW, phEdge);
+        dc.DrawRoundedRectangle(Brushes.White, handlePen, leftPill, pw / 2, pw / 2);
+        dc.DrawRoundedRectangle(Brushes.White, handlePen, rightPill, pw / 2, pw / 2);
+        dc.DrawRoundedRectangle(Brushes.White, handlePen, topPill, phEdge / 2, phEdge / 2);
+        dc.DrawRoundedRectangle(Brushes.White, handlePen, bottomPill, phEdge / 2, phEdge / 2);
     }
 
     // ============================================================
@@ -172,6 +181,7 @@ internal sealed partial class AnnotateCanvas
                 resizeStartBounds = text.Bounds;
                 resizeStartFontSize = text.FontSize;
                 resizeStartMaxWidth = text.MaxWidth;
+                resizeStartMinHeight = text.MinHeight;
                 break;
             case BoxAnnotation box:
                 resizeStartBounds = box.Rect;
@@ -206,16 +216,18 @@ internal sealed partial class AnnotateCanvas
     private static SelectionHandle HitTextHandle(TextAnnotation text, Point p)
     {
         var b = text.Bounds;
-        if ((p - b.TopLeft).Length <= HandleHitRadius) return SelectionHandle.TopLeft;
-        if ((p - b.TopRight).Length <= HandleHitRadius) return SelectionHandle.TopRight;
-        if ((p - b.BottomLeft).Length <= HandleHitRadius) return SelectionHandle.BottomLeft;
-        if ((p - b.BottomRight).Length <= HandleHitRadius) return SelectionHandle.BottomRight;
-
-        var pillCenter = new Point(b.Right, b.Top + b.Height / 2);
-        var pillHalfH = Math.Max(HandleHitRadius, Math.Clamp(b.Height * 0.25, 8, 16));
-        if (Math.Abs(p.X - pillCenter.X) <= HandleHitRadius && Math.Abs(p.Y - pillCenter.Y) <= pillHalfH)
-            return SelectionHandle.Right;
-        return SelectionHandle.None;
+        return TextAnnotationRules.HitTestTextBox(p.X - b.X, p.Y - b.Y, b.Width, b.Height) switch
+        {
+            TextBoxHitZone.TopLeft => SelectionHandle.TopLeft,
+            TextBoxHitZone.TopRight => SelectionHandle.TopRight,
+            TextBoxHitZone.BottomLeft => SelectionHandle.BottomLeft,
+            TextBoxHitZone.BottomRight => SelectionHandle.BottomRight,
+            TextBoxHitZone.Top => SelectionHandle.Top,
+            TextBoxHitZone.Bottom => SelectionHandle.Bottom,
+            TextBoxHitZone.Left => SelectionHandle.Left,
+            TextBoxHitZone.Right => SelectionHandle.Right,
+            _ => SelectionHandle.None,
+        };
     }
 
     private static SelectionHandle HitBoxHandle(Rect r, Point p) =>
@@ -393,6 +405,37 @@ internal sealed partial class AnnotateCanvas
             return;
         }
 
+        if (activeHandle == SelectionHandle.Left)
+        {
+            var (padX, _) = TextAnnotationRules.LabelPadding(text.FontSize, text.HasBackground);
+            var rightEdge = resizeStartBounds.Right;
+            var newOuterW = Math.Max(TextAnnotationRules.MinBoxWidth, rightEdge - p.X);
+            text.MaxWidth = Math.Max(TextAnnotationRules.MinBoxWidth, newOuterW - padX * 2);
+            var next = text.Bounds;
+            text.Origin = new Point(rightEdge - next.Width, resizeStartBounds.Top);
+            return;
+        }
+
+        if (activeHandle == SelectionHandle.Bottom)
+        {
+            var naturalH = text.NaturalOuterHeight;
+            var proposedH = p.Y - resizeStartBounds.Top;
+            text.MinHeight = TextAnnotationRules.ResolveExplicitMinHeight(proposedH, naturalH);
+            text.Origin = new Point(resizeStartBounds.Left, resizeStartBounds.Top);
+            return;
+        }
+
+        if (activeHandle == SelectionHandle.Top)
+        {
+            var naturalH = text.NaturalOuterHeight;
+            var bottomEdge = resizeStartBounds.Bottom;
+            var proposedH = bottomEdge - p.Y;
+            text.MinHeight = TextAnnotationRules.ResolveExplicitMinHeight(proposedH, naturalH);
+            var next = text.Bounds;
+            text.Origin = new Point(resizeStartBounds.Left, bottomEdge - next.Height);
+            return;
+        }
+
         var pin = activeHandle switch
         {
             SelectionHandle.TopLeft => resizeStartBounds.BottomRight,
@@ -406,11 +449,12 @@ internal sealed partial class AnnotateCanvas
         var newWidth = Math.Max(TextAnnotationRules.MinBoxWidth, rawWidth);
         text.FontSize = TextAnnotationRules.ScaleFontSize(resizeStartFontSize, resizeStartBounds.Width, newWidth);
 
+        var ratio = resizeStartBounds.Width > 1 ? newWidth / resizeStartBounds.Width : 1.0;
         if (resizeStartMaxWidth is > 0 && resizeStartBounds.Width > 1)
         {
-            var ratio = newWidth / resizeStartBounds.Width;
             text.MaxWidth = Math.Max(TextAnnotationRules.MinBoxWidth, resizeStartMaxWidth.Value * ratio);
         }
+        text.MinHeight = TextAnnotationRules.ScaleExplicitMinHeight(resizeStartMinHeight, ratio, text.NaturalOuterHeight);
 
         var nextBounds = text.Bounds;
         var nextX = activeHandle is SelectionHandle.TopLeft or SelectionHandle.BottomLeft ? pin.X - nextBounds.Width : pin.X;

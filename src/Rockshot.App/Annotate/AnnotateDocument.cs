@@ -43,6 +43,9 @@ internal sealed class BoxAnnotation : Annotation
     public Rect Rect { get; set; }
     public LineDashStyle DashStyle { get; set; } = LineDashStyle.Solid;
     public BlurStyle BlurStyle { get; set; } = BlurStyle.Pixelated;
+    public double CornerRadius { get; set; } = 3;
+    public int BlurIntensity { get; set; } = 10;
+    public double SpotlightOpacity { get; set; } = 0.60;
     public override Rect Bounds => Rect;
     public override void Offset(Vector v) => Rect = Rect.Offset(Rect, v);
     public override Annotation Clone() => (BoxAnnotation)MemberwiseClone();
@@ -147,6 +150,7 @@ internal sealed class TextAnnotation : Annotation
     public bool Bold { get; set; } = true;
     public Color Background { get; set; } = Colors.Transparent;
     public double? MaxWidth { get; set; }
+    public double? MinHeight { get; set; }
     public bool HasBackground => Background.A > 0;
 
     public FormattedText Format(double pixelsPerDip = 1)
@@ -167,6 +171,18 @@ internal sealed class TextAnnotation : Annotation
         return formatted;
     }
 
+    public double NaturalOuterHeight
+    {
+        get
+        {
+            var f = Format();
+            var size = TextAnnotationRules.ClampFontSize(FontSize);
+            var (_, padY) = TextAnnotationRules.LabelPadding(size, HasBackground);
+            var contentH = Math.Max(f.Height, size * 1.35);
+            return contentH + padY * 2;
+        }
+    }
+
     public override Rect Bounds
     {
         get
@@ -178,7 +194,8 @@ internal sealed class TextAnnotation : Annotation
                 ? Math.Max(MaxWidth.Value, f.WidthIncludingTrailingWhitespace)
                 : Math.Max(f.WidthIncludingTrailingWhitespace, 24);
             var contentH = Math.Max(f.Height, size * 1.35);
-            return new Rect(Origin.X, Origin.Y, contentW + padX * 2, contentH + padY * 2);
+            var outerH = Math.Max(contentH + padY * 2, MinHeight ?? 0);
+            return new Rect(Origin.X, Origin.Y, contentW + padX * 2, outerH);
         }
     }
 

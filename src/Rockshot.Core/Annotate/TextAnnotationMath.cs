@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 无外部依赖（纯规则与常量表）
- * [OUTPUT]: TextEditKeyAction、TextAnnotationRules（字号边界、等比缩放、标签内边距与圆角、按键动作、精选字体表）、ContrastHalo（亮度判定、反差描边色与箭头描边宽）
+ * [OUTPUT]: TextEditKeyAction、TextBoxHitZone、TextAnnotationRules（字号边界、等比缩放、标签内边距与圆角、按键动作、四边自由调宽高命中与显式最小高度规则、精选字体表）、ContrastHalo（亮度判定、反差描边色与箭头描边宽）
  * [POS]: 标注编辑器文字与高对比描边的纯规则底座，无 WPF 依赖，macOS/Windows 均可通过 Core 单测验证。
  *        App 层 AnnotateDocument、AnnotateRenderer、AnnotateCanvas、AnnotateTextStyleBar 与 AnnotateWindow 共用这些规则。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -8,6 +8,19 @@
 namespace Rockshot.Core.Annotate;
 
 public enum TextEditKeyAction { None, InsertNewline, Commit, Cancel }
+
+public enum TextBoxHitZone
+{
+    None,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
 
 public static class TextAnnotationRules
 {
@@ -53,6 +66,73 @@ public static class TextAnnotationRules
     {
         if (oldWidth <= 1) return ClampFontSize(oldFontSize);
         return ClampFontSize(oldFontSize * (Math.Max(MinBoxWidth, newWidth) / oldWidth));
+    }
+
+    public static double? ResolveExplicitMinHeight(double proposedHeight, double contentHeight)
+    {
+        if (double.IsNaN(proposedHeight) || double.IsInfinity(proposedHeight)) return null;
+        if (proposedHeight <= contentHeight + 0.5) return null;
+        return Math.Max(proposedHeight, contentHeight);
+    }
+
+    public static double? ScaleExplicitMinHeight(double? oldMinHeight, double scale, double newContentHeight)
+    {
+        if (oldMinHeight is not > 0 || double.IsNaN(scale) || double.IsInfinity(scale) || scale <= 0)
+            return null;
+        return Math.Max(oldMinHeight.Value * scale, newContentHeight);
+    }
+
+    /// <summary>
+    /// 局部未旋转坐标系 [0, w]×[0, h] 的文本框命中判定：四角外偏 + 四边全边带热区，避免 20pt 单行框被角柄吞掉边柄。
+    /// </summary>
+    public static TextBoxHitZone HitTestTextBox(double localX, double localY, double width, double height)
+    {
+        if (width <= 0 || height <= 0) return TextBoxHitZone.None;
+
+        const double outward = 6.0;
+        const double diagonalCornerBonus = 4.0;
+        const double minHeightForTopBottom = 8.0;
+        var inward = Math.Clamp(Math.Min(width, height) / 4.0, 2.0, 4.0);
+
+        var dL = localX;
+        var dR = width - localX;
+        var dT = localY;
+        var dB = height - localY;
+
+        if (MatchesCorner(dL, dT, outward, inward, diagonalCornerBonus)) return TextBoxHitZone.TopLeft;
+        if (MatchesCorner(dR, dT, outward, inward, diagonalCornerBonus)) return TextBoxHitZone.TopRight;
+        if (MatchesCorner(dL, dB, outward, inward, diagonalCornerBonus)) return TextBoxHitZone.BottomLeft;
+        if (MatchesCorner(dR, dB, outward, inward, diagonalCornerBonus)) return TextBoxHitZone.BottomRight;
+
+        var best = TextBoxHitZone.None;
+        var bestDist = double.MaxValue;
+
+        void Consider(TextBoxHitZone zone, double dist, double along, double maxAlong)
+        {
+            if (dist < -outward || dist > inward || along < -outward || along > maxAlong + outward) return;
+            var abs = Math.Abs(dist);
+            if (abs < bestDist)
+            {
+                bestDist = abs;
+                best = zone;
+            }
+        }
+
+        Consider(TextBoxHitZone.Left, dL, localY, height);
+        Consider(TextBoxHitZone.Right, dR, localY, height);
+        if (height >= minHeightForTopBottom)
+        {
+            Consider(TextBoxHitZone.Top, dT, localX, width);
+            Consider(TextBoxHitZone.Bottom, dB, localX, width);
+        }
+
+        return best;
+    }
+
+    private static bool MatchesCorner(double dH, double dV, double outward, double inward, double diagonalBonus)
+    {
+        var minAllowed = (dH < 0 && dV < 0) ? -(outward + diagonalBonus) : -outward;
+        return dH >= minAllowed && dH <= inward && dV >= minAllowed && dV <= inward;
     }
 
     /// <summary>Windows 精选内置字体。</summary>

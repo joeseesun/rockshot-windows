@@ -148,6 +148,7 @@ public sealed class ConfigStore
         r.String("annotate", "last_solid_color", v => c.Annotate.LastSolidColor = v);
         r.String("annotate", "last_inset_color", v => c.Annotate.LastInsetColor = v);
         r.Bool("annotate", "show_sidebar_on_open", v => c.Annotate.ShowSidebarOnOpen = v);
+        r.Bool("annotate", "scroll_wheel_adjust_enabled", v => c.Annotate.ScrollWheelAdjustEnabled = v);
 
         r.Bool("capture.after.screenshot", "save", v => c.AfterCapture.Save = v);
         r.Bool("capture.after.screenshot", "quick_access", v => c.AfterCapture.QuickAccess = v);
@@ -254,6 +255,7 @@ public sealed class ConfigStore
         Set(doc, "annotate", "last_solid_color", c.Annotate.LastSolidColor);
         Set(doc, "annotate", "last_inset_color", c.Annotate.LastInsetColor);
         Set(doc, "annotate", "show_sidebar_on_open", c.Annotate.ShowSidebarOnOpen);
+        Set(doc, "annotate", "scroll_wheel_adjust_enabled", c.Annotate.ScrollWheelAdjustEnabled);
 
         Set(doc, "capture.after.screenshot", "save", c.AfterCapture.Save);
         Set(doc, "capture.after.screenshot", "quick_access", c.AfterCapture.QuickAccess);

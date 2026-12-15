@@ -22,6 +22,7 @@ internal sealed class WatermarkAnnotation : Annotation
 {
     public string Text { get; set; } = "Rockshot";
     public WatermarkStyle Style { get; set; } = WatermarkStyle.Tiled;
+    public double Opacity { get; set; } = WatermarkLayout.DefaultOpacity;
     /// <summary>图片区域（底图像素），创建时取当前裁剪区。</summary>
     public Rect Area { get; set; }
     public double FontSize => WatermarkLayout.DefaultFontSize * (0.6 + Stroke / 10);
@@ -52,8 +53,9 @@ internal sealed class StampAnnotation : Annotation
 {
     public string Sticker { get; set; } = "approved";
     public Point Center { get; set; }
-    /// <summary>贴纸高度（像素），由线宽决定：细 40、中 56、粗 80。</summary>
-    public double Height => 32 + Stroke * 6;
+    public double Scale { get; set; } = 1.0;
+    /// <summary>贴纸高度（像素），由线宽与滚轮缩放共同决定。</summary>
+    public double Height => (32 + Stroke * 6) * Scale;
 
     public override Rect Bounds
     {
@@ -136,7 +138,8 @@ internal static class ExtrasRenderer
     private static void DrawWatermark(DrawingContext dc, WatermarkAnnotation w)
     {
         if (w.Text.Trim().Length == 0 || w.Area.IsEmpty) return;
-        var text = w.Format(Solid(w.Color, WatermarkLayout.DefaultOpacity * (w.Style == WatermarkStyle.Single ? 2.6 : 1)));
+        var baseOpacity = Math.Clamp(w.Opacity, AnnotateWheelRules.MinWatermarkOpacity, AnnotateWheelRules.MaxWatermarkOpacity);
+        var text = w.Format(Solid(w.Color, baseOpacity * (w.Style == WatermarkStyle.Single ? 2.6 : 1)));
         dc.PushClip(new RectangleGeometry(w.Area));
         var center = new Point(w.Area.X + w.Area.Width / 2, w.Area.Y + w.Area.Height / 2);
         switch (w.Style)
@@ -146,7 +149,7 @@ internal static class ExtrasRenderer
                 break;
             case WatermarkStyle.Diagonal:
                 dc.PushTransform(new RotateTransform(WatermarkLayout.DiagonalDegrees, center.X, center.Y));
-                var big = w.Format(Solid(w.Color, WatermarkLayout.DefaultOpacity * 1.4));
+                var big = w.Format(Solid(w.Color, baseOpacity * 1.4));
                 big.SetFontSize(Math.Clamp(w.Area.Width / Math.Max(1, w.Text.Length) * 1.1, w.FontSize, w.FontSize * 4));
                 dc.DrawText(big, new Point(center.X - big.Width / 2, center.Y - big.Height / 2));
                 dc.Pop();

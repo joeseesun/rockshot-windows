@@ -80,6 +80,13 @@ internal sealed partial class AnnotateWindow : Window
     private bool inPlaceBusy;
     private bool dirty;
     private double zoom = 1;
+    private readonly AnnotateWheelStepper wheelStepper = new();
+    private bool altWheelConsumed;
+    private System.Windows.Threading.DispatcherTimer? wheelHudTimer;
+    private Border? wheelHudBorder;
+    private Ellipse? wheelHudDot;
+    private TextBlock? wheelHudLabel;
+    private TextBlock? wheelHudValue;
 
     public string? FilePath { get; private set; }
 
@@ -95,6 +102,7 @@ internal sealed partial class AnnotateWindow : Window
     /// <summary>记住上次非白色纯色背景 HEX。</summary>
     public static Func<string>? LastSolidColor { get; set; }
     public static Action<string>? LastSolidColorUsed { get; set; }
+    public static Func<bool>? ScrollWheelAdjustEnabled { get; set; }
 
     private AnnotateWindow(BitmapSource image, string? path, AnnotateTool initialTool)
     {
@@ -127,12 +135,11 @@ internal sealed partial class AnnotateWindow : Window
             Background = Palette.Brush("Rs.Checker"),
             Content = surface,
         };
-        scroller.PreviewMouseWheel += (_, e) =>
-        {
-            if (Keyboard.Modifiers != ModifierKeys.Control) return;
-            SetZoom(zoom * (e.Delta > 0 ? 1.1 : 1 / 1.1));
-            e.Handled = true;
-        };
+        scroller.PreviewMouseWheel += OnCanvasPreviewMouseWheel;
+
+        var viewport = new Grid();
+        viewport.Children.Add(scroller);
+        viewport.Children.Add(BuildWheelHud());
 
         var root = new Grid();
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -148,11 +155,11 @@ internal sealed partial class AnnotateWindow : Window
         var bottom = BuildBottomBar();
         Grid.SetRow(top, 0);
         Grid.SetRow(contextRow, 1);
-        Grid.SetRow(scroller, 2);
+        Grid.SetRow(viewport, 2);
         Grid.SetRow(bottom, 3);
         root.Children.Add(top);
         root.Children.Add(contextRow);
-        root.Children.Add(scroller);
+        root.Children.Add(viewport);
         root.Children.Add(bottom);
         Content = root;
 
@@ -162,10 +169,19 @@ internal sealed partial class AnnotateWindow : Window
             SyncControls();
         };
         canvas.SelectionChanged += SyncControls;
+        canvas.WheelHudRequested += ShowWheelHud;
         canvas.TextEditRequested += ShowTextEditor;
         canvas.CommitActiveTextEditRequested += CommitTextEditor;
         canvas.InPlaceTextRequested += async region => await RunInPlaceTextAsync(region);
         PreviewKeyDown += OnKey;
+        PreviewKeyUp += (_, e) =>
+        {
+            if (altWheelConsumed && e.Key == Key.System)
+            {
+                e.Handled = true;
+                altWheelConsumed = false;
+            }
+        };
         Loaded += (_, _) =>
         {
             FitToWindow();
@@ -174,6 +190,7 @@ internal sealed partial class AnnotateWindow : Window
         };
         Closing += (_, e) =>
         {
+            canvas.FlushWheelTransaction();
             if (!dirty) return;
             var answer = MessageBox.Show(this, L10n.T("annotate.unsaved"), "Rockshot", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
             if (answer == MessageBoxResult.Cancel) e.Cancel = true;
@@ -471,6 +488,123 @@ internal sealed partial class AnnotateWindow : Window
             statusLabel.Text = "";
         };
         statusTimer.Start();
+    }
+
+    private void OnCanvasPreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        var modifiers = Keyboard.Modifiers;
+        var pointer = canvas.ToImage(e.GetPosition(canvas));
+        var canPan = scroller.ScrollableWidth > 0.5 || scroller.ScrollableHeight > 0.5;
+        var input = new WheelInput(
+            DeltaX: 0,
+            DeltaY: e.Delta,
+            IsControlDown: modifiers.HasFlag(ModifierKeys.Control),
+            IsAltDown: modifiers.HasFlag(ModifierKeys.Alt),
+            IsShiftDown: modifiers.HasFlag(ModifierKeys.Shift),
+            IsScrollWheelAdjustEnabled: ScrollWheelAdjustEnabled?.Invoke() ?? true,
+            IsEditingText: editor is not null || canvas.EditingText is not null,
+            HasSelected: canvas.Selected is not null,
+            SelectedToolKind: canvas.SelectedWheelToolKind,
+            ActiveToolKind: canvas.ActiveWheelToolKind,
+            IsPointerOverSelectedAnnotation: canvas.IsPointOverSelectedAnnotation(pointer),
+            CanPan: canPan,
+            HasExistingWatermark: canvas.HasExistingWatermark);
+
+        var decision = wheelStepper.Route(input);
+        switch (decision.Kind)
+        {
+            case WheelActionKind.Zoom:
+                SetZoom(zoom * (decision.ZoomDelta > 0 ? 1.1 : 1 / 1.1));
+                e.Handled = true;
+                break;
+            case WheelActionKind.Adjust:
+                if (input.IsAltDown) altWheelConsumed = true;
+                if (decision.Steps != 0 && decision.Parameter is { } param)
+                {
+                    canvas.ApplyWheelAdjustment(param, decision.Steps, decision.IsPreDraw);
+                    SyncControls();
+                }
+                e.Handled = true;
+                break;
+        }
+    }
+
+    private Border BuildWheelHud()
+    {
+        wheelHudDot = new Ellipse
+        {
+            Width = 8,
+            Height = 8,
+            Fill = Palette.Brush("Rs.Text"),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 7, 0),
+            Visibility = Visibility.Collapsed,
+        };
+        wheelHudLabel = new TextBlock
+        {
+            FontSize = 12,
+            Foreground = Palette.Brush("Rs.TextMuted"),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 8, 0),
+        };
+        wheelHudValue = new TextBlock
+        {
+            FontSize = 12.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = Palette.Brush("Rs.Text"),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        row.Children.Add(wheelHudDot);
+        row.Children.Add(wheelHudLabel);
+        row.Children.Add(wheelHudValue);
+
+        wheelHudBorder = new Border
+        {
+            IsHitTestVisible = false,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, 14, 0, 0),
+            Padding = new Thickness(12, 6, 12, 6),
+            CornerRadius = new CornerRadius(999),
+            Background = Palette.Brush("Rs.Overlay"),
+            BorderBrush = Palette.Brush("Rs.Stroke"),
+            BorderThickness = new Thickness(1),
+            Visibility = Visibility.Collapsed,
+            Child = row,
+        };
+        return wheelHudBorder;
+    }
+
+    private void ShowWheelHud(WheelHudInfo hud)
+    {
+        if (wheelHudBorder is null || wheelHudDot is null || wheelHudLabel is null || wheelHudValue is null) return;
+        wheelHudLabel.Text = hud.Label;
+        wheelHudValue.Text = hud.ValueText;
+        if (hud.DotDiameter is { } dot && dot > 0)
+        {
+            wheelHudDot.Width = dot;
+            wheelHudDot.Height = dot;
+            wheelHudDot.Fill = new SolidColorBrush(canvas.CurrentColor);
+            wheelHudDot.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            wheelHudDot.Visibility = Visibility.Collapsed;
+        }
+        wheelHudBorder.Visibility = Visibility.Visible;
+
+        wheelHudTimer ??= new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(800) };
+        wheelHudTimer.Tick -= OnWheelHudTimerTick;
+        wheelHudTimer.Tick += OnWheelHudTimerTick;
+        wheelHudTimer.Stop();
+        wheelHudTimer.Start();
+    }
+
+    private void OnWheelHudTimerTick(object? sender, EventArgs e)
+    {
+        wheelHudTimer?.Stop();
+        if (wheelHudBorder is not null) wheelHudBorder.Visibility = Visibility.Collapsed;
     }
 
     private static Path IconPath(string data) => new()

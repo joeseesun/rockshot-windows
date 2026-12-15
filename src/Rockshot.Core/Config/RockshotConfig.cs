@@ -141,6 +141,7 @@ public sealed class RockshotConfig
         public string LastSolidColor { get; set; } = "#1E293B";
         public string LastInsetColor { get; set; } = "#0F172A";
         public bool ShowSidebarOnOpen { get; set; }
+        public bool ScrollWheelAdjustEnabled { get; set; } = true;
     }
 
     public sealed class AfterCaptureSection

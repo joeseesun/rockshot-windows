@@ -49,6 +49,13 @@ internal sealed partial class AnnotateCanvas : FrameworkElement
     public BlurStyle CurrentBlurStyle { get; set; } = BlurStyle.Pixelated;
     /// <summary>印章工具当前的贴纸键（StampCatalog）。</summary>
     public string CurrentSticker { get; set; } = "approved";
+    public double CurrentRectCornerRadius { get; set; } = 3;
+    public double CurrentFilledCornerRadius { get; set; } = 3;
+    public int CurrentBlurIntensity { get; set; } = 10;
+    public double CurrentSpotlightOpacity { get; set; } = 0.60;
+    public double CurrentSpotlightCornerRadius { get; set; } = 6;
+    public double CurrentMagnifierZoom { get; set; } = MagnifierMath.DefaultZoom;
+    public double CurrentWatermarkOpacity { get; set; } = WatermarkLayout.DefaultOpacity;
 
     public TextAnnotation? EditingText
     {
@@ -71,6 +78,8 @@ internal sealed partial class AnnotateCanvas : FrameworkElement
     public event Action? CommitActiveTextEditRequested;
     /// <summary>原位改字工具点选或框选完成（底图像素坐标）。</summary>
     public event Action<Rect>? InPlaceTextRequested;
+    /// <summary>滚轮调节参数后的紧凑提示胶囊请求。</summary>
+    public event Action<WheelHudInfo>? WheelHudRequested;
 
     public AnnotateCanvas(AnnotateDocument document)
     {
@@ -85,6 +94,7 @@ internal sealed partial class AnnotateCanvas : FrameworkElement
         get => tool;
         set
         {
+            FlushWheelTransaction();
             if (tool == AnnotateTool.Crop && value != AnnotateTool.Crop) ApplyCrop();
             tool = value;
             inPlaceDraft = null;
@@ -122,6 +132,7 @@ internal sealed partial class AnnotateCanvas : FrameworkElement
     private void SetSelected(Annotation? value)
     {
         if (ReferenceEquals(Selected, value)) return;
+        FlushWheelTransaction();
         Selected = value;
         switch (value)
         {
@@ -146,8 +157,43 @@ internal sealed partial class AnnotateCanvas : FrameworkElement
             case BoxAnnotation box:
                 CurrentColor = box.Color;
                 CurrentStroke = box.Stroke;
-                if (box.Kind == BoxKind.Blur) CurrentBlurStyle = box.BlurStyle;
-                else if (box.Kind is BoxKind.Rectangle or BoxKind.Ellipse) CurrentDashStyle = box.DashStyle;
+                if (box.Kind == BoxKind.Blur)
+                {
+                    CurrentBlurStyle = box.BlurStyle;
+                    CurrentBlurIntensity = box.BlurIntensity;
+                }
+                else if (box.Kind == BoxKind.Filled)
+                {
+                    CurrentFilledCornerRadius = box.CornerRadius;
+                }
+                else if (box.Kind == BoxKind.Spotlight)
+                {
+                    CurrentSpotlightOpacity = box.SpotlightOpacity;
+                    CurrentSpotlightCornerRadius = box.CornerRadius;
+                }
+                else if (box.Kind is BoxKind.Rectangle or BoxKind.Ellipse)
+                {
+                    CurrentDashStyle = box.DashStyle;
+                    if (box.Kind == BoxKind.Rectangle) CurrentRectCornerRadius = box.CornerRadius;
+                }
+                break;
+            case CounterAnnotation counter:
+                CurrentColor = counter.Color;
+                CurrentStroke = counter.Stroke;
+                break;
+            case MagnifierAnnotation mag:
+                CurrentColor = mag.Color;
+                CurrentStroke = mag.Stroke;
+                CurrentMagnifierZoom = mag.Zoom;
+                break;
+            case StampAnnotation stamp:
+                CurrentColor = stamp.Color;
+                CurrentStroke = stamp.Stroke;
+                CurrentSticker = stamp.Sticker;
+                break;
+            case WatermarkAnnotation wm:
+                CurrentColor = wm.Color;
+                CurrentWatermarkOpacity = wm.Opacity;
                 break;
         }
         SelectionChanged?.Invoke();
@@ -443,11 +489,11 @@ internal sealed partial class AnnotateCanvas : FrameworkElement
 
     private Annotation? Create(AnnotateTool t, Point p) => t switch
     {
-        AnnotateTool.Rectangle => new BoxAnnotation { Kind = BoxKind.Rectangle, Rect = new Rect(p, p), Color = CurrentColor, Stroke = CurrentStroke, DashStyle = CurrentDashStyle },
-        AnnotateTool.FilledRectangle => new BoxAnnotation { Kind = BoxKind.Filled, Rect = new Rect(p, p), Color = CurrentColor, Stroke = CurrentStroke },
+        AnnotateTool.Rectangle => new BoxAnnotation { Kind = BoxKind.Rectangle, Rect = new Rect(p, p), Color = CurrentColor, Stroke = CurrentStroke, DashStyle = CurrentDashStyle, CornerRadius = CurrentRectCornerRadius },
+        AnnotateTool.FilledRectangle => new BoxAnnotation { Kind = BoxKind.Filled, Rect = new Rect(p, p), Color = CurrentColor, Stroke = CurrentStroke, CornerRadius = CurrentFilledCornerRadius },
         AnnotateTool.Ellipse => new BoxAnnotation { Kind = BoxKind.Ellipse, Rect = new Rect(p, p), Color = CurrentColor, Stroke = CurrentStroke, DashStyle = CurrentDashStyle },
-        AnnotateTool.Blur => new BoxAnnotation { Kind = BoxKind.Blur, Rect = new Rect(p, p), BlurStyle = CurrentBlurStyle },
-        AnnotateTool.Spotlight => new BoxAnnotation { Kind = BoxKind.Spotlight, Rect = new Rect(p, p) },
+        AnnotateTool.Blur => new BoxAnnotation { Kind = BoxKind.Blur, Rect = new Rect(p, p), BlurStyle = CurrentBlurStyle, BlurIntensity = CurrentBlurIntensity },
+        AnnotateTool.Spotlight => new BoxAnnotation { Kind = BoxKind.Spotlight, Rect = new Rect(p, p), CornerRadius = CurrentSpotlightCornerRadius, SpotlightOpacity = CurrentSpotlightOpacity },
         AnnotateTool.Arrow => new LineAnnotation
         {
             A = p, B = p, Arrow = true,
@@ -456,7 +502,7 @@ internal sealed partial class AnnotateCanvas : FrameworkElement
         },
         AnnotateTool.Line => new LineAnnotation { A = p, B = p, DashStyle = CurrentDashStyle, Color = CurrentColor, Stroke = CurrentStroke },
         AnnotateTool.Pen => new PenAnnotation { Points = [p], Color = CurrentColor, Stroke = CurrentStroke },
-        AnnotateTool.Magnifier => new MagnifierAnnotation { Source = p, Lens = p, Color = CurrentColor, Stroke = CurrentStroke },
+        AnnotateTool.Magnifier => new MagnifierAnnotation { Source = p, Lens = p, Color = CurrentColor, Stroke = CurrentStroke, Zoom = CurrentMagnifierZoom },
         AnnotateTool.Measure => new MeasureAnnotation { A = p, B = p, Color = CurrentColor, Stroke = CurrentStroke },
         AnnotateTool.Highlighter => new PenAnnotation { Points = [p], Highlighter = true, Color = CurrentColor, Stroke = CurrentStroke },
         _ => null,
@@ -536,7 +582,8 @@ internal sealed partial class AnnotateCanvas : FrameworkElement
                 || backup.FontFamilyName != t.FontFamilyName
                 || backup.Bold != t.Bold
                 || backup.Background != t.Background
-                || backup.MaxWidth != t.MaxWidth;
+                || backup.MaxWidth != t.MaxWidth
+                || backup.MinHeight != t.MinHeight;
             if (!changed)
             {
                 SetSelected(t);
@@ -544,12 +591,12 @@ internal sealed partial class AnnotateCanvas : FrameworkElement
                 return;
             }
             var nextColor = t.Color; var nextSize = t.FontSize; var nextFont = t.FontFamilyName;
-            var nextBold = t.Bold; var nextBg = t.Background; var nextMaxW = t.MaxWidth;
+            var nextBold = t.Bold; var nextBg = t.Background; var nextMaxW = t.MaxWidth; var nextMinH = t.MinHeight;
             CopyTextProps(backup, t);
             Commit(() =>
             {
                 t.Text = text; t.Color = nextColor; t.FontSize = nextSize;
-                t.FontFamilyName = nextFont; t.Bold = nextBold; t.Background = nextBg; t.MaxWidth = nextMaxW;
+                t.FontFamilyName = nextFont; t.Bold = nextBold; t.Background = nextBg; t.MaxWidth = nextMaxW; t.MinHeight = nextMinH;
             });
             SetSelected(t);
             return;
@@ -587,7 +634,8 @@ internal sealed partial class AnnotateCanvas : FrameworkElement
     private static void CopyTextProps(TextAnnotation from, TextAnnotation to)
     {
         to.Origin = from.Origin; to.Text = from.Text; to.Color = from.Color; to.FontSize = from.FontSize;
-        to.FontFamilyName = from.FontFamilyName; to.Bold = from.Bold; to.Background = from.Background; to.MaxWidth = from.MaxWidth;
+        to.FontFamilyName = from.FontFamilyName; to.Bold = from.Bold; to.Background = from.Background;
+        to.MaxWidth = from.MaxWidth; to.MinHeight = from.MinHeight;
     }
 
     private void ApplyCurrentTextStyleTo(TextAnnotation target)
@@ -708,7 +756,7 @@ internal sealed partial class AnnotateCanvas : FrameworkElement
         var a = Document.ImageArea;
         Commit(() => Document.Items.Add(new WatermarkAnnotation
         {
-            Text = text, Style = style, Area = new Rect(a.X, a.Y, a.Width, a.Height), Color = CurrentColor, Stroke = CurrentStroke,
+            Text = text, Style = style, Opacity = CurrentWatermarkOpacity, Area = new Rect(a.X, a.Y, a.Width, a.Height), Color = CurrentColor, Stroke = CurrentStroke,
         }));
     }
 
@@ -737,6 +785,7 @@ internal sealed partial class AnnotateCanvas : FrameworkElement
 
     public void Commit(Action change)
     {
+        FlushWheelTransaction();
         PushUndo();
         change();
         InvalidateMeasure();
@@ -746,6 +795,7 @@ internal sealed partial class AnnotateCanvas : FrameworkElement
 
     private void PushUndo()
     {
+        FlushWheelTransaction();
         undo.Push(Document.Save());
         redo.Clear();
     }
@@ -755,6 +805,7 @@ internal sealed partial class AnnotateCanvas : FrameworkElement
 
     public void Undo()
     {
+        FlushWheelTransaction();
         if (undo.Count == 0) return;
         redo.Push(Document.Save());
         Document.Restore(undo.Pop());
@@ -766,6 +817,7 @@ internal sealed partial class AnnotateCanvas : FrameworkElement
 
     public void Redo()
     {
+        FlushWheelTransaction();
         if (redo.Count == 0) return;
         undo.Push(Document.Save());
         Document.Restore(redo.Pop());

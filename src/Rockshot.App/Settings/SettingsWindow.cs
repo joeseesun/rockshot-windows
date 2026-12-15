@@ -250,6 +250,14 @@ internal sealed class SettingsWindow : Window
         translateSectionAnchor = translateGroup;
         p.Children.Add(translateGroup);
 
+        p.Children.Add(SettingsControls.SectionLabel(L10n.T("settings.annotate")));
+        p.Children.Add(SettingsControls.Card(
+            SettingsControls.Toggle(
+                L10n.T("settings.annotate.scrollWheel"),
+                L10n.T("settings.annotate.scrollWheelHint"),
+                C.Annotate.ScrollWheelAdjustEnabled,
+                v => { C.Annotate.ScrollWheelAdjustEnabled = v; Save(); })));
+
         p.Children.Add(SettingsControls.SectionLabel(L10n.T("settings.history")));
         p.Children.Add(SettingsControls.Card(
             SettingsControls.Toggle(L10n.T("settings.history.enabled"), null, C.History.Enabled, v => { C.History.Enabled = v; Save(); }),

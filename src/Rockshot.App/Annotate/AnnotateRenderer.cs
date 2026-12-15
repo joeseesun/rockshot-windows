@@ -55,7 +55,7 @@ internal sealed record BackgroundStyle(
 
 internal static class AnnotateRenderer
 {
-    private static readonly ConditionalWeakTable<BitmapSource, Dictionary<(Rect Rect, BlurStyle Style), BitmapSource>> BlurCache = new();
+    private static readonly ConditionalWeakTable<BitmapSource, Dictionary<(Rect Rect, BlurStyle Style, int Intensity), BitmapSource>> BlurCache = new();
     private static readonly Dictionary<(string Path, int BlurRadius), BitmapSource> WallpaperCache = new();
     private static readonly SolidColorBrush SolidRedactionBrush = FreezeBrush(Color.FromRgb(0x1E, 0x29, 0x3B));
 
@@ -146,10 +146,12 @@ internal static class AnnotateRenderer
         switch (a)
         {
             case BoxAnnotation { Kind: BoxKind.Rectangle } b:
-                dc.DrawRoundedRectangle(null, MakePen(brush, b.Stroke, b.DashStyle), b.Rect, 3, 3);
+                var rectRad = Math.Clamp(b.CornerRadius, 0, Math.Min(b.Rect.Width, b.Rect.Height) / 2);
+                dc.DrawRoundedRectangle(null, MakePen(brush, b.Stroke, b.DashStyle), b.Rect, rectRad, rectRad);
                 break;
             case BoxAnnotation { Kind: BoxKind.Filled } b:
-                dc.DrawRoundedRectangle(brush, null, b.Rect, 3, 3);
+                var fillRad = Math.Clamp(b.CornerRadius, 0, Math.Min(b.Rect.Width, b.Rect.Height) / 2);
+                dc.DrawRoundedRectangle(brush, null, b.Rect, fillRad, fillRad);
                 break;
             case BoxAnnotation { Kind: BoxKind.Ellipse } b:
                 dc.DrawEllipse(null, MakePen(brush, b.Stroke, b.DashStyle),
@@ -309,11 +311,12 @@ internal static class AnnotateRenderer
         var text = t.Format();
         var size = TextAnnotationRules.ClampFontSize(t.FontSize);
         var (padX, padY) = TextAnnotationRules.LabelPadding(size, t.HasBackground);
-        var textOrigin = new Point(t.Origin.X + padX, t.Origin.Y + padY);
+        var rect = t.Bounds;
+        var verticalOffset = Math.Max(padY, (rect.Height - text.Height) / 2.0);
+        var textOrigin = new Point(t.Origin.X + padX, t.Origin.Y + verticalOffset);
 
         if (t.HasBackground)
         {
-            var rect = t.Bounds;
             var radius = TextAnnotationRules.LabelCornerRadius(rect.Width, rect.Height, size);
             var shadowRect = rect;
             shadowRect.Offset(0, 2);
@@ -597,9 +600,15 @@ internal static class AnnotateRenderer
         if (spots.Count == 0) return;
         var group = new GeometryGroup { FillRule = FillRule.EvenOdd };
         group.Children.Add(new RectangleGeometry(new Rect(area.X, area.Y, area.Width, area.Height)));
-        foreach (var s in spots) group.Children.Add(new RectangleGeometry(s.Rect, 6, 6));
+        foreach (var s in spots)
+        {
+            var rad = Math.Clamp(s.CornerRadius, 0, Math.Min(s.Rect.Width, s.Rect.Height) / 2);
+            group.Children.Add(new RectangleGeometry(s.Rect, rad, rad));
+        }
         group.Freeze();
-        dc.DrawGeometry(FreezeBrush(Color.FromArgb(0x99, 0, 0, 0)), null, group);
+        var opacity = Math.Clamp(spots[^1].SpotlightOpacity, AnnotateWheelRules.MinSpotlightOpacity, AnnotateWheelRules.MaxSpotlightOpacity);
+        var alpha = (byte)Math.Clamp((int)Math.Round(opacity * 255), 25, 230);
+        dc.DrawGeometry(FreezeBrush(Color.FromArgb(alpha, 0, 0, 0)), null, group);
     }
 
     private static void DrawBlur(DrawingContext dc, BitmapSource source, BoxAnnotation b)
@@ -622,12 +631,14 @@ internal static class AnnotateRenderer
                 return;
             case BlurStyle.Gaussian:
             {
+                var intensity = Math.Clamp(b.BlurIntensity, AnnotateWheelRules.MinBlurIntensity, AnnotateWheelRules.MaxBlurIntensity);
                 var cache = BlurCache.GetOrCreateValue(source);
-                if (!cache.TryGetValue((key, BlurStyle.Gaussian), out var blurred))
+                if (!cache.TryGetValue((key, BlurStyle.Gaussian, intensity), out var blurred))
                 {
-                    blurred = GaussianBlur(source, intRect, Math.Clamp((int)(Math.Min(r.Width, r.Height) / 4), 4, 18));
+                    var radius = Math.Clamp((int)Math.Round(intensity * 1.2 + 2), 2, 24);
+                    blurred = GaussianBlur(source, intRect, radius);
                     if (cache.Count > 64) cache.Clear();
-                    cache[(key, BlurStyle.Gaussian)] = blurred;
+                    cache[(key, BlurStyle.Gaussian, intensity)] = blurred;
                 }
                 var rad = Math.Min(4, Math.Min(key.Width, key.Height) * 0.18);
                 dc.PushClip(new RectangleGeometry(key, rad, rad));
@@ -637,12 +648,14 @@ internal static class AnnotateRenderer
             }
             default:
             {
+                var intensity = Math.Clamp(b.BlurIntensity, AnnotateWheelRules.MinBlurIntensity, AnnotateWheelRules.MaxBlurIntensity);
                 var cache = BlurCache.GetOrCreateValue(source);
-                if (!cache.TryGetValue((key, BlurStyle.Pixelated), out var pixelated))
+                if (!cache.TryGetValue((key, BlurStyle.Pixelated, intensity), out var pixelated))
                 {
-                    pixelated = Pixelate(source, intRect, BlockSize(r));
+                    var block = Math.Clamp((int)Math.Round(BlockSize(r) * (0.4 + intensity * 0.06)), 4, 64);
+                    pixelated = Pixelate(source, intRect, block);
                     if (cache.Count > 64) cache.Clear();
-                    cache[(key, BlurStyle.Pixelated)] = pixelated;
+                    cache[(key, BlurStyle.Pixelated, intensity)] = pixelated;
                 }
                 dc.DrawImage(pixelated, key);
                 return;

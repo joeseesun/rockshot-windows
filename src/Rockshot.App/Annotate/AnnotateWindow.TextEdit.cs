@@ -288,6 +288,8 @@ internal sealed partial class AnnotateWindow
         box.MaxWidth = t.MaxWidth is > 0
             ? Math.Max(60, t.MaxWidth.Value + padX * 2 + 4)
             : Math.Max(120, canvasW - canvasOrigin.X - 8);
+        box.MinHeight = t.MinHeight is > 0 ? t.MinHeight.Value : 0;
+        box.VerticalContentAlignment = t.MinHeight is > 0 ? VerticalAlignment.Center : VerticalAlignment.Top;
 
         System.Windows.Controls.Canvas.SetLeft(box, canvasOrigin.X - 1);
         System.Windows.Controls.Canvas.SetTop(box, canvasOrigin.Y - 1);
