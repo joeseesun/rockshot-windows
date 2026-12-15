@@ -439,4 +439,35 @@ public class ConfigTests
         Assert.Empty(reloadIssues);
         Assert.False(reloaded.Capture.ComparisonWindowShowsImagePane);
     }
+
+    [Fact]
+    public void AreaSelectionStyleAndAnnotateMemoryKeysRoundTrip()
+    {
+        using var dir = new TempDir();
+        var cfgPath = System.IO.Path.Combine(dir.Path, "config.toml");
+        var store = new ConfigStore(cfgPath);
+        var cfg = store.Load(out var issues);
+        Assert.Empty(issues);
+        Assert.Equal(AreaSelectionStyle.Instant, cfg.Capture.AreaSelectionStyle);
+        Assert.Equal("#1E293B", cfg.Annotate.LastSolidColor);
+        Assert.False(cfg.Annotate.ShowSidebarOnOpen);
+
+        cfg.Capture.AreaSelectionStyle = AreaSelectionStyle.Floating;
+        cfg.Annotate.LastSolidColor = "#312E81";
+        cfg.Annotate.LastInsetColor = "#0F172A";
+        cfg.Annotate.ShowSidebarOnOpen = true;
+        store.Save(cfg);
+
+        var written = File.ReadAllText(cfgPath);
+        Assert.Contains("area_selection_style = \"floating\"", written);
+        Assert.Contains("last_solid_color = \"#312E81\"", written);
+        Assert.Contains("show_sidebar_on_open = true", written);
+
+        var reloaded = new ConfigStore(cfgPath).Load(out var reloadIssues);
+        Assert.Empty(reloadIssues);
+        Assert.Equal(AreaSelectionStyle.Floating, reloaded.Capture.AreaSelectionStyle);
+        Assert.Equal("#312E81", reloaded.Annotate.LastSolidColor);
+        Assert.Equal("#0F172A", reloaded.Annotate.LastInsetColor);
+        Assert.True(reloaded.Annotate.ShowSidebarOnOpen);
+    }
 }

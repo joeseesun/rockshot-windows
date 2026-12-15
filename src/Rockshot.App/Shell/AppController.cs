@@ -84,6 +84,13 @@ internal sealed class AppController : IQuickAccessActions
             services.Config.Annotate.WatermarkText = text;
             services.SaveConfig();
         };
+        AnnotateWindow.LastSolidColor = () => services.Config.Annotate.LastSolidColor;
+        AnnotateWindow.LastSolidColorUsed = hex =>
+        {
+            if (string.Equals(hex, services.Config.Annotate.LastSolidColor, StringComparison.OrdinalIgnoreCase)) return;
+            services.Config.Annotate.LastSolidColor = hex;
+            services.SaveConfig();
+        };
         AnnotateWindow.Library = services.Library;
         ComposerWindow.Library = services.Library;
         PinWindow.OpenInEditor = image => AnnotateWindow.Open(image, null);

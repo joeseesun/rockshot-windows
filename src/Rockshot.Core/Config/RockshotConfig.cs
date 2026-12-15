@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 Capture/CaptureNaming 的默认模板
- * [OUTPUT]: RockshotConfig 及其分段（General、Capture、AfterCapture、Ocr、Translate、QuickAccess、History、Clipboard、Shortcuts）、ImageFormat、OcrAfterAction、QuickAccessPosition、ClipboardCaptureMode、ClipboardAppFilterMode、ShortcutAction
+ * [OUTPUT]: RockshotConfig 及其分段（General、Capture、AfterCapture、Ocr、Translate、Annotate、QuickAccess、History、Clipboard、Shortcuts）、AreaSelectionStyle、ImageFormat、OcrAfterAction、QuickAccessPosition、ClipboardCaptureMode、ClipboardAppFilterMode、ShortcutAction
  * [POS]: 全部用户设置的内存模型，带默认值。ConfigStore 负责与 config.toml 互转；
  *        App 层只读写这个对象，再调用 ConfigStore.Save。键名与默认值见 CROSS_PLATFORM.md 第 5 节。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -11,6 +11,7 @@ using Rockshot.Core.Clips;
 namespace Rockshot.Core.Config;
 
 public enum ImageFormat { Png, Jpeg, Webp }
+public enum AreaSelectionStyle { Instant, Floating }
 public enum RecordingOutput { Video, Gif }
 public enum RecordingQuality { High, Medium, Low }
 
@@ -91,6 +92,7 @@ public sealed class RockshotConfig
     {
         public string ScreenshotTemplate { get; set; } = CaptureNaming.DefaultScreenshotTemplate;
         public ImageFormat Format { get; set; } = ImageFormat.Png;
+        public AreaSelectionStyle AreaSelectionStyle { get; set; } = AreaSelectionStyle.Instant;
         public bool ShowCursor { get; set; }
         public bool IncludeRockshotInScreenshots { get; set; }
         public int DelayedCaptureSeconds { get; set; } = 3;
@@ -132,10 +134,13 @@ public sealed class RockshotConfig
         public string EndpointModel { get; set; } = "";
     }
 
-    /// <summary>[annotate] 段，Windows 独有：上次用的水印文字，空表示用「Rockshot」。</summary>
+    /// <summary>[annotate] 段：标注水印、记忆的非白色背景纯色/内边色与默认侧栏折叠状态。</summary>
     public sealed class AnnotateSection
     {
         public string WatermarkText { get; set; } = "";
+        public string LastSolidColor { get; set; } = "#1E293B";
+        public string LastInsetColor { get; set; } = "#0F172A";
+        public bool ShowSidebarOnOpen { get; set; }
     }
 
     public sealed class AfterCaptureSection

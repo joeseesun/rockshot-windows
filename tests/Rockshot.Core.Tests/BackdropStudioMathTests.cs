@@ -5,6 +5,7 @@
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 using Rockshot.Core.Annotate;
+using Rockshot.Core.Capture;
 
 namespace Rockshot.Core.Tests;
 
@@ -103,5 +104,35 @@ public class BackdropStudioMathTests
         }
         Assert.True(BackdropStudioMath.HasSolidOuterEdges(solid, 20, 20));
         Assert.Equal((240, 240, 240), BackdropStudioMath.SampleEdgeColor(solid, 20, 20));
+    }
+
+    [Fact]
+    public void PreferredEditorWindowSizeScalesCompactlyAndRememberedHexSkipsWhiteDefault()
+    {
+        var compact = BackdropStudioMath.PreferredEditorWindowSize(640, 400, 1920, 1080);
+        Assert.Equal(736, compact.Width);
+        Assert.Equal(548, compact.Height);
+
+        var huge = BackdropStudioMath.PreferredEditorWindowSize(3840, 2160, 1920, 1080);
+        Assert.Equal(1920 * 0.88, huge.Width, precision: 2);
+        Assert.Equal(1080 * 0.88, huge.Height, precision: 2);
+
+        Assert.Equal("#1E293B", BackdropStudioMath.NormalizeRememberedBackdropHex("invalid"));
+        Assert.Equal("#38BDF8", BackdropStudioMath.NormalizeRememberedBackdropHex("#38bdf8"));
+    }
+
+    [Fact]
+    public void SelectionResizeZonesCoverCornersEdgesInteriorAndClamping()
+    {
+        Assert.Equal(SelectionResizeZone.TopLeft, SelectionOverlayMath.HitTestResizeZone(100, 100, 200, 150, 100, 100));
+        Assert.Equal(SelectionResizeZone.BottomRight, SelectionOverlayMath.HitTestResizeZone(100, 100, 200, 150, 300, 250));
+        Assert.Equal(SelectionResizeZone.Top, SelectionOverlayMath.HitTestResizeZone(100, 100, 200, 150, 200, 102));
+        Assert.Equal(SelectionResizeZone.Right, SelectionOverlayMath.HitTestResizeZone(100, 100, 200, 150, 298, 175));
+        Assert.Equal(SelectionResizeZone.InteriorMove, SelectionOverlayMath.HitTestResizeZone(100, 100, 200, 150, 200, 175));
+        Assert.Equal(SelectionResizeZone.None, SelectionOverlayMath.HitTestResizeZone(100, 100, 200, 150, 20, 20));
+
+        var resized = SelectionOverlayMath.ApplyResizeZone(
+            SelectionResizeZone.TopLeft, 100, 100, 200, 150, -150, -150, 0, 0, 800, 600);
+        Assert.Equal((0, 0, 300, 250), resized);
     }
 }

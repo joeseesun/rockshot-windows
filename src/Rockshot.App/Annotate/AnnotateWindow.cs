@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 Annotate/AnnotateCanvas、Annotate/AnnotateRenderer、Annotate/AnnotateTextStyleBar、Annotate/AnnotateToolOptionsBar、Annotate/AutoRedactor、Annotate/InPlaceTextService、Capture/ImageCodec、Clipboard/ClipboardWriter、Pin/PinWindow、Theme/Palette、Infrastructure/L10n、Rockshot.Core.Annotate
- * [OUTPUT]: AnnotateWindow（Open 打开图片或文件；工具栏、上下文文字样式条与工具选项条、旋转翻转、原位改字、颜色、线宽、背景、缩放、复制、保存、另存为、钉图、自动打码、印章、水印、调整、Mockup）
+ * [OUTPUT]: AnnotateWindow（Open 打开图片或文件；自适应紧凑窗体尺寸与非白色纯色背景记忆；工具栏、上下文文字样式条与工具选项条、旋转翻转、原位改字、颜色、线宽、背景、缩放、复制、保存、另存为、钉图、自动打码、印章、水印、调整、Mockup）
  * [POS]: 标注编辑器窗口。工具键位与 macOS 相同（V R F O A L P H T N B S C），另有 M 放大镜、U 测量、Ctrl+Shift+E 原位改字。
  *        文字编辑支持多行 Enter 换行、Ctrl+Enter 提交、Esc 取消、无重影重复编辑与实时样式同步。
  *        保存写回原文件（编码按扩展名），没有原文件时走另存为；保存后通知 ClipLibrary 刷新缩略图与文字索引。
@@ -92,14 +92,22 @@ internal sealed partial class AnnotateWindow : Window
     /// <summary>水印面板预填的文字（上次用的）；用过后回调保存。</summary>
     public static Func<string>? WatermarkText { get; set; }
     public static Action<string>? WatermarkTextUsed { get; set; }
+    /// <summary>记住上次非白色纯色背景 HEX。</summary>
+    public static Func<string>? LastSolidColor { get; set; }
+    public static Action<string>? LastSolidColorUsed { get; set; }
 
     private AnnotateWindow(BitmapSource image, string? path, AnnotateTool initialTool)
     {
         FilePath = path;
         canvas = new AnnotateCanvas(new AnnotateDocument(ImageCodec.Normalize(image)));
         Title = path is null ? "Rockshot" : $"{System.IO.Path.GetFileName(path)} — Rockshot";
-        Width = 1100;
-        Height = 760;
+        var (prefW, prefH) = BackdropStudioMath.PreferredEditorWindowSize(
+            canvas.Document.Base.PixelWidth,
+            canvas.Document.Base.PixelHeight,
+            SystemParameters.WorkArea.Width,
+            SystemParameters.WorkArea.Height);
+        Width = prefW;
+        Height = prefH;
         MinWidth = 720;
         MinHeight = 480;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -348,9 +356,22 @@ internal sealed partial class AnnotateWindow : Window
             canvas.SetBackground(canvas.Document.Background with { Padding = (int)paddingSlider.Value });
         backgroundOptions.Children.Add(paddingSlider);
         backgroundOptions.Children.Add(AnnotateExtrasMenus.BackdropStudioButton(
-            () => canvas.Document.Background,
+            () => canvas.Document.Background with
+            {
+                SolidHex = BackdropStudioMath.NormalizeRememberedBackdropHex(
+                    canvas.Document.Background.SolidHex,
+                    LastSolidColor?.Invoke() ?? "#1E293B"),
+            },
             style =>
             {
+                if (style.SourceKind == BackdropSourceKind.Solid)
+                {
+                    var normalized = BackdropStudioMath.NormalizeRememberedBackdropHex(
+                        style.SolidHex,
+                        LastSolidColor?.Invoke() ?? "#1E293B");
+                    style = style with { SolidHex = normalized };
+                    LastSolidColorUsed?.Invoke(normalized);
+                }
                 canvas.SetBackground(style);
                 SyncControls();
             }));

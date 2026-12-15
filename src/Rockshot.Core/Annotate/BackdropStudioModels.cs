@@ -227,4 +227,32 @@ public static class BackdropStudioMath
         }
         return n == 0 ? ((byte)255, (byte)255, (byte)255) : ((byte)(r / n), (byte)(g / n), (byte)(b / n));
     }
+
+    /// <summary>规范化记忆的背景纯色 HEX，不合法时回落到深灰蓝而非刺眼纯白。</summary>
+    public static string NormalizeRememberedBackdropHex(string? hex, string fallback = "#1E293B")
+    {
+        if (TryParseHexColor(hex, out var r, out var g, out var b))
+            return $"#{r:X2}{g:X2}{b:X2}";
+        return TryParseHexColor(fallback, out var fr, out var fg, out var fb)
+            ? $"#{fr:X2}{fg:X2}{fb:X2}"
+            : "#1E293B";
+    }
+
+    /// <summary>按截图宽高与工作区 88% 上限计算紧凑自适应标注窗口初始尺寸。</summary>
+    public static (double Width, double Height) PreferredEditorWindowSize(
+        int imageWidth,
+        int imageHeight,
+        double workAreaWidth,
+        double workAreaHeight,
+        double chromeWidth = 96,
+        double chromeHeight = 148,
+        double minWidth = 720,
+        double minHeight = 480)
+    {
+        var usableW = Math.Max(minWidth, workAreaWidth * 0.88);
+        var usableH = Math.Max(minHeight, workAreaHeight * 0.88);
+        var targetW = Math.Max(minWidth, Math.Max(1, imageWidth) + chromeWidth);
+        var targetH = Math.Max(minHeight, Math.Max(1, imageHeight) + chromeHeight);
+        return (Math.Min(usableW, targetW), Math.Min(usableH, targetH));
+    }
 }

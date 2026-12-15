@@ -106,6 +106,7 @@ public sealed class ConfigStore
             "webp" => ImageFormat.Webp,
             _ => ImageFormat.Png,
         }, "png", "jpeg", "jpg", "webp", "heic", "avif");
+        r.String("capture.screenshot", "area_selection_style", v => c.Capture.AreaSelectionStyle = v == "floating" ? AreaSelectionStyle.Floating : AreaSelectionStyle.Instant, "instant", "floating");
         r.Bool("capture.screenshot", "show_cursor", v => c.Capture.ShowCursor = v);
         r.Bool("capture.screenshot", "include_rockshot", v => c.Capture.IncludeRockshotInScreenshots = v);
         r.Int("capture.screenshot", "delayed_capture_seconds", v => c.Capture.DelayedCaptureSeconds = v, 1, 60);
@@ -144,6 +145,9 @@ public sealed class ConfigStore
         r.String("capture.translate", "endpoint_base_url", v => c.Translate.EndpointBaseUrl = v);
         r.String("capture.translate", "endpoint_model", v => c.Translate.EndpointModel = v);
         r.String("annotate", "watermark_text", v => c.Annotate.WatermarkText = v);
+        r.String("annotate", "last_solid_color", v => c.Annotate.LastSolidColor = v);
+        r.String("annotate", "last_inset_color", v => c.Annotate.LastInsetColor = v);
+        r.Bool("annotate", "show_sidebar_on_open", v => c.Annotate.ShowSidebarOnOpen = v);
 
         r.Bool("capture.after.screenshot", "save", v => c.AfterCapture.Save = v);
         r.Bool("capture.after.screenshot", "quick_access", v => c.AfterCapture.QuickAccess = v);
@@ -215,6 +219,7 @@ public sealed class ConfigStore
 
         Set(doc, "capture.naming", "screenshot_template", c.Capture.ScreenshotTemplate);
         Set(doc, "capture.screenshot", "format", c.Capture.Format.ToString().ToLowerInvariant());
+        Set(doc, "capture.screenshot", "area_selection_style", c.Capture.AreaSelectionStyle == AreaSelectionStyle.Floating ? "floating" : "instant");
         Set(doc, "capture.screenshot", "show_cursor", c.Capture.ShowCursor);
         Set(doc, "capture.screenshot", "include_rockshot", c.Capture.IncludeRockshotInScreenshots);
         Set(doc, "capture.screenshot", "delayed_capture_seconds", (long)c.Capture.DelayedCaptureSeconds);
@@ -246,6 +251,9 @@ public sealed class ConfigStore
         Set(doc, "capture.translate", "endpoint_base_url", c.Translate.EndpointBaseUrl);
         Set(doc, "capture.translate", "endpoint_model", c.Translate.EndpointModel);
         Set(doc, "annotate", "watermark_text", c.Annotate.WatermarkText);
+        Set(doc, "annotate", "last_solid_color", c.Annotate.LastSolidColor);
+        Set(doc, "annotate", "last_inset_color", c.Annotate.LastInsetColor);
+        Set(doc, "annotate", "show_sidebar_on_open", c.Annotate.ShowSidebarOnOpen);
 
         Set(doc, "capture.after.screenshot", "save", c.AfterCapture.Save);
         Set(doc, "capture.after.screenshot", "quick_access", c.AfterCapture.QuickAccess);

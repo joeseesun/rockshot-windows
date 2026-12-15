@@ -1,6 +1,6 @@
 /**
- * [INPUT]: 依赖 Annotate/AnnotateDocument、Rockshot.Core.Annotate.TextAnnotationRules
- * [OUTPUT]: AnnotateCanvas 分部：通用选区手柄绘制、命中检测、悬停光标与拖拽缩放（框 8 手柄、线/弯箭端点与控制点、序号指针手柄、文字 4 角等比缩放与右边换宽手柄）
+ * [INPUT]: 依赖 Annotate/AnnotateDocument、Rockshot.Core.Annotate.TextAnnotationRules、Rockshot.Core.Capture.SelectionOverlayMath
+ * [OUTPUT]: AnnotateCanvas 分部：通用选区手柄绘制、四角与全边框 8 向命中检测、悬停光标与拖拽缩放（框 8 手柄、线/弯箭端点与控制点、序号指针手柄、文字 4 角等比缩放与右边换宽手柄）
  * [POS]: AnnotateCanvas 的手柄分部类，将通用选中态视觉与拖拽几何从主交互文件中解耦，保持每个文件清晰精简。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
@@ -8,6 +8,7 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 using Rockshot.Core.Annotate;
+using Rockshot.Core.Capture;
 
 namespace Rockshot.App.Annotate;
 
@@ -217,21 +218,22 @@ internal sealed partial class AnnotateCanvas
         return SelectionHandle.None;
     }
 
-    private static SelectionHandle HitBoxHandle(Rect r, Point p)
-    {
-        if ((p - r.TopLeft).Length <= HandleHitRadius) return SelectionHandle.TopLeft;
-        if ((p - r.TopRight).Length <= HandleHitRadius) return SelectionHandle.TopRight;
-        if ((p - r.BottomLeft).Length <= HandleHitRadius) return SelectionHandle.BottomLeft;
-        if ((p - r.BottomRight).Length <= HandleHitRadius) return SelectionHandle.BottomRight;
-
-        var midX = r.X + r.Width * 0.5;
-        var midY = r.Y + r.Height * 0.5;
-        if ((p - new Point(midX, r.Top)).Length <= HandleHitRadius) return SelectionHandle.Top;
-        if ((p - new Point(midX, r.Bottom)).Length <= HandleHitRadius) return SelectionHandle.Bottom;
-        if ((p - new Point(r.Left, midY)).Length <= HandleHitRadius) return SelectionHandle.Left;
-        if ((p - new Point(r.Right, midY)).Length <= HandleHitRadius) return SelectionHandle.Right;
-        return SelectionHandle.None;
-    }
+    private static SelectionHandle HitBoxHandle(Rect r, Point p) =>
+        SelectionOverlayMath.HitTestResizeZone(
+            r.X, r.Y, r.Width, r.Height, p.X, p.Y,
+            cornerRadius: HandleHitRadius,
+            edgeBand: 6.0) switch
+        {
+            SelectionResizeZone.TopLeft => SelectionHandle.TopLeft,
+            SelectionResizeZone.TopRight => SelectionHandle.TopRight,
+            SelectionResizeZone.BottomLeft => SelectionHandle.BottomLeft,
+            SelectionResizeZone.BottomRight => SelectionHandle.BottomRight,
+            SelectionResizeZone.Top => SelectionHandle.Top,
+            SelectionResizeZone.Bottom => SelectionHandle.Bottom,
+            SelectionResizeZone.Left => SelectionHandle.Left,
+            SelectionResizeZone.Right => SelectionHandle.Right,
+            _ => SelectionHandle.None,
+        };
 
     private static SelectionHandle HitLineHandle(LineAnnotation line, Point p)
     {
