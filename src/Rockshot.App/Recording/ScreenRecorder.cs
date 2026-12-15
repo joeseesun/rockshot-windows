@@ -3,7 +3,7 @@
  *          Rockshot.Core.Media（GifEncoder、FrameScaler、RecordingMath）、Rockshot.Core.Config.RecordingSection
  * [OUTPUT]: RecordingClock（可暂停计时）、ScreenRecorder（Start、Pause、Resume、StopAsync → 输出文件、MicLevel 麦克风电平回调）
  * [POS]: 录屏引擎，不含界面。先启动 AudioMixer 再建 Mp4Writer，后台按帧率抓区域画面，停录前至少交付 1 帧避免空流失败；
- *        暂停时时钟停走、不抓帧、音频丢弃；失败时清理残缺输出文件并在 finally 释放音频设备。
+ *        暂停时时钟停走、不抓帧、音频丢弃；停录收尾设有界超时防挂死，失败时清理残缺输出文件并在后台线程释放音频设备。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 using System.Diagnostics;
@@ -28,6 +28,9 @@ internal sealed class RecordingClock
 
 internal sealed class ScreenRecorder
 {
+    private static readonly TimeSpan CaptureFinalizeTimeout = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan EncodeFinalizeTimeout = TimeSpan.FromSeconds(8);
+
     private readonly Int32Rect region;
     private readonly RockshotConfig.RecordingSection options;
     private readonly string path;
@@ -69,8 +72,8 @@ internal sealed class ScreenRecorder
             }
             catch
             {
-                mixer.Dispose();
                 audio = null;
+                _ = Task.Run(mixer.Dispose);
                 throw;
             }
         }
@@ -122,25 +125,41 @@ internal sealed class ScreenRecorder
         clock.Start();
     }
 
-    /// <summary>停止抓帧并等编码器写完文件；失败时清理残缺文件并释放音频资源。</summary>
+    /// <summary>停止抓帧并等编码器写完文件；收尾设有界超时，失败时清理残缺文件并在后台释放音频资源避免卡死 UI 线程。</summary>
     public async Task<string> StopAsync()
     {
         try
         {
             stop.Cancel();
-            if (captureTask is not null) await captureTask;
+            if (captureTask is not null)
+                await captureTask.WaitAsync(CaptureFinalizeTimeout);
             clock.Pause();
             mp4?.Complete();
-            if (encodeTask is not null) await encodeTask;
+            if (encodeTask is not null)
+            {
+                try
+                {
+                    await encodeTask.WaitAsync(EncodeFinalizeTimeout);
+                }
+                catch (TimeoutException)
+                {
+                    Log.Error($"Recording encoder finalization timed out after {EncodeFinalizeTimeout.TotalSeconds:0.#}s; aborting transcode");
+                    mp4?.Abort();
+                    ObserveFaulted(encodeTask);
+                    throw;
+                }
+            }
             Log.Info($"Recording finished {path} duration={clock.Elapsed}");
             return path;
         }
         catch
         {
             mp4?.Complete();
+            mp4?.Abort();
             if (encodeTask is not null && !encodeTask.IsCompleted)
             {
-                try { await encodeTask; }
+                try { await encodeTask.WaitAsync(TimeSpan.FromSeconds(1)); }
+                catch (TimeoutException) { ObserveFaulted(encodeTask); }
                 catch (Exception e) { Log.Warn($"Recording encoder unwind: {e.Message}"); }
             }
             TryDeletePartialFile(path);
@@ -149,11 +168,19 @@ internal sealed class ScreenRecorder
         finally
         {
             clock.Pause();
-            audio?.Dispose();
-            audio = null;
+            var mixer = Interlocked.Exchange(ref audio, null);
+            if (mixer is not null)
+                await Task.Run(mixer.Dispose);
             stop.Dispose();
         }
     }
+
+    private static void ObserveFaulted(Task task) =>
+        _ = task.ContinueWith(t =>
+        {
+            if (t.Exception is { } ex)
+                Log.Warn($"Aborted recording task faulted: {ex.GetBaseException().Message}");
+        }, TaskScheduler.Default);
 
     private static void TryDeletePartialFile(string filePath)
     {

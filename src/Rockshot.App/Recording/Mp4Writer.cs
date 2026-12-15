@@ -1,9 +1,9 @@
 /**
  * [INPUT]: 依赖 Windows.Media.Core.MediaStreamSource、Windows.Media.Transcoding.MediaTranscoder（系统 H.264/AAC 编码器）、
  *          Recording/AudioMixer、Recording/RecordingClock、Rockshot.Core.Media（RecordingMath、Mp4VideoTimeline、Mp4TimelinePolicy）
- * [OUTPUT]: Mp4Writer（Push 送入一帧、RunAsync 编码到结束并自动处理硬件→软件回退、Complete 收尾、FramesEncoded、AudioSamplesEncoded）
+ * [OUTPUT]: Mp4Writer（Push 送入一帧、RunAsync 编码到结束并自动处理硬件→软件回退、Complete 收尾、Abort 取消挂起转码、FramesEncoded、AudioSamplesEncoded）
  * [POS]: MP4 录屏的编码端。为视频与音频各自维护单消费者请求通道，严格串行交付 MediaStreamSample，避免线程池并发乱序。
- *        不设置 IsLive，显式声明输入帧率与像素宽高比；硬件 MFT 准备或启动期触发可恢复故障（如 0x80004005）时自动截断文件并回退软件编码。
+ *        不设置 IsLive，显式声明输入帧率与像素宽高比；硬件 MFT 准备或启动期（45 帧窗口，同步缓存首段音频）触发可恢复故障时自动截断文件并回退软件编码（2K/4K 等比夹紧至 ≤ 2048）。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 using System.Runtime.InteropServices.WindowsRuntime;
@@ -27,10 +27,12 @@ internal sealed class Mp4Writer
     private const int AudioChunkFrames = AudioMixer.SampleRate / 50;
     private static readonly long AudioChunkDurationTicks = AudioChunkFrames * TimeSpan.TicksPerSecond / AudioMixer.SampleRate;
     private static readonly TimeSpan AudioChunkDuration = TimeSpan.FromTicks(AudioChunkDurationTicks);
-    /// <summary>编码跟不上时最多积压的帧数，超出就丢最旧的。</summary>
-    private const int MaxQueuedFrames = 12;
-    /// <summary>硬件编码器启动期允许保留用于无缝软编回放的最大帧数。</summary>
-    private const int StartupFallbackFrameLimit = 8;
+    /// <summary>编码跟不上或硬件准备期最多积压的帧数，与启动回退窗口对齐，超出丢最旧帧。</summary>
+    private const int MaxQueuedFrames = 48;
+    /// <summary>硬件编码器启动期允许保留用于无缝软编回放的最大视频帧数（约 0.75–1.5 s）。</summary>
+    internal const int StartupFallbackFrameLimit = 45;
+    /// <summary>启动期软编回退同步保留的最大 20 ms 音频块数（5 s 上限，窗口关闭即释放）。</summary>
+    private const int StartupFallbackAudioChunkLimit = 250;
 
     private static volatile bool preferSoftwareEncoder;
 
@@ -52,6 +54,7 @@ internal sealed class Mp4Writer
         });
     private readonly TaskCompletionSource originReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource completedSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly CancellationTokenSource abortCts = new();
     private readonly AudioMixer? audio;
     private readonly RecordingClock clock;
     private readonly int width, height, fps;
@@ -102,50 +105,81 @@ internal sealed class Mp4Writer
         completedSignal.TrySetResult();
     }
 
+    public void Abort()
+    {
+        Complete();
+        try { abortCts.Cancel(); }
+        catch (ObjectDisposedException) { }
+    }
+
     public async Task RunAsync()
     {
-        var tryHardware = !preferSoftwareEncoder;
-        var replayFrames = new List<RawVideoFrame>(StartupFallbackFrameLimit);
-
-        await using var file = new FileStream(path, FileMode.Create, FileAccess.ReadWrite, FileShare.None);
-        using var stream = file.AsRandomAccessStream();
-
-        if (tryHardware)
-        {
-            var framesReadFromChannel = 0;
-            try
-            {
-                await RunAttemptAsync(stream, useHardware: true, replaySource: [], replaySink: replayFrames, onFrameReadFromChannel: () => framesReadFromChannel++);
-                await stream.FlushAsync();
-                await file.FlushAsync();
-                return;
-            }
-            catch (Exception ex) when (IsHardwareFallbackTrigger(ex))
-            {
-                preferSoftwareEncoder = true;
-                var canReplayFromStart = framesReadFromChannel == replayFrames.Count;
-                if (!canReplayFromStart)
-                {
-                    Log.Error($"Hardware MP4 encoder failed mid-recording (hr=0x{ex.HResult:X8}, frames={FramesEncoded}, audioSamples={AudioSamplesEncoded}); future recordings will use software encoder", ex);
-                    throw;
-                }
-                Log.Warn($"Hardware MP4 encoder failed during startup (hr=0x{ex.HResult:X8}, frames={FramesEncoded}, audioSamples={AudioSamplesEncoded}), retrying with software encoder: {ex.Message}");
-                ResetOutputStream(file, stream);
-            }
-        }
-
         try
         {
-            var replaySnapshot = replayFrames.Count > 0 ? replayFrames.ToArray() : [];
-            replayFrames.Clear();
-            await RunAttemptAsync(stream, useHardware: false, replaySource: replaySnapshot, replaySink: null, onFrameReadFromChannel: null);
-            await stream.FlushAsync();
-            await file.FlushAsync();
+            var tryHardware = !preferSoftwareEncoder;
+            var replayFrames = new List<RawVideoFrame>(StartupFallbackFrameLimit);
+            var replayAudio = audio is null ? null : new List<byte[]>(64);
+
+            await using var file = new FileStream(path, FileMode.Create, FileAccess.ReadWrite, FileShare.None);
+            using var stream = file.AsRandomAccessStream();
+
+            if (tryHardware)
+            {
+                var framesReadFromChannel = 0;
+                try
+                {
+                    await RunAttemptAsync(
+                        stream,
+                        useHardware: true,
+                        replaySource: [],
+                        replaySink: replayFrames,
+                        replayAudioSource: [],
+                        replayAudioSink: replayAudio,
+                        onFrameReadFromChannel: () => framesReadFromChannel++);
+                    await stream.FlushAsync();
+                    await file.FlushAsync();
+                    return;
+                }
+                catch (Exception ex) when (!abortCts.IsCancellationRequested && IsHardwareFallbackTrigger(ex))
+                {
+                    preferSoftwareEncoder = true;
+                    var canReplayFromStart = framesReadFromChannel == replayFrames.Count;
+                    if (!canReplayFromStart)
+                    {
+                        Log.Error($"Hardware MP4 encoder failed mid-recording (hr=0x{ex.HResult:X8}, frames={FramesEncoded}, audioSamples={AudioSamplesEncoded}); future recordings will use software encoder", ex);
+                        throw;
+                    }
+                    Log.Warn($"Hardware MP4 encoder failed during startup (hr=0x{ex.HResult:X8}, frames={FramesEncoded}, audioSamples={AudioSamplesEncoded}), retrying with software encoder: {ex.Message}");
+                    ResetOutputStream(file, stream);
+                }
+            }
+
+            try
+            {
+                var replaySnapshot = replayFrames.Count > 0 ? replayFrames.ToArray() : [];
+                var replayAudioSnapshot = replayAudio is { Count: > 0 } ? replayAudio.ToArray() : [];
+                replayFrames.Clear();
+                replayAudio?.Clear();
+                await RunAttemptAsync(
+                    stream,
+                    useHardware: false,
+                    replaySource: replaySnapshot,
+                    replaySink: null,
+                    replayAudioSource: replayAudioSnapshot,
+                    replayAudioSink: null,
+                    onFrameReadFromChannel: null);
+                await stream.FlushAsync();
+                await file.FlushAsync();
+            }
+            catch (Exception ex)
+            {
+                Log.Error($"Software MP4 encoder failed (hr=0x{ex.HResult:X8}, frames={FramesEncoded}, audioSamples={AudioSamplesEncoded})", ex);
+                throw;
+            }
         }
-        catch (Exception ex)
+        finally
         {
-            Log.Error($"Software MP4 encoder failed (hr=0x{ex.HResult:X8}, frames={FramesEncoded}, audioSamples={AudioSamplesEncoded})", ex);
-            throw;
+            abortCts.Dispose();
         }
     }
 
@@ -154,6 +188,8 @@ internal sealed class Mp4Writer
         bool useHardware,
         IReadOnlyList<RawVideoFrame> replaySource,
         List<RawVideoFrame>? replaySink,
+        IReadOnlyList<byte[]> replayAudioSource,
+        List<byte[]>? replayAudioSink,
         Action? onFrameReadFromChannel)
     {
         Interlocked.Exchange(ref framesEncoded, 0);
@@ -175,7 +211,8 @@ internal sealed class Mp4Writer
         source.BufferTime = TimeSpan.Zero;
         source.CanSeek = false;
 
-        using var attemptCts = new CancellationTokenSource();
+        using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(abortCts.Token);
+        var startupWindowOpen = replaySink is not null ? 1 : 0;
         var videoRequests = Channel.CreateUnbounded<PendingSampleRequest>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
         var audioRequests = Channel.CreateUnbounded<PendingSampleRequest>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
 
@@ -198,27 +235,41 @@ internal sealed class Mp4Writer
             }
         };
 
+        var (outWidth, outHeight) = RecordingMath.H264OutputSize(width, height, softwareEncoder: !useHardware);
         var profile = MediaEncodingProfile.CreateMp4(VideoEncodingQuality.Auto);
-        profile.Video.Width = (uint)width;
-        profile.Video.Height = (uint)height;
+        profile.Video.Width = (uint)outWidth;
+        profile.Video.Height = (uint)outHeight;
         profile.Video.FrameRate.Numerator = (uint)fps;
         profile.Video.FrameRate.Denominator = 1;
         profile.Video.PixelAspectRatio.Numerator = 1;
         profile.Video.PixelAspectRatio.Denominator = 1;
-        profile.Video.Bitrate = RecordingMath.Bitrate(width, height, fps, quality);
+        profile.Video.Bitrate = RecordingMath.Bitrate(outWidth, outHeight, fps, quality);
         profile.Audio = audio is null ? null : AudioEncodingProperties.CreateAac(AudioMixer.SampleRate, AudioMixer.Channels, 192000);
 
-        var videoPump = Task.Run(() => PumpVideoAsync(videoRequests.Reader, replaySource, replaySink, onFrameReadFromChannel, attemptCts.Token));
-        var audioPump = audio is null ? Task.CompletedTask : Task.Run(() => PumpAudioAsync(audioRequests.Reader, attemptCts.Token));
+        var videoPump = Task.Run(() => PumpVideoAsync(
+            videoRequests.Reader,
+            replaySource,
+            replaySink,
+            onFrameReadFromChannel,
+            onStartupWindowClosed: () => Volatile.Write(ref startupWindowOpen, 0),
+            attemptCts.Token));
+        var audioPump = audio is null
+            ? Task.CompletedTask
+            : Task.Run(() => PumpAudioAsync(
+                audioRequests.Reader,
+                replayAudioSource,
+                replayAudioSink,
+                isStartupWindowOpen: () => Volatile.Read(ref startupWindowOpen) != 0,
+                attemptCts.Token));
 
         try
         {
             var transcoder = new MediaTranscoder { HardwareAccelerationEnabled = useHardware, AlwaysReencode = true };
-            var prepared = await transcoder.PrepareMediaStreamSourceTranscodeAsync(source, stream, profile);
+            var prepared = await transcoder.PrepareMediaStreamSourceTranscodeAsync(source, stream, profile).AsTask(attemptCts.Token);
             if (!prepared.CanTranscode) throw new EncoderPrepareException(prepared.FailureReason);
 
-            Log.Info($"Recording encoder ready {width}x{height}@{fps} audio={audio is not null} hw={useHardware}");
-            await prepared.TranscodeAsync();
+            Log.Info($"Recording encoder ready in={width}x{height} out={outWidth}x{outHeight}@{fps} audio={audio is not null} hw={useHardware}");
+            await prepared.TranscodeAsync().AsTask(attemptCts.Token);
             Log.Info($"Recording encoded frames={FramesEncoded} audioSamples={AudioSamplesEncoded} hw={useHardware}");
         }
         finally
@@ -235,6 +286,7 @@ internal sealed class Mp4Writer
         IReadOnlyList<RawVideoFrame> replaySource,
         List<RawVideoFrame>? replaySink,
         Action? onFrameReadFromChannel,
+        Action onStartupWindowClosed,
         CancellationToken ct)
     {
         var timeline = new Mp4VideoTimeline(fps);
@@ -317,6 +369,7 @@ internal sealed class Mp4Writer
                     {
                         replaySink.Clear();
                         replaySink = null;
+                        onStartupWindowClosed();
                     }
                 }
                 return frame;
@@ -334,9 +387,15 @@ internal sealed class Mp4Writer
         return sample;
     }
 
-    private async Task PumpAudioAsync(ChannelReader<PendingSampleRequest> requests, CancellationToken ct)
+    private async Task PumpAudioAsync(
+        ChannelReader<PendingSampleRequest> requests,
+        IReadOnlyList<byte[]> replayAudioSource,
+        List<byte[]>? replayAudioSink,
+        Func<bool> isStartupWindowOpen,
+        CancellationToken ct)
     {
         long audioPositionTicks = 0;
+        var replayAudioIndex = 0;
 
         try
         {
@@ -386,7 +445,27 @@ internal sealed class Mp4Writer
             if (Mp4TimelinePolicy.ShouldEndAudio(completed, audioPositionTicks, lastVideoTicks, nominalFrameTicks))
                 return null;
 
-            var pcm = audio!.Read(AudioChunkFrames);
+            byte[] pcm;
+            if (replayAudioIndex < replayAudioSource.Count)
+            {
+                pcm = replayAudioSource[replayAudioIndex++];
+            }
+            else
+            {
+                pcm = audio!.Read(AudioChunkFrames);
+                if (replayAudioSink is not null)
+                {
+                    if (!isStartupWindowOpen())
+                    {
+                        replayAudioSink.Clear();
+                        replayAudioSink = null;
+                    }
+                    else if (replayAudioSink.Count < StartupFallbackAudioChunkLimit)
+                    {
+                        replayAudioSink.Add(pcm);
+                    }
+                }
+            }
             var sample = MediaStreamSample.CreateFromBuffer(pcm.AsBuffer(), TimeSpan.FromTicks(audioPositionTicks));
             sample.Duration = AudioChunkDuration;
             audioPositionTicks += AudioChunkDurationTicks;

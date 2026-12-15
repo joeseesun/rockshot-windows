@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 Rockshot.Core.Media（GifEncoder、RecordingMath、Mp4VideoTimeline、Mp4TimelinePolicy）、Rockshot.Core.Capture.PixelFrame、Rockshot.Core.Config
- * [OUTPUT]: GIF 编码往返（内置最小解码器合成帧，逐像素比对）、帧差与静止帧合并、码率与尺寸规则、MP4 时间线归零/非重叠时长/音视频 EOF/硬件回退错误码裁决、[recording] 配置读写
+ * [OUTPUT]: GIF 编码往返（内置最小解码器合成帧，逐像素比对）、帧差与静止帧合并、码率与尺寸规则（含 H.264 软编 2048 上限与 64 下限夹紧）、MP4 时间线归零/非重叠时长/音视频 EOF/硬件回退错误码裁决、[recording] 配置读写
  * [POS]: 录屏的纯逻辑单测。MP4 编码依赖 Windows Media Foundation，只在 CI 自检里验证。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
@@ -220,6 +220,48 @@ public class RecordingTests
         // 归一化时钟辅助函数
         Assert.Equal(TimeSpan.FromMilliseconds(150), Mp4TimelinePolicy.NormalizeTimestamp(TimeSpan.FromMilliseconds(200), TimeSpan.FromMilliseconds(50)));
         Assert.Equal(TimeSpan.Zero, Mp4TimelinePolicy.NormalizeTimestamp(TimeSpan.FromMilliseconds(40), TimeSpan.FromMilliseconds(50)));
+    }
+
+    [Theory]
+    [InlineData(1920, 1080, true, 1920, 1080)]
+    [InlineData(1281, 721, true, 1280, 720)]
+    [InlineData(2048, 2048, true, 2048, 2048)]
+    [InlineData(2049, 1080, true, 2048, 1080)]
+    [InlineData(1080, 2049, true, 1080, 2048)]
+    [InlineData(2560, 1440, true, 2048, 1152)]
+    [InlineData(2560, 1600, true, 2048, 1280)]
+    [InlineData(3840, 2160, true, 2048, 1152)]
+    [InlineData(2160, 3840, true, 1152, 2048)]
+    [InlineData(3440, 1440, true, 2048, 858)]
+    [InlineData(5120, 2880, true, 2048, 1152)]
+    [InlineData(8000, 80, true, 2048, 64)]
+    [InlineData(80, 8000, true, 64, 2048)]
+    [InlineData(64, 64, true, 64, 64)]
+    [InlineData(63, 63, true, 64, 64)]
+    [InlineData(32, 24, true, 64, 64)]
+    [InlineData(0, -12, true, 64, 64)]
+    [InlineData(3840, 2160, false, 3840, 2160)]
+    [InlineData(2561, 1441, false, 2560, 1440)]
+    [InlineData(40, 30, false, 64, 64)]
+    [InlineData(40, 201, false, 64, 200)]
+    public void H264OutputSizeClampsSoftwareCeilingMinimumAndEvenDimensions(
+        int width,
+        int height,
+        bool softwareEncoder,
+        int expectedWidth,
+        int expectedHeight)
+    {
+        var (actualW, actualH) = RecordingMath.H264OutputSize(width, height, softwareEncoder);
+        Assert.Equal((expectedWidth, expectedHeight), (actualW, actualH));
+        Assert.Equal(0, actualW % 2);
+        Assert.Equal(0, actualH % 2);
+        Assert.True(actualW >= RecordingMath.H264MinSide);
+        Assert.True(actualH >= RecordingMath.H264MinSide);
+        if (softwareEncoder)
+        {
+            Assert.True(actualW <= RecordingMath.SoftwareH264MaxSide);
+            Assert.True(actualH <= RecordingMath.SoftwareH264MaxSide);
+        }
     }
 
     [Theory]
