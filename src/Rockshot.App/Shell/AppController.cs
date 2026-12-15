@@ -131,6 +131,9 @@ internal sealed class AppController : IQuickAccessActions
 
     public void Stop()
     {
+        Capture.CancelActiveSelection();
+        Recording.Dispose();
+        DesktopIcons.RestoreAll();
         PinShelfManager.Shared.Shutdown();
         tray?.Dispose();
     }

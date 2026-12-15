@@ -120,7 +120,7 @@ internal static partial class Native
     public const uint INPUT_MOUSE = 0, MOUSEEVENTF_WHEEL = 0x0800;
     public const int VK_ESCAPE = 0x1B, VK_RETURN = 0x0D, WHEEL_DELTA = 120;
     public const int WH_KEYBOARD_LL = 13, WM_KEYDOWN = 0x0100, WM_SYSKEYDOWN = 0x0104, LLKHF_INJECTED = 0x10;
-    public const int SW_HIDE = 0, SW_SHOWNA = 8;
+    public const int SW_HIDE = 0, SW_SHOW = 5, SW_SHOWNA = 8;
     public const ushort VK_CONTROL = 0x11, VK_V = 0x56, VK_SHIFT = 0x10, VK_MENU = 0x12, VK_LWIN = 0x5B;
     public const int MONITOR_DEFAULTTONEAREST = 2;
     public const int MDT_EFFECTIVE_DPI = 0;

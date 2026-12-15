@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 依赖 Shell/AppServices 与 AppController、Theme/Palette、Diagnostics/SelfTest、Infrastructure/Log
+ * [INPUT]: 依赖 Shell/AppServices 与 AppController、Recording/DesktopIcons、Theme/Palette、Diagnostics/SelfTest、Infrastructure/Log
  * [OUTPUT]: App（WPF Application：装配服务、启动控制器、接收第二实例参数、全局异常记录）
  * [POS]: WPF 生命周期的宿主。Program.Main 决定启动方式后创建它；它只负责装配与关闭，不含业务。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -8,6 +8,7 @@ using System.Windows;
 using System.Windows.Threading;
 using Rockshot.App.Diagnostics;
 using Rockshot.App.Infrastructure;
+using Rockshot.App.Recording;
 using Rockshot.App.Shell;
 using Rockshot.App.Theme;
 using Rockshot.Core.Input;
@@ -26,6 +27,8 @@ public partial class App : Application
         this.options = options;
         InitializeComponent();
         DispatcherUnhandledException += OnUnhandled;
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => DesktopIcons.RestoreAll();
+        AppDomain.CurrentDomain.UnhandledException += (_, _) => DesktopIcons.RestoreAll();
     }
 
     protected override void OnStartup(StartupEventArgs e)
@@ -54,8 +57,15 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
-        controller?.Stop();
-        services?.Dispose();
+        try
+        {
+            controller?.Stop();
+            services?.Dispose();
+        }
+        finally
+        {
+            DesktopIcons.RestoreAll();
+        }
         Log.Info("Rockshot exited");
         base.OnExit(e);
     }
@@ -63,6 +73,7 @@ public partial class App : Application
     private static void OnUnhandled(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
         Log.Error("Unhandled UI exception", e.Exception);
+        DesktopIcons.RestoreAll();
         e.Handled = true;
     }
 }

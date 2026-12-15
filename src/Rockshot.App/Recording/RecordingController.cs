@@ -2,7 +2,7 @@
  * [INPUT]: 依赖 Shell/AppServices（配置读写）、Capture/CaptureService（选区）、Capture/FloatingBar、Capture/CountdownWindow、
  *          Recording/ScreenRecorder、Recording/MicProbe、Recording/RegionFrame、Clipboard/ClipboardWriter、Infrastructure/Native（桌面图标）、
  *          Rockshot.Core（CaptureNaming、RecordingMath、MutedMicGuard、InlineDiscardGuard）
- * [OUTPUT]: RecordingController（ToggleAsync：没在录就开始流程，正在录就停止；IsRecording；自检入口 RecordForTestAsync）、RecordingFinish
+ * [OUTPUT]: RecordingController（ToggleAsync：没在录就开始流程，正在录就停止；Dispose 退出清理；IsRecording；自检入口 RecordForTestAsync）、RecordingFinish、DesktopIcons（含 RestoreAll 进程退出兜底）
  * [POS]: 录屏的界面流程，与 macOS 版一致：框选 → 录前浮条（MP4/GIF、系统声音、麦克风与实时电平）→ 倒数（countdown_seconds，0 不倒数）→
  *        录制浮条（计时、暂停、重录、删除、停止；开录 5 秒麦克风没声音时提醒，点提醒关掉）→ 保存到导出目录 → 文件写入剪贴板 → 通知。
  *        重录、删除照 InlineDiscardGuard：短片段一点就走，长片段 3.5 秒内再点一次才执行。
@@ -24,11 +24,13 @@ using Rockshot.Core.Storage;
 
 namespace Rockshot.App.Recording;
 
-internal enum RecordingFinish { Save, Restart, Delete }
+internal enum RecordingFinish { Save, Restart, Delete, Cancel }
 
-internal sealed class RecordingController(AppServices services, CaptureService capture, Action<string, string, Action?> notify)
+internal sealed class RecordingController(AppServices services, CaptureService capture, Action<string, string, Action?> notify) : IDisposable
 {
     private ScreenRecorder? recorder;
+    private TaskCompletionSource<bool>? optionsRequested;
+    private CancellationTokenSource? countdownCts;
     private TaskCompletionSource<RecordingFinish>? stopRequested;
     private bool starting;
 
@@ -47,7 +49,13 @@ internal sealed class RecordingController(AppServices services, CaptureService c
             stopRequested?.TrySetResult(RecordingFinish.Save);
             return;
         }
-        if (starting) return;
+        if (starting)
+        {
+            optionsRequested?.TrySetResult(false);
+            countdownCts?.Cancel();
+            capture.CancelActiveSelection();
+            return;
+        }
         starting = true;
         try
         {
@@ -59,7 +67,19 @@ internal sealed class RecordingController(AppServices services, CaptureService c
             while (true)
             {
                 var countdown = services.Config.Recording.CountdownSeconds;
-                if (countdown > 0 && !await CountdownWindow.RunAsync(countdown)) return;
+                if (countdown > 0)
+                {
+                    using var cts = new CancellationTokenSource();
+                    countdownCts = cts;
+                    try
+                    {
+                        if (!await CountdownWindow.RunAsync(countdown, cts.Token)) return;
+                    }
+                    finally
+                    {
+                        countdownCts = null;
+                    }
+                }
                 var (_, finish) = await RecordAsync(region, selection.Context);
                 if (finish != RecordingFinish.Restart) return;
             }
@@ -68,6 +88,19 @@ internal sealed class RecordingController(AppServices services, CaptureService c
         {
             starting = false;
         }
+    }
+
+    public void Dispose()
+    {
+        optionsRequested?.TrySetResult(false);
+        countdownCts?.Cancel();
+        capture.CancelActiveSelection();
+        stopRequested?.TrySetResult(RecordingFinish.Cancel);
+        if (Bar is { } bar)
+        {
+            try { bar.Close(); } catch { }
+        }
+        DesktopIcons.RestoreAll();
     }
 
     /// <summary>直接录一块区域（自检用）：不弹录前浮条与倒数，录 duration 后按 finish 结束。保存时返回文件路径，其余返回 null。</summary>
@@ -89,48 +122,56 @@ internal sealed class RecordingController(AppServices services, CaptureService c
     // ============================================================
 
     /// <summary>录前浮条。返回 false 表示取消。</summary>
-    private Task<bool> ConfirmOptionsAsync(Int32Rect region)
+    private async Task<bool> ConfirmOptionsAsync(Int32Rect region)
     {
         var options = services.Config.Recording;
         var result = new TaskCompletionSource<bool>();
+        optionsRequested = result;
         var bar = new FloatingBar();
-        var probe = new MicProbe();
-        bar.Status = $"{region.Width} × {region.Height}";
-        Button? format = null, system = null, mic = null;
-        void Refresh()
-        {
-            format!.Content = options.Output == RecordingOutput.Gif ? "GIF" : "MP4";
-            system!.Content = L10n.T(options.SystemAudio ? "record.systemAudioOn" : "record.systemAudioOff");
-            mic!.Content = L10n.T(options.Microphone ? "record.micOn" : "record.micOff");
-            system.IsEnabled = mic.IsEnabled = options.Output == RecordingOutput.Video;
-            if (options.Microphone && options.Output == RecordingOutput.Video)
-            {
-                probe.Start(level => bar.SetMeter(level, L10n.T("record.micCheck")));
-                bar.SetMeter(probe.Available ? 0 : null, L10n.T("record.micCheck"));
-            }
-            else
-            {
-                probe.Dispose();
-                bar.SetMeter(null);
-            }
-        }
-        format = bar.AddButton("", () => { options.Output = options.Output == RecordingOutput.Gif ? RecordingOutput.Video : RecordingOutput.Gif; Refresh(); });
-        system = bar.AddButton("", () => { options.SystemAudio = !options.SystemAudio; Refresh(); });
-        mic = bar.AddButton("", () => { options.Microphone = !options.Microphone; Refresh(); });
-        bar.AddButton(L10n.T("record.cancel"), () => result.TrySetResult(false));
-        bar.AddButton(L10n.T("record.start"), () => result.TrySetResult(true), accent: true);
-        Refresh();
-        bar.PlaceOutside(region);
         var frame = new RegionFrame(region);
-        frame.ShowAround();
-        return result.Task.ContinueWith(t =>
+        var probe = new MicProbe();
+        bar.Closed += (_, _) => result.TrySetResult(false);
+        frame.Closed += (_, _) => result.TrySetResult(false);
+        try
         {
-            probe.Dispose();
-            bar.Close();
-            frame.Close();
+            bar.Status = $"{region.Width} × {region.Height}";
+            Button? format = null, system = null, mic = null;
+            void Refresh()
+            {
+                format!.Content = options.Output == RecordingOutput.Gif ? "GIF" : "MP4";
+                system!.Content = L10n.T(options.SystemAudio ? "record.systemAudioOn" : "record.systemAudioOff");
+                mic!.Content = L10n.T(options.Microphone ? "record.micOn" : "record.micOff");
+                system.IsEnabled = mic.IsEnabled = options.Output == RecordingOutput.Video;
+                if (options.Microphone && options.Output == RecordingOutput.Video)
+                {
+                    probe.Start(level => bar.SetMeter(level, L10n.T("record.micCheck")));
+                    bar.SetMeter(probe.Available ? 0 : null, L10n.T("record.micCheck"));
+                }
+                else
+                {
+                    probe.Dispose();
+                    bar.SetMeter(null);
+                }
+            }
+            format = bar.AddButton("", () => { options.Output = options.Output == RecordingOutput.Gif ? RecordingOutput.Video : RecordingOutput.Gif; Refresh(); });
+            system = bar.AddButton("", () => { options.SystemAudio = !options.SystemAudio; Refresh(); });
+            mic = bar.AddButton("", () => { options.Microphone = !options.Microphone; Refresh(); });
+            bar.AddButton(L10n.T("record.cancel"), () => result.TrySetResult(false));
+            bar.AddButton(L10n.T("record.start"), () => result.TrySetResult(true), accent: true);
+            Refresh();
+            bar.PlaceOutside(region);
+            frame.ShowAround();
+            var confirmed = await result.Task;
             services.SaveConfig();
-            return t.Result;
-        }, TaskScheduler.FromCurrentSynchronizationContext());
+            return confirmed;
+        }
+        finally
+        {
+            optionsRequested = null;
+            try { bar.Close(); } catch { }
+            try { frame.Close(); } catch { }
+            await probe.DisposeAsync();
+        }
     }
 
     private async Task<(string? Path, RecordingFinish Finish)> RecordAsync(Int32Rect region, NamingContext context)
@@ -152,8 +193,10 @@ internal sealed class RecordingController(AppServices services, CaptureService c
         if (listensToMic) rec.MicLevel = db => dispatcher.BeginInvoke(() => muted.Record(db, Now));
 
         var frame = new RegionFrame(region);
-        frame.ShowAround();
         var bar = new FloatingBar(recordingDot: true);
+        bar.Closed += (_, _) => stop.TrySetResult(RecordingFinish.Cancel);
+        frame.Closed += (_, _) => stop.TrySetResult(RecordingFinish.Cancel);
+        frame.ShowAround();
         Bar = bar;
         bar.Status = "00:00";
         Button? pause = null, redo = null, delete = null;
@@ -232,10 +275,11 @@ internal sealed class RecordingController(AppServices services, CaptureService c
         {
             timer.Stop();
             muted.Reset();
-            bar.Close();
-            Bar = null;
-            frame.Close();
+            stopRequested = null;
             recorder = null;
+            Bar = null;
+            try { bar.Close(); } catch { }
+            try { frame.Close(); } catch { }
         }
     }
 
@@ -249,6 +293,7 @@ internal sealed class RecordingController(AppServices services, CaptureService c
 /// <summary>录制期间隐藏桌面图标；Dispose 时只恢复自己藏起来的，用户本来就关着图标时不动。</summary>
 internal sealed class DesktopIcons : IDisposable
 {
+    private static IntPtr activeHidden;
     private IntPtr hidden;
 
     public static DesktopIcons HideIf(bool enabled)
@@ -260,17 +305,27 @@ internal sealed class DesktopIcons : IDisposable
         {
             Native.ShowWindow(list, Native.SW_HIDE);
             icons.hidden = list;
+            Interlocked.Exchange(ref activeHidden, list);
         }
         else Log.Warn("Desktop icon list not found or already hidden");
         return icons;
     }
 
-    public bool IsHiding => hidden != IntPtr.Zero;
+    public bool IsHiding => Volatile.Read(ref hidden) != IntPtr.Zero;
+
+    /// <summary>进程退出或未捕获异常时无条件恢复本进程隐藏过的桌面图标。</summary>
+    public static void RestoreAll()
+    {
+        var h = Interlocked.Exchange(ref activeHidden, IntPtr.Zero);
+        if (h != IntPtr.Zero)
+            Native.ShowWindow(h, Native.SW_SHOW);
+    }
 
     public void Dispose()
     {
-        if (hidden == IntPtr.Zero) return;
-        Native.ShowWindow(hidden, Native.SW_SHOWNA);
-        hidden = IntPtr.Zero;
+        var h = Interlocked.Exchange(ref hidden, IntPtr.Zero);
+        if (h == IntPtr.Zero) return;
+        Interlocked.CompareExchange(ref activeHidden, IntPtr.Zero, h);
+        Native.ShowWindow(h, Native.SW_SHOW);
     }
 }
