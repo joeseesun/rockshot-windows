@@ -4,6 +4,8 @@
 
 A screenshot tool and clipboard history in one small Windows app. It is the Windows edition of [Rockshot for macOS](https://github.com/joeseesun/rockshot), with the same features and data format.
 
+> **v0.6.12 稳定性更新 · Stability update**：修复选区遮罩被外部关闭后锁死、录屏中途关窗与退出后桌面图标残留隐藏、2K/4K 软件编码崩溃与停止录制无限等待、网络路径与无归属弹窗假死，并默认展开标注美化边框栏（`show_sidebar_on_open = true`）。Fixes stuck selection overlays, recording teardown and hidden desktop icons, 2K/4K software H.264 crashes and unbounded stop waits, UNC-path and unowned-dialog stalls; the annotate beautify sidebar now opens by default.
+
 ## 功能 · Features
 
 | 功能 | 说明 |
