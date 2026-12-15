@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 依赖 WPF Window、Infrastructure/L10n
+ * [INPUT]: 依赖 WPF Window、Infrastructure/Native、Infrastructure/L10n
  * [OUTPUT]: CountdownWindow.RunAsync（屏幕中央倒计时；Esc 取消返回 false）
  * [POS]: 延时截图的倒计时浮窗。倒计时结束后关闭自身，再交给区域截图冻结画面。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -45,24 +45,56 @@ internal sealed class CountdownWindow : Window
         };
     }
 
-    public static async Task<bool> RunAsync(int seconds)
+    public static async Task<bool> RunAsync(int seconds, CancellationToken ct = default)
     {
         var window = new CountdownWindow();
         var cancelled = false;
-        window.KeyDown += (_, e) =>
+        var closingNormally = false;
+        Native.WasPressed(Native.VK_ESCAPE);
+        var escapeReleased = (Native.GetAsyncKeyState(Native.VK_ESCAPE) & 0x8000) == 0;
+        window.PreviewKeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape) cancelled = true;
         };
-        window.Show();
-        window.Activate();
-        for (var s = seconds; s > 0 && !cancelled; s--)
+        window.Closed += (_, _) =>
         {
-            window.number.Text = s.ToString();
-            await Task.Delay(1000);
+            if (!closingNormally) cancelled = true;
+        };
+        try
+        {
+            window.Show();
+            window.Activate();
+            for (var s = seconds; s > 0 && !cancelled && !ct.IsCancellationRequested; s--)
+            {
+                window.number.Text = s.ToString();
+                for (var slice = 0; slice < 10 && !cancelled && !ct.IsCancellationRequested; slice++)
+                {
+                    var down = (Native.GetAsyncKeyState(Native.VK_ESCAPE) & 0x8000) != 0;
+                    if (!escapeReleased)
+                    {
+                        if (!down) escapeReleased = true;
+                    }
+                    else if (down)
+                    {
+                        cancelled = true;
+                        break;
+                    }
+                    await Task.Delay(100, ct).ConfigureAwait(true);
+                }
+            }
         }
-        window.Close();
+        catch (OperationCanceledException)
+        {
+            cancelled = true;
+        }
+        finally
+        {
+            closingNormally = true;
+            try { window.Close(); } catch { }
+        }
+        if (cancelled || ct.IsCancellationRequested) return false;
         // 让窗口真正离开屏幕再截
         await Task.Delay(120);
-        return !cancelled;
+        return true;
     }
 }

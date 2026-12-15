@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 Capture/ScreenGrabber、Capture/WindowFinder、Capture/SelectionOverlay、Capture/CountdownWindow、Rockshot.Core.Capture.NamingContext
- * [OUTPUT]: CaptureResult、CaptureService（Area / Fullscreen / ActiveWindow / RepeatArea / Delayed / SelectText / PickColor）
+ * [OUTPUT]: CaptureResult、CaptureService（Area / Fullscreen / ActiveWindow / RepeatArea / Delayed / SelectText / PickColor / CancelActiveSelection）
  * [POS]: 截图模式的编排层，只产出像素与命名上下文，不保存、不弹卡片；
  *        保存与后续动作交给 PostCaptureHandler。截图前先隐藏本应用的浮窗（快速访问卡片、钉图），
  *        避免把它们截进去。
@@ -25,6 +25,7 @@ internal sealed class CaptureService
     private readonly Func<bool> includeRockshot;
     private int shortcutTipCursor;
     private Int32Rect? lastArea;
+    private SelectionSession? activeSelection;
     private bool busy;
 
     /// <summary>截图前隐藏、截图后恢复本应用的浮窗。</summary>
@@ -40,11 +41,21 @@ internal sealed class CaptureService
 
     public bool HasLastArea => lastArea is not null;
 
+    /// <summary>若有正在展示的选区覆盖窗则立即取消并释放锁。</summary>
+    public bool CancelActiveSelection()
+    {
+        if (activeSelection is not { } session) return false;
+        Log.Info("Cancelling active selection session");
+        session.Cancel();
+        return true;
+    }
+
     public async Task<CaptureResult?> AreaAsync() => await SelectAsync(SelectionMode.Area);
 
     /// <summary>每个显示器一张图，与 macOS 全屏截图一致。</summary>
     public async Task<IReadOnlyList<CaptureResult>> FullscreenAsync()
     {
+        if (CancelActiveSelection()) return [];
         var screen = await FreezeAsync();
         var app = WindowFinder.Foreground(includeRockshot())?.AppName;
         return screen.Monitors
@@ -55,6 +66,7 @@ internal sealed class CaptureService
 
     public async Task<CaptureResult?> ActiveWindowAsync()
     {
+        if (CancelActiveSelection()) return null;
         var window = WindowFinder.Foreground(includeRockshot());
         if (window is null) return await AreaAsync();
         var screen = await FreezeAsync();
@@ -64,6 +76,7 @@ internal sealed class CaptureService
 
     public async Task<CaptureResult?> RepeatAreaAsync()
     {
+        if (CancelActiveSelection()) return null;
         if (lastArea is not { } rect) return await AreaAsync();
         var screen = await FreezeAsync();
         var img = screen.Crop(rect);
@@ -72,6 +85,7 @@ internal sealed class CaptureService
 
     public async Task<CaptureResult?> DelayedAsync(int seconds)
     {
+        if (CancelActiveSelection()) return null;
         if (!await CountdownWindow.RunAsync(seconds)) return null;
         return await AreaAsync();
     }
@@ -82,7 +96,11 @@ internal sealed class CaptureService
     /// <summary>滚动长截图：期间隐藏自家浮层，避免卡片挡住被滚动的内容。</summary>
     public async Task<ScrollingCaptureResult> ScrollingWithOutcomeAsync(Int32Rect region)
     {
-        if (busy) return new ScrollingCaptureResult(null, ScrollingCaptureOutcome.Cancelled);
+        if (busy)
+        {
+            CancelActiveSelection();
+            return new ScrollingCaptureResult(null, ScrollingCaptureOutcome.Cancelled);
+        }
         busy = true;
         var hideChrome = !includeRockshot();
         if (hideChrome) ChromeVisibilityRequested?.Invoke(false);
@@ -103,24 +121,34 @@ internal sealed class CaptureService
 
     public async Task<Color?> PickColorAsync()
     {
-        if (busy) return null;
+        if (busy)
+        {
+            CancelActiveSelection();
+            return null;
+        }
         busy = true;
         try
         {
             var screen = await FreezeAsync();
             var tips = NextTipsFor(SelectionMode.PickColor);
-            var result = await SelectionSession.RunAsync(screen, [], SelectionMode.PickColor, true, tips);
+            activeSelection = SelectionSession.Start(screen, [], SelectionMode.PickColor, true, tips);
+            var result = await activeSelection.Completion;
             return result?.Color;
         }
         finally
         {
+            activeSelection = null;
             busy = false;
         }
     }
 
     private async Task<CaptureResult?> SelectAsync(SelectionMode mode)
     {
-        if (busy) return null;
+        if (busy)
+        {
+            CancelActiveSelection();
+            return null;
+        }
         busy = true;
         try
         {
@@ -131,7 +159,8 @@ internal sealed class CaptureService
             Func<Task<(ScreenImage Screen, IReadOnlyList<WindowCandidate> Windows)>>? refreeze = mode == SelectionMode.Area
                 ? async () => (await FreezeAsync(), WindowFinder.List(includeRockshot()))
                 : null;
-            var result = await SelectionSession.RunAsync(screen, windows, mode, showMagnifier(), tips, refreeze);
+            activeSelection = SelectionSession.Start(screen, windows, mode, showMagnifier(), tips, refreeze);
+            var result = await activeSelection.Completion;
             if (result is null)
             {
                 Log.Info("Area selection cancelled");
@@ -149,6 +178,7 @@ internal sealed class CaptureService
         }
         finally
         {
+            activeSelection = null;
             busy = false;
         }
     }

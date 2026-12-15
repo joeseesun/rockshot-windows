@@ -42,7 +42,14 @@ internal static class ScrollingCapture
         var isAutoScrolling = autoScroll;
         var movedCursor = false;
 
+        var closingNormally = false;
         var bar = new FloatingBar(recordingDot: true);
+        bar.Closed += (_, _) =>
+        {
+            if (closingNormally || finished) return;
+            outcome = ScrollingCaptureOutcome.Cancelled;
+            finished = true;
+        };
         Button? autoScrollBtn = null;
 
         void RefreshHud()
@@ -160,6 +167,7 @@ internal static class ScrollingCapture
         }
         finally
         {
+            closingNormally = true;
             bar.Close();
             if (movedCursor && scrollOverride is null) Native.SetCursorPos(originalCursor.X, originalCursor.Y);
         }

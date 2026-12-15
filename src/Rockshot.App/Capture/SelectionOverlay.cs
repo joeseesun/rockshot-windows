@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 Capture/ScreenGrabber（ScreenImage、Monitors）、Capture/WindowFinder、Capture/SelectionMagnifier、Infrastructure/Native、Infrastructure/L10n、Rockshot.Core.Capture（AreaSelectionStateMachine、SelectionOverlayMath）
- * [OUTPUT]: SelectionMode、SelectionResult（含 PinImmediately）、SelectionSession（RunAsync / ShowForInspection / Overlays）
+ * [OUTPUT]: SelectionMode、SelectionResult（含 PinImmediately）、SelectionSession（Start / RunAsync / ShowForInspection / Completion / Overlays）
  * [POS]: 区域截图、识别文字、取色共用的选区界面。每显示器一个置顶覆盖窗，支持框选、窗口吸附、双层高对比十字线与放大镜，
  *        以及快捷操作：X 切换 HEX/RGB、C 立即复制当前色值、Space 拖拽平移选区、T 立即贴图。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -13,6 +13,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 using Path = System.Windows.Shapes.Path;
 using Rockshot.App.Infrastructure;
 using Rockshot.Core.Capture;
@@ -40,12 +41,16 @@ internal sealed class SelectionSession
     private readonly Func<Task<(ScreenImage Screen, IReadOnlyList<WindowCandidate> Windows)>>? refreezeProvider;
     private readonly TaskCompletionSource<SelectionResult?> done = new();
     private readonly List<SelectionOverlayWindow> overlays = [];
+    private readonly DispatcherTimer escapeTimer;
     private AreaSelectionInteractionMode interactionMode = AreaSelectionInteractionMode.ManualRegion;
+    private bool escapeReleasedSinceShow;
     private bool refreezing;
+    private bool finishing;
 
     /// <summary>正在拖动的显示器；其他显示器的覆盖窗不再响应悬停。</summary>
     internal SelectionOverlayWindow? DragOwner { get; set; }
 
+    internal Task<SelectionResult?> Completion => done.Task;
     internal IReadOnlyList<SelectionOverlayWindow> Overlays => overlays;
     internal ScreenImage CurrentScreen => screen;
     internal AreaSelectionInteractionMode InteractionMode => interactionMode;
@@ -65,9 +70,11 @@ internal sealed class SelectionSession
         this.showMagnifier = showMagnifier;
         this.shortcutTips = shortcutTips;
         this.refreezeProvider = refreezeProvider;
+        escapeTimer = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(40) };
+        escapeTimer.Tick += (_, _) => PollEscape();
     }
 
-    public static Task<SelectionResult?> RunAsync(
+    internal static SelectionSession Start(
         ScreenImage screen,
         IReadOnlyList<WindowCandidate> windows,
         SelectionMode mode,
@@ -77,8 +84,17 @@ internal sealed class SelectionSession
     {
         var session = new SelectionSession(screen, windows, mode, showMagnifier, shortcutTips ?? [], refreezeProvider);
         session.Show();
-        return session.done.Task;
+        return session;
     }
+
+    public static Task<SelectionResult?> RunAsync(
+        ScreenImage screen,
+        IReadOnlyList<WindowCandidate> windows,
+        SelectionMode mode,
+        bool showMagnifier,
+        IReadOnlyList<CaptureShortcutTip>? shortcutTips = null,
+        Func<Task<(ScreenImage Screen, IReadOnlyList<WindowCandidate> Windows)>>? refreezeProvider = null) =>
+        Start(screen, windows, mode, showMagnifier, shortcutTips, refreezeProvider).Completion;
 
     /// <summary>自检用：打开覆盖窗后立即返回句柄，由调用方关闭。</summary>
     internal static SelectionSession ShowForInspection(ScreenImage screen, IReadOnlyList<WindowCandidate> windows)
@@ -120,15 +136,21 @@ internal sealed class SelectionSession
                     o.ApplyRefrozenFrame(slice, freshScreen, freshWindows);
                 o.Show();
             }
-            var cursorMonitor = Monitors.AtCursor();
-            var primary = overlays.FirstOrDefault(o => o.Monitor.Device == cursorMonitor.Device) ?? overlays.FirstOrDefault();
-            primary?.Activate();
-            primary?.Focus();
+            ActivatePrimary(Monitors.AtCursor());
         }
         catch (Exception ex)
         {
             Log.Warn($"Refreeze failed: {ex.Message}");
-            foreach (var o in overlays) o.Show();
+            if (overlays.Count == 0)
+            {
+                Cancel();
+                return;
+            }
+            foreach (var o in overlays.ToArray())
+            {
+                try { o.Show(); }
+                catch { Cancel(); return; }
+            }
         }
         finally
         {
@@ -138,25 +160,80 @@ internal sealed class SelectionSession
 
     private void Show()
     {
-        var cursorMonitor = Monitors.AtCursor();
-        foreach (var monitor in screen.Monitors)
+        Native.WasPressed(Native.VK_ESCAPE);
+        escapeReleasedSinceShow = (Native.GetAsyncKeyState(Native.VK_ESCAPE) & 0x8000) == 0;
+        try
         {
-            var slice = screen.Crop(monitor.Bounds);
-            if (slice is null) continue;
-            var w = new SelectionOverlayWindow(this, monitor, slice, screen, windows, mode, showMagnifier, shortcutTips);
-            overlays.Add(w);
-            w.Show();
+            var cursorMonitor = Monitors.AtCursor();
+            foreach (var monitor in screen.Monitors)
+            {
+                var slice = screen.Crop(monitor.Bounds);
+                if (slice is null) continue;
+                var w = new SelectionOverlayWindow(this, monitor, slice, screen, windows, mode, showMagnifier, shortcutTips);
+                w.Closed += (_, _) => Cancel();
+                overlays.Add(w);
+                w.Show();
+            }
+            if (overlays.Count == 0)
+            {
+                Cancel();
+                return;
+            }
+            escapeTimer.Start();
+            ActivatePrimary(cursorMonitor);
         }
+        catch (Exception ex)
+        {
+            Log.Error("SelectionOverlay show failed", ex);
+            Cancel();
+        }
+    }
+
+    private void ActivatePrimary(MonitorInfo cursorMonitor)
+    {
         var primary = overlays.FirstOrDefault(o => o.Monitor.Device == cursorMonitor.Device) ?? overlays.FirstOrDefault();
-        primary?.Activate();
-        primary?.Focus();
+        if (primary is null) return;
+        if (primary.Hwnd != IntPtr.Zero) Native.SetForegroundWindow(primary.Hwnd);
+        primary.Activate();
+        primary.Focus();
+        primary.Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+        {
+            if (finishing || primary.IsActive) return;
+            if (primary.Hwnd != IntPtr.Zero) Native.SetForegroundWindow(primary.Hwnd);
+            primary.Activate();
+            primary.Focus();
+        });
+    }
+
+    private void PollEscape()
+    {
+        if (finishing || done.Task.IsCompleted)
+        {
+            escapeTimer.Stop();
+            return;
+        }
+        var down = (Native.GetAsyncKeyState(Native.VK_ESCAPE) & 0x8000) != 0;
+        if (!escapeReleasedSinceShow)
+        {
+            if (!down) escapeReleasedSinceShow = true;
+            return;
+        }
+        if (down) Cancel();
     }
 
     internal void Finish(SelectionResult? result)
     {
-        foreach (var o in overlays) o.Close();
-        overlays.Clear();
+        if (finishing) return;
+        finishing = true;
+        escapeTimer.Stop();
         done.TrySetResult(result);
+        var snapshot = overlays.ToArray();
+        overlays.Clear();
+        foreach (var o in snapshot)
+        {
+            try { o.Close(); }
+            catch (Exception ex) { Log.Warn($"SelectionOverlay close failed: {ex.Message}"); }
+        }
     }
 
     internal void Cancel() => Finish(null);
@@ -193,6 +270,7 @@ internal sealed class SelectionOverlayWindow : Window
     private IntPtr hwnd;
 
     public MonitorInfo Monitor { get; }
+    internal IntPtr Hwnd => hwnd;
 
     private readonly AreaSelectionStateMachine state;
     private bool pickColorPressed;
@@ -296,8 +374,8 @@ internal sealed class SelectionOverlayWindow : Window
         MouseLeftButtonUp += OnUp;
         LostMouseCapture += OnLostCapture;
         MouseRightButtonUp += (_, _) => session.Cancel();
-        KeyDown += OnKeyDown;
-        KeyUp += OnKeyUp;
+        PreviewKeyDown += OnKeyDown;
+        PreviewKeyUp += OnKeyUp;
         MouseEnter += (_, _) =>
         {
             if (session.DragOwner is null) Activate();
