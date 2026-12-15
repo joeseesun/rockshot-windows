@@ -62,7 +62,8 @@ internal sealed class PostCaptureHandler
         var dir = after.Save ? ExportDirectory : paths.TempCapturesDir;
         var path = CaptureNaming.Resolve(dir, c.Capture.ScreenshotTemplate, CaptureKind.Screenshot, DateTime.Now,
             capture.Context, ImageCodec.Extension(c.Capture.Format));
-        File.WriteAllBytes(path, ImageCodec.Encode(capture.Image, c.Capture.Format));
+        var encoded = ImageCodec.Encode(capture.Image, c.Capture.Format);
+        File.WriteAllBytes(path, encoded);
         PlayShutter();
 
         CaptureRecord? history = null;
@@ -70,7 +71,11 @@ internal sealed class PostCaptureHandler
             history = library.AddCapture(path, capture.Image.PixelWidth, capture.Image.PixelHeight, isTemporary: !after.Save);
 
         if (after.CopyFile)
-            ClipboardWriter.WriteImage(capture.Image, path, ingest: history is null);
+            ClipboardWriter.WriteImage(
+                capture.Image,
+                path,
+                ingest: history is null,
+                preEncodedPng: c.Capture.Format == ImageFormat.Png ? encoded : null);
 
         var saved = new SavedCapture(path, capture, history, !after.Save);
         if (!capture.PinImmediately && after.QuickAccess && c.QuickAccess.Enabled) QuickAccessRequested?.Invoke(saved);
@@ -87,6 +92,7 @@ internal sealed class PostCaptureHandler
         var target = CaptureNaming.Resolve(ExportDirectory, c.Capture.ScreenshotTemplate, CaptureKind.Screenshot, DateTime.Now,
             saved.Capture.Context, Path.GetExtension(saved.Path).TrimStart('.'));
         File.Move(saved.Path, target);
+        library.UpdateCachedPath(saved.Path, target);
         if (saved.History is { } h) library.Store.UpdateCapturePath(h.Id, target, isTemporary: false);
         return target;
     }

@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 WPF Clipboard / DataObject、Infrastructure/Native、Capture/ImageCodec、Capture/WindowFinder、Rockshot.Core.Clips
- * [OUTPUT]: ClipFormats（格式名常量）、ClipboardReader.Read（剪贴板 → ClipboardSnapshot）、ClipboardWriter（写回、写图片、写文本、写表格；记录自写序号）
+ * [OUTPUT]: ClipFormats（格式名常量）、ClipboardReader.Read（剪贴板 → ClipboardSnapshot）、ClipboardWriter（写回、写图片/WriteImageFile 复用已有 PNG 字节免二次编码、写文本、写表格；记录自写序号）
  * [POS]: 本应用读写系统剪贴板的唯一出口。读取时跳过声明不入历史的内容（CROSS_PLATFORM.md 第 6 节）；
  *        写入时记下剪贴板序号，ClipboardMonitor 据此跳过「不该入库」的自写。
  *        剪贴板被别的进程占用时会抛 COMException，这里统一重试。
@@ -15,6 +15,7 @@ using Rockshot.App.Capture;
 using Rockshot.App.Infrastructure;
 using Rockshot.Core.Clips;
 using Rockshot.Core.Config;
+using Rockshot.Core.Storage;
 
 namespace Rockshot.App.Clipboard;
 
@@ -189,15 +190,24 @@ internal static class ClipboardWriter
         return Write(data, ingest);
     }
 
-    /// <summary>写图片：位图 + PNG 流（保留透明）+ 可选的文件，粘到聊天软件与资源管理器都能用。</summary>
-    public static bool WriteImage(BitmapSource image, string? filePath, bool ingest)
+    /// <summary>写图片：位图 + PNG 流（保留透明，已有 PNG 字节时直接复用免二次编码）+ 可选的文件，粘到聊天软件与资源管理器都能用。</summary>
+    public static bool WriteImage(BitmapSource image, string? filePath, bool ingest, byte[]? preEncodedPng = null)
     {
         var data = new DataObject();
         data.SetImage(image);
-        data.SetData(ClipFormats.Png, new MemoryStream(ImageCodec.EncodePng(image)), autoConvert: false);
-        if (filePath is not null && File.Exists(filePath))
+        data.SetData(ClipFormats.Png, new MemoryStream(preEncodedPng ?? ImageCodec.EncodePng(image)), autoConvert: false);
+        if (filePath is not null && (AppPaths.IsUncPath(filePath) || File.Exists(filePath)))
             data.SetFileDropList(new StringCollection { filePath });
         return Write(data, ingest);
+    }
+
+    /// <summary>从磁盘图片文件写剪贴板：单次读取字节，若原文件已是 PNG 则直接复用字节跳过二次编码。</summary>
+    public static bool WriteImageFile(string path, bool ingest)
+    {
+        var bytes = File.ReadAllBytes(path);
+        var image = ImageCodec.Decode(bytes);
+        var preEncodedPng = ImageCodec.FormatFor(path) == ImageFormat.Png ? bytes : null;
+        return WriteImage(image, path, ingest, preEncodedPng);
     }
 
     public static bool WriteFiles(IEnumerable<string> paths, bool ingest)

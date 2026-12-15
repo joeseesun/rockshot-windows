@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 Annotate/AnnotateExtras（StampAnnotation 与 ExtrasRenderer 画预览）、Rockshot.Core.Annotate（StampCatalog、WatermarkStyle）、
- *          Theme/Palette、Infrastructure/L10n
+ *          Theme/Palette、Infrastructure/L10n 与 DialogOwner
  * [OUTPUT]: AnnotateExtrasMenus（StampButton 贴纸面板、WatermarkButton 水印面板、AdjustButton 图片调整面板、TransformButton 旋转翻转菜单、BackdropStudioButton 美化 2.0 面板）
  * [POS]: 标注工具栏上三个带弹出面板的按钮。只负责界面：选中贴纸或水印样式后回调给 AnnotateWindow，
  *        由它切换工具或调用 AnnotateCanvas.AddWatermark。贴纸预览用真实渲染器画，所见即所得。
@@ -298,8 +298,10 @@ internal static class AnnotateExtrasMenus
         var wpPick = new Button { Content = L10n.T("annotate.bg.wallpaperPick"), Padding = new Thickness(10, 3, 10, 3), Margin = new Thickness(0, 0, 6, 0) };
         wpPick.Click += (_, _) =>
         {
+            var owner = Window.GetWindow(button) ?? Window.GetWindow(wpPick);
+            popup.IsOpen = false;
             var dlg = new OpenFileDialog { Filter = "Images|*.png;*.jpg;*.jpeg;*.webp;*.bmp" };
-            if (dlg.ShowDialog() == true)
+            if (DialogOwner.ShowDialog(dlg, owner) == true)
                 CommitStyle(current() with { SourceKind = BackdropSourceKind.Wallpaper, WallpaperPath = dlg.FileName });
         };
         wpRow.Children.Add(wpPick);

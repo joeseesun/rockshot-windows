@@ -34,10 +34,10 @@ Clipboard/PasteQueueService.cs: 连续粘贴栈的应用层：Core 状态机接�
 Clipboard/ClipboardPanel.xaml(.cs): 三栏面板（侧栏、条目、详情），键盘操作，Ctrl+1..9 快速粘贴，Ctrl+T 与右键翻译文本或图片条目，右键菜单（含来源应用就地拉黑与仅屏蔽图片）与文本转换
 QuickAccess/QuickAccessManager.cs: 截图后右下角卡片栈，位置与自动关闭由配置决定；IQuickAccessActions（含翻译入口）由控制器实现
 QuickAccess/QuickAccessCard.cs: 单张卡片：缩略图、悬停按钮（含复制、翻译、保存/定位、标注、贴图、删除）、拖出文件、悬停暂停计时
-Recording/RecordingController.cs: 录屏界面流程：框选 → 录前浮条（MP4/GIF、系统声音、麦克风实时电平）→ 可关的倒数 → 计时、暂停、重录、删除（长片段两次确认）、停止，5 秒静音提醒 → 保存并复制文件、通知；DesktopIcons 录制期间隐藏桌面图标
-Recording/MicProbe.cs: 录前麦克风电平探针，只测不录
-Recording/ScreenRecorder.cs: 录屏引擎：可暂停的录制时钟，先启动 AudioMixer 再启编码器，停录前保底交付 1 帧，失败清理残缺文件并释放音频
-Recording/Mp4Writer.cs: MediaStreamSource + MediaTranscoder 编 H.264/AAC；音视频独立单消费者串行通道交付样本，不设 IsLive，声明输入帧率与像素宽高比，时间线归零非重叠，硬件 MFT 准备/启动期 0x80004005 等故障自动回退软件编码
+Recording/RecordingController.cs: 录屏界面流程：框选 → 录前浮条（MP4/GIF、系统声音、麦克风实时电平）→ 可关的倒数 → 计时、暂停、重录、删除（长片段两次确认）、停止，5 秒静音提醒 → 保存并复制文件、通知；浮条关闭联动取消，DesktopIcons 录制期间隐藏桌面图标并在退出/异常时兜底恢复
+Recording/MicProbe.cs: 录前麦克风电平探针，只测不录，后台线程停机释放
+Recording/ScreenRecorder.cs: 录屏引擎：可暂停的录制时钟，先启动 AudioMixer 再启编码器，停录前保底交付 1 帧，收尾有界超时防挂死，失败清理残缺文件并在后台释放音频
+Recording/Mp4Writer.cs: MediaStreamSource + MediaTranscoder 编 H.264/AAC；音视频独立单消费者串行通道交付样本，不设 IsLive，声明输入帧率与像素宽高比，时间线归零非重叠，硬件 MFT 准备/启动期（45 帧窗口并同步缓存首段音频）故障自动回退软件编码（2K/4K 等比夹紧至 ≤2048）
 Recording/AudioMixer.cs: NAudio WASAPI 系统声音（loopback）与麦克风，各自重采样到 48 kHz 立体声后相加，缺数据补静音；上报麦克风电平；AudioSamples 样本解码与 RMS
 Recording/RegionFrame.cs: 录制区域外圈虚线框，鼠标穿透、排除截屏
 Translate/TranslationService.cs: 翻译与模型探测网络层：支持 TranslateWithEngineAsync 多服务并发与 64 条 LRU 缓存；Google gtx 直连失败按 280 字句界无损走中转、Index-Translate 35B、OpenAI 兼容 Chat 与 Anthropic 原生 /v1/messages（含 OpenCode 会话头、Magpie 本机免 Key、凭据管理器与环境变量 Key 回退）；oauth: 账号凭据改走 Codex / ChatGPT Responses SSE 与账号模型目录；DiscoverModelsAsync 与 1.2s 本机存活探测
@@ -64,7 +64,7 @@ Annotate/AnnotateCanvas.Handles.cs: 交互画布手柄分部：框选八方向�
 Annotate/AnnotateWindow.cs: 标注窗口主文件：主工具栏、原位改字入口、颜色/线宽、背景、印章与水印面板、自动打码菜单、Snipaste/微信风格快捷复制（无选中对象 Ctrl+C 复制成图并即时反馈、空闲态 Enter/Ctrl+Enter 复制成图并关闭）、贴图/保存/另存为、Esc 逐层退出与未保存提示
 Annotate/AnnotateWindow.TextEdit.cs: 标注窗口分部：上下文文字样式条接线、原位改字调度、无重影多行内联 TextBox 生命周期（Enter 换行 / Ctrl+Enter 提交 / Esc 取消）
 Annotate/AutoRedactor.cs: 自动打码执行者：OCR 与人脸 → Core 算区域 → 一次 Commit 加模糊框，跳过已盖住的区域
-Ocr/OcrService.cs: Windows.Media.Ocr 识别（按系统语言选引擎），RecognizeLinesAsync 输出原图像素的单词框；ZXing 二维码解码
+Ocr/OcrService.cs: Windows.Media.Ocr 识别（按系统语言选引擎），RecognizeLinesAsync 输出原图像素的单词框；后台线程池位图缩放与 ZXing 二维码解码
 Ocr/OcrResultCard.cs: OCR 可编辑双栏对照悬浮窗：可折叠左侧原图缩放预览、0ms 识别中骨架屏、钉住/防误丢失焦守卫、选区感知复制、合并断行（Ctrl+Shift+J）、还原原文、内置表格/代码/链接动作条、带原图一键原地接力翻译卡片（Ctrl+T）
 Ocr/FaceService.cs: Windows.Media.FaceAnalysis 人脸检测，Gray8 输入，大图缩小后换算回原图
 Settings/SettingsWindow.cs: 单例设置窗口，七个页面，修改即保存；支持直接滚动定位到截图页「文字识别（OCR）」与「截图翻译」区域
@@ -76,7 +76,7 @@ Updates/UpdateService.cs: Velopack 从 GitHub Releases 后台检查并下载，�
 Onboarding/WelcomeWindow.cs: 首次启动引导，只出现一次
 Theme/Palette.cs: Rs.* 配色（浅/深）并跟随系统切换；Glyphs 图标码位
 Infrastructure/Native.cs: 全部 P/Invoke 与小工具（窗口边界、隐身判断、进程路径、滚轮、鼠标穿透、显示器 DPI 查询、排除截屏 WDA_EXCLUDEFROMCAPTURE）
-Infrastructure/ShellOpen.cs: 外部进程与资源管理器调用统一出口（路径加引号、.toml 记事本兜底、异常捕获记日志）
+Infrastructure/ShellOpen.cs: 外部进程、资源管理器与系统模态对话框可见宿主窗口（DialogOwner）统一出口（路径加引号、.toml 记事本兜底、异常捕获记日志）
 Infrastructure/Log.cs: 按天滚动的文本日志
 Infrastructure/L10n.cs: 取文案、切换语言、XAML 的 {l:Loc key} 标记扩展
 Infrastructure/Strings.cs: 中英文案表，一行一个 key

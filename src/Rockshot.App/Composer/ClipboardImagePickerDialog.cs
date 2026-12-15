@@ -128,7 +128,12 @@ internal sealed class ClipboardImagePickerDialog : Window
         int maxSelection = 5)
     {
         var dialog = new ClipboardImagePickerDialog(library, allowsMultiple, maxSelection);
-        if (owner is not null && owner.IsVisible) dialog.Owner = owner;
+        var resolvedOwner = DialogOwner.Resolve(owner);
+        if (resolvedOwner is not null)
+        {
+            dialog.Owner = resolvedOwner;
+            dialog.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        }
         return dialog.ShowDialog() == true ? dialog.picked : [];
     }
 

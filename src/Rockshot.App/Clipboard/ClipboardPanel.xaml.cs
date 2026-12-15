@@ -71,7 +71,6 @@ internal partial class ClipboardPanel : Window
     public void ShowPanel()
     {
         target = Native.GetForegroundWindow();
-        library.ReconcileDeletedFiles();
         vm.ResetFilters();
         vm.Reload();
         reloadPending = false;
@@ -79,6 +78,7 @@ internal partial class ClipboardPanel : Window
         Activate();
         SearchBox.Focus();
         if (vm.Rows.Count > 0) FeedList.ScrollIntoView(vm.Rows[0]);
+        _ = library.ReconcileDeletedFilesAsync();
     }
 
     private void ScheduleReload()

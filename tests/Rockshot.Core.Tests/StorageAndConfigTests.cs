@@ -253,6 +253,32 @@ public class ConfigTests
         Assert.Equal(missingNested, AppPaths.ResolveInitialDirectory(missingNested));
     }
 
+    [Theory]
+    [InlineData(@"\\nas\share\shots", true)]
+    [InlineData("//nas/share/shots", true)]
+    [InlineData("  \"\\\\192.168.1.10\\captures\"  ", true)]
+    [InlineData(@"\\?\UNC\nas\share\shots", true)]
+    [InlineData("//?/UNC/nas/share/shots", true)]
+    [InlineData(@"\\?\C:\Users\Joe\Pictures", false)]
+    [InlineData(@"C:\Users\Joe\Pictures", false)]
+    [InlineData("/Users/joe/Pictures", false)]
+    [InlineData("~/Pictures/Rockshot", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void IsUncPathDetectsSmbAndSkipsLocalPaths(string? path, bool expected)
+    {
+        Assert.Equal(expected, AppPaths.IsUncPath(path));
+    }
+
+    [Fact]
+    public void ResolveInitialDirectorySkipsUncPathsWithoutProbingNetwork()
+    {
+        var resolved = AppPaths.ResolveInitialDirectory(@"\\192.0.2.1\offline-share\rockshot");
+        Assert.False(AppPaths.IsUncPath(resolved));
+        if (!string.IsNullOrEmpty(resolved))
+            Assert.True(Directory.Exists(resolved));
+    }
+
     [Fact]
     public void ExportLocationPersistsAcrossConfigStoreReload()
     {

@@ -1,11 +1,12 @@
 /**
  * [INPUT]: 依赖 Rockshot.Core（LibraryStore、PayloadStore、ClipClassifier、FeedBuilder）、Clipboard/ClipboardIO、Capture/ImageCodec、Ocr/OcrService、Infrastructure/Native
- * [OUTPUT]: ClipLibrary（Ingest 入库、Feed 合成、Copy / Paste 回写、AI 优化图与 Markdown 复制、收藏、标签、删除、OCR 索引、FileChanged 广播）、
+ * [OUTPUT]: ClipLibrary（Ingest 入库、Feed 合成、ReconcileDeletedFilesAsync 后台缺失文件核对与存在性缓存、Copy / Paste 回写、AI 优化图与 Markdown 复制、收藏、标签、删除、OCR 索引、FileChanged 广播）、
  *           Paster（PasteIntoAsync 还焦点后粘贴、SendCtrlV 直接发 Ctrl+V）
  * [POS]: 资料库的应用层门面。剪贴板监听、截图后处理、面板与标注都只通过它读写资料库，
  *        不直接碰数据库。OCR 在后台串行队列里跑，一次只识别一张。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
+using System.Collections.Concurrent;
 using System.Threading.Channels;
 using System.Windows;
 using System.Windows.Media.Imaging;
@@ -23,6 +24,8 @@ internal sealed class ClipLibrary
     private readonly LibraryStore store;
     private readonly Func<RockshotConfig> config;
     private readonly Channel<(Guid Id, bool IsCapture, string? Path)> ocrQueue = Channel.CreateUnbounded<(Guid, bool, string?)>();
+    private readonly ConcurrentDictionary<string, bool> fileExistsCache = new(StringComparer.OrdinalIgnoreCase);
+    private int reconcilingFiles;
 
     public PayloadStore Payloads { get; }
 
@@ -79,6 +82,8 @@ internal sealed class ClipLibrary
                 Log.Warn($"Thumbnail failed: {e.Message}");
             }
             Payloads.Write(saved.Id, snapshot.Representations, snapshot.ImagePng, thumb);
+            if (snapshot.ImagePng is not null) fileExistsCache[Payloads.ImagePath(saved.Id)] = true;
+            if (thumb is not null) fileExistsCache[Payloads.ThumbnailPath(saved.Id)] = true;
             if (kind == ClipKind.Image && config().Clipboard.RecognizeImageText)
                 ocrQueue.Writer.TryWrite((saved.Id, false, snapshot.ImagePng is null ? snapshot.FilePaths.FirstOrDefault() : Payloads.ImagePath(saved.Id)));
             Log.Info($"Clip ingested kind={kind.ToStorage()} app={snapshot.SourceAppId}");
@@ -99,6 +104,7 @@ internal sealed class ClipLibrary
             IsTemporary = isTemporary,
         };
         store.AddCapture(record);
+        fileExistsCache[path] = true;
         if (config().Clipboard.RecognizeImageText) ocrQueue.Writer.TryWrite((record.Id, true, path));
         Prune();
         return record;
@@ -109,16 +115,27 @@ internal sealed class ClipLibrary
         var c = config();
         var now = DateTimeOffset.Now;
         var maxStorageBytes = c.Clipboard.MaxStorageMb > 0 ? (long)c.Clipboard.MaxStorageMb * 1024L * 1024L : 0L;
-        foreach (var id in store.PruneClips(c.Clipboard.MaxCount, c.Clipboard.RetentionDays, maxStorageBytes, now)) Payloads.Delete(id);
+        foreach (var id in store.PruneClips(c.Clipboard.MaxCount, c.Clipboard.RetentionDays, maxStorageBytes, now))
+        {
+            ForgetPayloadPaths(id);
+            Payloads.Delete(id);
+        }
         foreach (var cap in store.PruneCaptures(c.History.MaxCount, c.History.RetentionDays, now))
+        {
+            fileExistsCache.TryRemove(cap.FilePath, out _);
             if (cap.IsTemporary) TryDelete(cap.FilePath);
+        }
     }
 
     /// <summary>仅清理未收藏的外部复制图片及磁盘载荷，保留文本、收藏与截图历史。</summary>
     public int ClearImages()
     {
         var removed = store.ClearImageClips(keepFavorites: true);
-        foreach (var id in removed) Payloads.Delete(id);
+        foreach (var id in removed)
+        {
+            ForgetPayloadPaths(id);
+            Payloads.Delete(id);
+        }
         return removed.Count;
     }
 
@@ -129,15 +146,35 @@ internal sealed class ClipLibrary
     public List<FeedItem> Feed()
     {
         var c = config();
-        var captures = c.History.Enabled ? store.AllCaptures().Where(r => File.Exists(r.FilePath)) : [];
+        var captures = c.History.Enabled ? store.AllCaptures().Where(r => IsLikelyPresent(r.FilePath)) : [];
         return FeedBuilder.Build(store.AllClips(), captures, store.FavoriteCaptureIds(), store.CaptureTexts(), c.Clipboard.IncludeCaptures, store.CaptureTags());
     }
 
-    /// <summary>面板打开时调用：删掉磁盘上已不存在的截图与本地文件剪贴。</summary>
+    /// <summary>核对本机截图文件是否存在并清理缺失项；跳过 UNC 网络路径避免离线/慢网误删与阻塞。</summary>
     public void ReconcileDeletedFiles()
     {
-        var missingCaptures = store.AllCaptures().Where(r => !File.Exists(r.FilePath)).Select(r => r.Id).ToList();
+        var missingCaptures = new List<Guid>();
+        foreach (var r in store.AllCaptures())
+        {
+            if (AppPaths.IsUncPath(r.FilePath)) continue;
+            var exists = File.Exists(r.FilePath);
+            fileExistsCache[r.FilePath] = exists;
+            if (!exists) missingCaptures.Add(r.Id);
+        }
         if (missingCaptures.Count > 0) store.DeleteCaptures(missingCaptures);
+    }
+
+    /// <summary>在后台线程核对已删文件，不阻塞面板唤出。</summary>
+    public Task ReconcileDeletedFilesAsync()
+    {
+        if (Interlocked.CompareExchange(ref reconcilingFiles, 1, 0) != 0)
+            return Task.CompletedTask;
+        return Task.Run(() =>
+        {
+            try { ReconcileDeletedFiles(); }
+            catch (Exception e) { Log.Warn($"Reconcile deleted files failed: {e.Message}"); }
+            finally { Interlocked.Exchange(ref reconcilingFiles, 0); }
+        });
     }
 
     // ============================================================
@@ -157,7 +194,7 @@ internal sealed class ClipLibrary
                 if (ok) store.MarkClipUsed(clip.Id);
                 return ok;
             case CaptureFeedItem cap when File.Exists(cap.Record.FilePath):
-                return ClipboardWriter.WriteImage(ImageCodec.Load(cap.Record.FilePath), cap.Record.FilePath, ingest: false);
+                return ClipboardWriter.WriteImageFile(cap.Record.FilePath, ingest: false);
             default:
                 return false;
         }
@@ -229,43 +266,80 @@ internal sealed class ClipLibrary
         if (clipIds.Count > 0)
         {
             store.DeleteClips(clipIds);
-            foreach (var id in clipIds) Payloads.Delete(id);
+            foreach (var id in clipIds)
+            {
+                ForgetPayloadPaths(id);
+                Payloads.Delete(id);
+            }
         }
         var caps = list.OfType<CaptureFeedItem>().ToList();
         if (caps.Count > 0)
         {
             store.DeleteCaptures(caps.Select(c => c.Id));
-            foreach (var c in caps.Where(c => c.Record.IsTemporary)) TryDelete(c.Record.FilePath);
+            foreach (var c in caps)
+            {
+                fileExistsCache.TryRemove(c.Record.FilePath, out _);
+                if (c.Record.IsTemporary) TryDelete(c.Record.FilePath);
+            }
         }
     }
 
     public void ClearAll()
     {
-        foreach (var id in store.ClearClips()) Payloads.Delete(id);
+        foreach (var id in store.ClearClips())
+        {
+            ForgetPayloadPaths(id);
+            Payloads.Delete(id);
+        }
     }
 
-    /// <summary>条目对应的图片文件：截图为原文件，剪贴图片为载荷 image.png 或原文件。</summary>
+    /// <summary>条目对应的图片文件：截图为原文件，剪贴图片为载荷 image.png 或原文件（跳过 UI 线程 UNC 磁盘探测）。</summary>
     public string? ImagePathOf(FeedItem item) => item switch
     {
         CaptureFeedItem cap when cap.Record.CaptureType == CaptureType.Screenshot => cap.Record.FilePath,
         ClipFeedItem clip when clip.Record.Kind == ClipKind.Image =>
-            File.Exists(Payloads.ImagePath(clip.Id)) ? Payloads.ImagePath(clip.Id) : clip.Record.FileList.FirstOrDefault(File.Exists),
+            IsLikelyPresent(Payloads.ImagePath(clip.Id))
+                ? Payloads.ImagePath(clip.Id)
+                : clip.Record.FileList.FirstOrDefault(IsLikelyPresent),
         _ => null,
     };
 
     public string? ThumbnailPathOf(FeedItem item) => item switch
     {
         CaptureFeedItem cap => cap.Record.FilePath,
-        ClipFeedItem clip when File.Exists(Payloads.ThumbnailPath(clip.Id)) => Payloads.ThumbnailPath(clip.Id),
+        ClipFeedItem clip when IsLikelyPresent(Payloads.ThumbnailPath(clip.Id)) => Payloads.ThumbnailPath(clip.Id),
         _ => null,
     };
+
+    internal void UpdateCachedPath(string oldPath, string newPath)
+    {
+        fileExistsCache[oldPath] = false;
+        fileExistsCache[newPath] = true;
+    }
 
     /// <summary>标注保存后调用：广播文件变化，并重新识别文字。</summary>
     public void NotifyFileChanged(string path)
     {
+        if (!AppPaths.IsUncPath(path)) fileExistsCache[path] = File.Exists(path);
         FileChanged?.Invoke(path);
         var cap = store.AllCaptures().FirstOrDefault(c => string.Equals(c.FilePath, path, StringComparison.OrdinalIgnoreCase));
         if (cap is not null && config().Clipboard.RecognizeImageText) ocrQueue.Writer.TryWrite((cap.Id, true, path));
+    }
+
+    private bool IsLikelyPresent(string path)
+    {
+        if (string.IsNullOrEmpty(path)) return false;
+        if (fileExistsCache.TryGetValue(path, out var cached)) return cached;
+        if (AppPaths.IsUncPath(path)) return true;
+        var exists = File.Exists(path);
+        fileExistsCache[path] = exists;
+        return exists;
+    }
+
+    private void ForgetPayloadPaths(Guid id)
+    {
+        fileExistsCache.TryRemove(Payloads.ImagePath(id), out _);
+        fileExistsCache.TryRemove(Payloads.ThumbnailPath(id), out _);
     }
 
     // ============================================================

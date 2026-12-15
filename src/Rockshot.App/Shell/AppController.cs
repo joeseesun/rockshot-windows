@@ -361,7 +361,7 @@ internal sealed class AppController : IQuickAccessActions
 
     private async Task RunFastCopyOcrAsync(CaptureResult shot)
     {
-        var codes = OcrService.DecodeQr(shot.Image);
+        var codes = await OcrService.DecodeQrAsync(shot.Image);
         if (codes.Count > 0)
         {
             var qr = string.Join("\n", codes);
@@ -431,7 +431,7 @@ internal sealed class AppController : IQuickAccessActions
     {
         try
         {
-            var codes = OcrService.DecodeQr(shot.Image);
+            var codes = await OcrService.DecodeQrAsync(shot.Image);
             if (codes.Count > 0)
             {
                 var qr = string.Join("\n", codes);
@@ -591,7 +591,7 @@ internal sealed class AppController : IQuickAccessActions
             OpenTranslationCard(plain, anchor, rec.SourceAppName ?? rec.SourceAppId);
             return;
         }
-        if (services.Library.ImagePathOf(item) is { } path && File.Exists(path))
+        if (services.Library.ImagePathOf(item) is { } path)
         {
             var cachedOcr = item switch
             {
@@ -599,7 +599,9 @@ internal sealed class AppController : IQuickAccessActions
                 CaptureFeedItem cap => cap.RecognizedText,
                 _ => null,
             };
-            await TranslateImageAsync(ImageCodec.Load(path), anchor, item.SourceAppName ?? item.SourceAppId, cachedOcr);
+            var loaded = await Task.Run(() => File.Exists(path) ? ImageCodec.Load(path) : null);
+            if (loaded is not null)
+                await TranslateImageAsync(loaded, anchor, item.SourceAppName ?? item.SourceAppId, cachedOcr);
         }
     }
 
@@ -614,11 +616,10 @@ internal sealed class AppController : IQuickAccessActions
         var initialDir = AppPaths.ResolveInitialDirectory(services.Config.General.ExportLocation);
         var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "Images|*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif" };
         if (!string.IsNullOrEmpty(initialDir)) dialog.InitialDirectory = initialDir;
-        var owner = Application.Current.Windows.OfType<Window>().FirstOrDefault(w => w.IsActive && w.IsVisible);
         try
         {
-            var accepted = owner is not null ? dialog.ShowDialog(owner) : dialog.ShowDialog();
-            if (accepted == true) AnnotateWindow.OpenFile(dialog.FileName);
+            if (DialogOwner.ShowDialog(dialog) == true)
+                AnnotateWindow.OpenFile(dialog.FileName);
         }
         catch (Exception ex)
         {
@@ -631,7 +632,7 @@ internal sealed class AppController : IQuickAccessActions
     // ============================================================
 
     public void Copy(SavedCapture capture) =>
-        ClipboardWriter.WriteImage(ImageCodec.Load(capture.Path), capture.Path, ingest: capture.History is null);
+        ClipboardWriter.WriteImageFile(capture.Path, ingest: capture.History is null);
 
     public string Save(SavedCapture capture) => PostCapture.SaveToExport(capture);
 

@@ -136,10 +136,28 @@ internal static class SettingsControls
             FontSize = 12,
             Margin = new Thickness(0, 6, 0, 0),
         };
+        Button? chooseButton = null;
         void CommitTyped()
         {
             var normalized = AppPaths.NormalizeExportLocation(pathBox.Text);
             var expanded = AppPaths.ExpandHome(normalized);
+            if (string.Equals(normalized, current, StringComparison.Ordinal))
+            {
+                pathBox.Text = expanded;
+                return;
+            }
+            if (AppPaths.IsUncPath(normalized) || AppPaths.IsUncPath(expanded))
+            {
+                current = normalized;
+                onChange(current);
+                pathBox.Text = expanded;
+                _ = Task.Run(() =>
+                {
+                    try { AppPaths.Ensure(expanded); }
+                    catch (Exception e) { Log.Warn($"UNC folder ensure failed '{expanded}': {e.Message}"); }
+                });
+                return;
+            }
             try
             {
                 AppPaths.Ensure(expanded);
@@ -150,14 +168,16 @@ internal static class SettingsControls
                 pathBox.Text = AppPaths.ExpandHome(current);
                 return;
             }
-            if (!string.Equals(normalized, current, StringComparison.Ordinal))
-            {
-                current = normalized;
-                onChange(current);
-            }
+            current = normalized;
+            onChange(current);
             pathBox.Text = expanded;
         }
-        pathBox.LostKeyboardFocus += (_, _) => CommitTyped();
+        pathBox.LostKeyboardFocus += (_, e) =>
+        {
+            if (chooseButton is not null && (ReferenceEquals(e.NewFocus, chooseButton) || chooseButton.IsMouseOver))
+                return;
+            CommitTyped();
+        };
         pathBox.KeyDown += (_, e) =>
         {
             if (e.Key != Key.Enter) return;
@@ -173,18 +193,22 @@ internal static class SettingsControls
         };
         openButton.Click += (_, _) =>
         {
-            try
+            var target = AppPaths.ExpandHome(current);
+            _ = Task.Run(() =>
             {
-                var dir = AppPaths.Ensure(AppPaths.ExpandHome(current));
-                Process.Start(new ProcessStartInfo(dir) { UseShellExecute = true });
-            }
-            catch (Exception e)
-            {
-                Log.Warn($"Open export folder failed: {e.Message}");
-            }
+                try
+                {
+                    var dir = AppPaths.Ensure(target);
+                    Process.Start(new ProcessStartInfo(dir) { UseShellExecute = true });
+                }
+                catch (Exception e)
+                {
+                    Log.Warn($"Open export folder failed: {e.Message}");
+                }
+            });
         };
 
-        var chooseButton = new Button
+        chooseButton = new Button
         {
             Content = L10n.T("settings.choose"),
             Padding = new Thickness(14, 5, 14, 5),
@@ -213,8 +237,7 @@ internal static class SettingsControls
         {
             var dialog = new OpenFolderDialog { Title = title };
             if (!string.IsNullOrEmpty(initialDir)) dialog.InitialDirectory = initialDir;
-            var accepted = owner is not null ? dialog.ShowDialog(owner) : dialog.ShowDialog();
-            return accepted == true ? dialog.FolderName : null;
+            return DialogOwner.ShowDialog(dialog, owner) == true ? dialog.FolderName : null;
         }
         catch (Exception e)
         {
@@ -225,8 +248,7 @@ internal static class SettingsControls
         try
         {
             var fallback = new OpenFolderDialog { Title = title };
-            var accepted = owner is not null ? fallback.ShowDialog(owner) : fallback.ShowDialog();
-            return accepted == true ? fallback.FolderName : null;
+            return DialogOwner.ShowDialog(fallback, owner) == true ? fallback.FolderName : null;
         }
         catch (Exception e)
         {

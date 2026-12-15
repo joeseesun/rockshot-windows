@@ -24,15 +24,27 @@ internal static class FaceService
         try
         {
             if (!FaceDetector.IsSupported) return [];
-            var detector = await FaceDetector.CreateAsync();
-            var longest = Math.Max(image.PixelWidth, image.PixelHeight);
-            var scale = longest > MaxSide ? (double)MaxSide / longest : 1;
-            BitmapSource source = scale < 1 ? new TransformedBitmap(image, new ScaleTransform(scale, scale)) : image;
-            var factor = (double)image.PixelWidth / source.PixelWidth;
-            using var bitmap = OcrService.ToSoftwareBitmap(source, BitmapPixelFormat.Gray8);
-            var faces = await detector.DetectFacesAsync(bitmap);
-            Log.Info($"Face detection found={faces.Count}");
-            return faces.Select(f => new OcrBox(f.FaceBox.X * factor, f.FaceBox.Y * factor, f.FaceBox.Width * factor, f.FaceBox.Height * factor)).ToList();
+            var safe = OcrService.EnsureThreadSafe(image);
+            return await Task.Run(async () =>
+            {
+                var detector = await FaceDetector.CreateAsync();
+                var longest = Math.Max(safe.PixelWidth, safe.PixelHeight);
+                var scale = longest > MaxSide ? (double)MaxSide / longest : 1;
+                BitmapSource source = safe;
+                if (scale < 1)
+                {
+                    var down = new TransformedBitmap(safe, new ScaleTransform(scale, scale));
+                    down.Freeze();
+                    source = down;
+                }
+                var factor = (double)safe.PixelWidth / source.PixelWidth;
+                using var bitmap = OcrService.ToSoftwareBitmap(source, BitmapPixelFormat.Gray8);
+                var faces = await detector.DetectFacesAsync(bitmap);
+                Log.Info($"Face detection found={faces.Count}");
+                return (IReadOnlyList<OcrBox>)faces
+                    .Select(f => new OcrBox(f.FaceBox.X * factor, f.FaceBox.Y * factor, f.FaceBox.Width * factor, f.FaceBox.Height * factor))
+                    .ToList();
+            });
         }
         catch (Exception e)
         {

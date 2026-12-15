@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖环境变量 LOCALAPPDATA、USERPROFILE、ROCKSHOT_DATA_DIR、ROCKSHOT_CONFIG
- * [OUTPUT]: AppPaths（数据目录、日志、数据库、剪贴载荷、临时截图、配置文件路径）
+ * [OUTPUT]: AppPaths（数据目录、日志、数据库、剪贴载荷、临时截图、配置文件路径、IsUncPath 网络路径判定与无阻塞初始目录解析）
  * [POS]: 全部磁盘路径的唯一出处。路径约定见 macOS 仓库 docs/spec/CROSS_PLATFORM.md 第 1 节。
  *        ROCKSHOT_DATA_DIR / ROCKSHOT_CONFIG 只给测试与 CI 自检隔离数据用。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -78,29 +78,50 @@ public sealed class AppPaths
             .Replace('\\', Path.DirectorySeparatorChar);
     }
 
+    /// <summary>判断路径是否为 UNC / SMB 网络路径（\\server\share、//server/share、\\?\UNC\...），UI 线程不应同步探测磁盘。</summary>
+    public static bool IsUncPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        var trimmed = path.Trim().Trim('"').Trim();
+        if (trimmed.StartsWith(@"\\?\", StringComparison.Ordinal) || trimmed.StartsWith("//?/", StringComparison.Ordinal))
+        {
+            var rest = trimmed[4..];
+            return rest.StartsWith(@"UNC\", StringComparison.OrdinalIgnoreCase)
+                || rest.StartsWith("UNC/", StringComparison.OrdinalIgnoreCase);
+        }
+        return (trimmed.Length >= 2 && trimmed[0] == '\\' && trimmed[1] == '\\')
+            || (trimmed.Length >= 2 && trimmed[0] == '/' && trimmed[1] == '/');
+    }
+
     /// <summary>
     /// 为 OpenFolderDialog 解析安全可用的 InitialDirectory：
     /// 先展开 ~ 并统一分隔符，若目标目录尚未创建则向上回退到最近的已存在父目录，
-    /// 彻底避免 IFileOpenDialog 因目录不存在或含正斜杠抛 COMException。
+    /// 彻底避免 IFileOpenDialog 因目录不存在或含正斜杠抛 COMException；遇到 UNC 网络路径直接回退本机目录避免 UI 线程阻塞。
     /// </summary>
     public static string ResolveInitialDirectory(string? configuredPath)
     {
-        var expanded = ExpandHome(NormalizeExportLocation(configuredPath));
-        try
+        if (!IsUncPath(configuredPath))
         {
-            var current = Path.GetFullPath(expanded);
-            while (!string.IsNullOrEmpty(current))
+            var expanded = ExpandHome(NormalizeExportLocation(configuredPath));
+            if (!IsUncPath(expanded))
             {
-                if (Directory.Exists(current)) return current;
-                var parent = Path.GetDirectoryName(current);
-                if (string.IsNullOrEmpty(parent) || string.Equals(parent, current, StringComparison.OrdinalIgnoreCase))
-                    break;
-                current = parent;
+                try
+                {
+                    var current = Path.GetFullPath(expanded);
+                    while (!string.IsNullOrEmpty(current))
+                    {
+                        if (Directory.Exists(current)) return current;
+                        var parent = Path.GetDirectoryName(current);
+                        if (string.IsNullOrEmpty(parent) || string.Equals(parent, current, StringComparison.OrdinalIgnoreCase))
+                            break;
+                        current = parent;
+                    }
+                }
+                catch (Exception)
+                {
+                    // 非法字符或不可解析路径时回退到系统图片目录或用户主目录。
+                }
             }
-        }
-        catch (Exception)
-        {
-            // 非法字符或不可解析路径时回退到系统图片目录或用户主目录。
         }
 
         var pictures = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);

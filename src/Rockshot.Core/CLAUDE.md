@@ -19,7 +19,7 @@ Clips/ClipAiExport.cs: 复制为 AI 优化图（长边 ≤ 1568）与 Markdown �
 Clips/ClipTextTransform.cs: 12 种文本转换（大小写、命名风格、JSON、Base64、URL）
 Clips/FeedBuilder.cs: 合并剪贴与截图、按分类与查询过滤、按天分组
 Clips/CfHtml.cs: HTML 片段包成 CF_HTML，偏移按 UTF-8 字节；表格粘到 Excel、WPS、飞书靠它
-Storage/AppPaths.cs: 数据目录与配置路径，支持 ROCKSHOT_DATA_DIR / ROCKSHOT_CONFIG 覆盖
+Storage/AppPaths.cs: 数据目录与配置路径，支持 ROCKSHOT_DATA_DIR / ROCKSHOT_CONFIG 覆盖；IsUncPath 判定网络路径并跳过 UI 线程初始目录磁盘探测
 Storage/LibraryStore.cs: SQLite 资料库（clipRecord、captureHistory、captureFavorite、captureText、captureTag，v2 迁移），支持截图标签读写、条数/天数/磁盘配额修剪与仅清理图片，写后发 Changed
 Storage/PayloadStore.cs: 剪贴载荷目录 <uuid>/manifest.json + N.bin / image.png + thumb.png（PNG 表示与原图共用同一文件消除双份落盘），统计占用与清理孤儿
 Capture/AreaSelectionStateMachine.cs: 区域截图选区纯状态机（Hovering / PendingDrag / Dragging 隔离），防止松手瞬间 MouseMove(Released)、快拖、孤立 MouseUp 或捕获丢失把拖拽选区覆写成下方整窗
@@ -31,7 +31,7 @@ Media/GifEncoder.cs: 流式 GIF 编码：只写变化的外接矩形、未变像
 Media/FrameScaler.cs: 面积平均缩小 BGRA 帧（GIF 长边 960）
 Media/ImageAdjust.cs: 图片调整的像素算法：亮度、对比度、饱和度、色温、暗角与九个滤镜预设（mac 预设名的子集），恒等参数不改像素
 Media/RecordingGuards.cs: 录屏防翻车：麦克风 dBFS 与电平表、开录 5 秒静音提醒状态机、重录/删除的两次点击确认，阈值照抄 mac
-Media/RecordingMath.cs: 录屏码率公式（与 mac 同）、偶数尺寸、GIF 尺寸与帧率上限、计时格式
+Media/RecordingMath.cs: 录屏码率公式（与 mac 同）、偶数尺寸、H.264 软硬编安全输出尺寸夹紧（≥64 偶数，软编等比 ≤2048）、GIF 尺寸与帧率上限、计时格式
 Media/Mp4TimelinePolicy.cs: MP4 录屏时间线与回退纯策略：首帧归零、1 帧前瞻严格单调非重叠帧时长、音视频 EOF 裁决与 0x80004005 / MF_E_* / DXGI 硬件回退错误码判定
 Input/DeepLink.cs: rockshot:// 与命令行动词的唯一路由表，路由与别名照抄 mac 版；不支持的功能解析为 null
 Input/HotkeyGesture.cs: 快捷键文本 "Ctrl+Alt+Shift+4" 的解析与输出
