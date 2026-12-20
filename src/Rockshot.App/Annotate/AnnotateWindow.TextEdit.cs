@@ -55,12 +55,14 @@ internal sealed partial class AnnotateWindow
                 canvas.ApplyTextStyle(recordUndo: editor is null);
             }
             SyncActiveEditorAppearance();
+            SavePersistedToolDefaults();
             SyncControls();
         };
         bar.BoldChanged += bold =>
         {
             canvas.CurrentTextBold = bold;
             canvas.ApplyTextStyle();
+            SavePersistedToolDefaults();
             SyncActiveEditorAppearance();
             SyncControls();
         };
@@ -85,30 +87,35 @@ internal sealed partial class AnnotateWindow
         {
             canvas.CurrentArrowPath = style;
             canvas.ApplyContextStyle();
+            SavePersistedToolDefaults();
             SyncControls();
         };
         bar.ArrowBodyChanged += body =>
         {
             canvas.CurrentArrowBody = body;
             canvas.ApplyContextStyle();
+            SavePersistedToolDefaults();
             SyncControls();
         };
         bar.ArrowOutlineChanged += outline =>
         {
             canvas.CurrentArrowOutline = outline;
             canvas.ApplyContextStyle();
+            SavePersistedToolDefaults();
             SyncControls();
         };
         bar.DashStyleChanged += dash =>
         {
             canvas.CurrentDashStyle = dash;
             canvas.ApplyContextStyle();
+            SavePersistedToolDefaults();
             SyncControls();
         };
         bar.BlurStyleChanged += blur =>
         {
             canvas.CurrentBlurStyle = blur;
             canvas.ApplyContextStyle();
+            SavePersistedToolDefaults();
             SyncControls();
         };
         return bar;

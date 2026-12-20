@@ -208,6 +208,42 @@ public class ConfigTests
     }
 
     [Fact]
+    public void AnnotateToolDefaultsRoundTrip()
+    {
+        using var dir = new TempDir();
+        var path = System.IO.Path.Combine(dir.Path, "config.toml");
+        var store = new ConfigStore(path);
+        var c = store.Load(out var issues);
+        Assert.Empty(issues);
+        c.Annotate.StrokeWidth = 9.0;
+        c.Annotate.Color = "#3B82F6";
+        c.Annotate.DashStyle = "dashed";
+        c.Annotate.CornerRadius = 12.0;
+        c.Annotate.BlurIntensity = 18;
+        c.Annotate.FontSize = 28.0;
+        c.Annotate.FontBold = false;
+        c.Annotate.BlurStyle = "gaussian";
+        c.Annotate.ArrowPathStyle = "curvedLeft";
+        c.Annotate.ArrowBodyStyle = "classic";
+        c.Annotate.ArrowOutline = false;
+        store.Save(c);
+
+        var reloaded = new ConfigStore(path).Load(out var issues2);
+        Assert.Empty(issues2);
+        Assert.Equal(9.0, reloaded.Annotate.StrokeWidth);
+        Assert.Equal("#3B82F6", reloaded.Annotate.Color);
+        Assert.Equal("dashed", reloaded.Annotate.DashStyle);
+        Assert.Equal(12.0, reloaded.Annotate.CornerRadius);
+        Assert.Equal(18, reloaded.Annotate.BlurIntensity);
+        Assert.Equal(28.0, reloaded.Annotate.FontSize);
+        Assert.False(reloaded.Annotate.FontBold);
+        Assert.Equal("gaussian", reloaded.Annotate.BlurStyle);
+        Assert.Equal("curvedLeft", reloaded.Annotate.ArrowPathStyle);
+        Assert.Equal("classic", reloaded.Annotate.ArrowBodyStyle);
+        Assert.False(reloaded.Annotate.ArrowOutline);
+    }
+
+    [Fact]
     public void BadValueRejectsWholeFile()
     {
         var (config, _, issues) = ConfigStore.Parse("""

@@ -86,6 +86,8 @@ internal sealed class AppController : IQuickAccessActions
         };
         AnnotateWindow.LastSolidColor = () => services.Config.Annotate.LastSolidColor;
         AnnotateWindow.ScrollWheelAdjustEnabled = () => services.Config.Annotate.ScrollWheelAdjustEnabled;
+        AnnotateWindow.ToolDefaults = () => services.Config.Annotate;
+        AnnotateWindow.ToolDefaultsChanged = _ => services.SaveConfig();
         AnnotateWindow.LastSolidColorUsed = hex =>
         {
             if (string.Equals(hex, services.Config.Annotate.LastSolidColor, StringComparison.OrdinalIgnoreCase)) return;

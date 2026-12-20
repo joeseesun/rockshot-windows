@@ -80,6 +80,8 @@ internal sealed partial class AnnotateCanvas : FrameworkElement
     public event Action<Rect>? InPlaceTextRequested;
     /// <summary>滚轮调节参数后的紧凑提示胶囊请求。</summary>
     public event Action<WheelHudInfo>? WheelHudRequested;
+    /// <summary>用户调整工具默认样式（含选中态与滚轮调节）时触发，供宿主持久化。</summary>
+    public event Action? DefaultsChanged;
 
     public AnnotateCanvas(AnnotateDocument document)
     {

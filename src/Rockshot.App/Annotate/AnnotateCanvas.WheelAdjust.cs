@@ -237,6 +237,7 @@ internal sealed partial class AnnotateCanvas
         InvalidateMeasure();
         InvalidateVisual();
         SelectionChanged?.Invoke();
+        DefaultsChanged?.Invoke();
     }
 
     private void ApplyPreDrawWheel(WheelParameter parameter, int steps)
@@ -316,6 +317,7 @@ internal sealed partial class AnnotateCanvas
         }
 
         SelectionChanged?.Invoke();
+        DefaultsChanged?.Invoke();
     }
 
     private void RaiseHud(string key, string valueText, double? dotDiameter = null) =>

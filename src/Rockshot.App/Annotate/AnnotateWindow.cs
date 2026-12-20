@@ -103,11 +103,15 @@ internal sealed partial class AnnotateWindow : Window
     public static Func<string>? LastSolidColor { get; set; }
     public static Action<string>? LastSolidColorUsed { get; set; }
     public static Func<bool>? ScrollWheelAdjustEnabled { get; set; }
+    public static Func<Rockshot.Core.Config.RockshotConfig.AnnotateSection>? ToolDefaults { get; set; }
+    public static Action<Rockshot.Core.Config.RockshotConfig.AnnotateSection>? ToolDefaultsChanged { get; set; }
 
     private AnnotateWindow(BitmapSource image, string? path, AnnotateTool initialTool)
     {
         FilePath = path;
         canvas = new AnnotateCanvas(new AnnotateDocument(ImageCodec.Normalize(image)));
+        LoadPersistedToolDefaults();
+        canvas.DefaultsChanged += SavePersistedToolDefaults;
         Title = path is null ? "Rockshot" : $"{System.IO.Path.GetFileName(path)} — Rockshot";
         var (prefW, prefH) = BackdropStudioMath.PreferredEditorWindowSize(
             canvas.Document.Base.PixelWidth,
@@ -222,6 +226,41 @@ internal sealed partial class AnnotateWindow : Window
 
     internal AnnotateCanvas Canvas => canvas;
 
+    private void LoadPersistedToolDefaults()
+    {
+        if (ToolDefaults?.Invoke() is not { } d) return;
+        canvas.CurrentStroke = Math.Clamp(d.StrokeWidth, 1, 20);
+        try { if (ColorConverter.ConvertFromString(d.Color) is Color c) canvas.CurrentColor = c; } catch { }
+        if (Enum.TryParse<LineDashStyle>(d.DashStyle, ignoreCase: true, out var dash)) canvas.CurrentDashStyle = dash;
+        canvas.CurrentRectCornerRadius = Math.Clamp(d.CornerRadius, 0, 80);
+        canvas.CurrentFilledCornerRadius = Math.Clamp(d.CornerRadius, 0, 80);
+        canvas.CurrentBlurIntensity = Math.Clamp(d.BlurIntensity, 1, 40);
+        canvas.CurrentFontSize = TextAnnotationRules.ClampFontSize(d.FontSize);
+        canvas.CurrentTextBold = d.FontBold;
+        if (Enum.TryParse<BlurStyle>(d.BlurStyle, ignoreCase: true, out var blur)) canvas.CurrentBlurStyle = blur;
+        if (Enum.TryParse<ArrowPathStyle>(d.ArrowPathStyle, ignoreCase: true, out var path)) canvas.CurrentArrowPath = path;
+        if (Enum.TryParse<ArrowBodyStyle>(d.ArrowBodyStyle, ignoreCase: true, out var body)) canvas.CurrentArrowBody = body;
+        canvas.CurrentArrowOutline = d.ArrowOutline;
+    }
+
+    private void SavePersistedToolDefaults()
+    {
+        if (ToolDefaultsChanged is null) return;
+        var section = ToolDefaults?.Invoke() ?? new Rockshot.Core.Config.RockshotConfig.AnnotateSection();
+        section.StrokeWidth = Math.Clamp(canvas.CurrentStroke, 1, 20);
+        section.Color = $"#{canvas.CurrentColor.R:X2}{canvas.CurrentColor.G:X2}{canvas.CurrentColor.B:X2}";
+        section.DashStyle = canvas.CurrentDashStyle.ToString().ToLowerInvariant();
+        section.CornerRadius = Math.Clamp(canvas.CurrentRectCornerRadius, 0, 80);
+        section.BlurIntensity = Math.Clamp(canvas.CurrentBlurIntensity, 1, 40);
+        section.FontSize = TextAnnotationRules.ClampFontSize(canvas.CurrentFontSize);
+        section.FontBold = canvas.CurrentTextBold;
+        section.BlurStyle = canvas.CurrentBlurStyle.ToString().ToLowerInvariant();
+        section.ArrowPathStyle = char.ToLowerInvariant(canvas.CurrentArrowPath.ToString()[0]) + canvas.CurrentArrowPath.ToString()[1..];
+        section.ArrowBodyStyle = canvas.CurrentArrowBody.ToString().ToLowerInvariant();
+        section.ArrowOutline = canvas.CurrentArrowOutline;
+        ToolDefaultsChanged(section);
+    }
+
     // ============================================================
     // MARK: - Toolbar
     // ============================================================
@@ -260,6 +299,7 @@ internal sealed partial class AnnotateWindow : Window
             {
                 canvas.CurrentColor = c;
                 canvas.ApplyStyle();
+                SavePersistedToolDefaults();
                 SyncActiveEditorAppearance();
                 SyncControls();
             };
@@ -283,6 +323,7 @@ internal sealed partial class AnnotateWindow : Window
             {
                 canvas.CurrentStroke = size;
                 canvas.ApplyStyle();
+                SavePersistedToolDefaults();
                 SyncControls();
             };
             strokeButtons.Add(b);

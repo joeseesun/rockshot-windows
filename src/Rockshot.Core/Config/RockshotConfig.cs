@@ -134,7 +134,7 @@ public sealed class RockshotConfig
         public string EndpointModel { get; set; } = "";
     }
 
-    /// <summary>[annotate] 段：标注水印、记忆的非白色背景纯色/内边色与默认侧栏展开状态。</summary>
+    /// <summary>[annotate] 段：标注工具默认值、水印、记忆的非白色背景纯色/内边色与默认侧栏展开状态。</summary>
     public sealed class AnnotateSection
     {
         public string WatermarkText { get; set; } = "";
@@ -142,6 +142,17 @@ public sealed class RockshotConfig
         public string LastInsetColor { get; set; } = "#0F172A";
         public bool ShowSidebarOnOpen { get; set; } = true;
         public bool ScrollWheelAdjustEnabled { get; set; } = true;
+        public double StrokeWidth { get; set; } = 4.0;
+        public string Color { get; set; } = "#EF4444";
+        public string DashStyle { get; set; } = "solid";
+        public double CornerRadius { get; set; } = 3.0;
+        public int BlurIntensity { get; set; } = 10;
+        public double FontSize { get; set; } = 22.0;
+        public bool FontBold { get; set; } = true;
+        public string BlurStyle { get; set; } = "pixelated";
+        public string ArrowPathStyle { get; set; } = "straight";
+        public string ArrowBodyStyle { get; set; } = "tapered";
+        public bool ArrowOutline { get; set; } = true;
     }
 
     public sealed class AfterCaptureSection

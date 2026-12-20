@@ -4,7 +4,7 @@
 
 A screenshot tool and clipboard history in one small Windows app. It is the Windows edition of [Rockshot for macOS](https://github.com/joeseesun/rockshot), with the same features and data format.
 
-> **v0.6.12 稳定性更新 · Stability update**：修复选区遮罩被外部关闭后锁死、录屏中途关窗与退出后桌面图标残留隐藏、2K/4K 软件编码崩溃与停止录制无限等待、网络路径与无归属弹窗假死，并默认展开标注美化边框栏（`show_sidebar_on_open = true`）。Fixes stuck selection overlays, recording teardown and hidden desktop icons, 2K/4K software H.264 crashes and unbounded stop waits, UNC-path and unowned-dialog stalls; the annotate beautify sidebar now opens by default.
+> **v0.6.13 体验更新 · Usability update**：标注工具参数（线宽、颜色、线型、圆角、打码强度与样式、字号加粗、箭头样式）现已跨会话持久化到 `config.toml` `[annotate]`，画完选中后调整及滚轮调参均会自动记住，且打码强度与线宽语义隔离。Annotation tool defaults (stroke width, color, dash style, corner radius, blur intensity & style, font size/bold, arrow style) now persist across sessions in `config.toml` `[annotate]`, including edits to selected items and mouse-wheel adjustments, with blur intensity isolated from stroke width.
 
 ## 功能 · Features
 

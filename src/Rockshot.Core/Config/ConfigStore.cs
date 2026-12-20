@@ -149,6 +149,17 @@ public sealed class ConfigStore
         r.String("annotate", "last_inset_color", v => c.Annotate.LastInsetColor = v);
         r.Bool("annotate", "show_sidebar_on_open", v => c.Annotate.ShowSidebarOnOpen = v);
         r.Bool("annotate", "scroll_wheel_adjust_enabled", v => c.Annotate.ScrollWheelAdjustEnabled = v);
+        r.Double("annotate", "stroke_width", v => c.Annotate.StrokeWidth = v, 1, 20);
+        r.String("annotate", "color", v => c.Annotate.Color = v);
+        r.String("annotate", "dash_style", v => c.Annotate.DashStyle = v, "solid", "dashed", "dotted");
+        r.Double("annotate", "corner_radius", v => c.Annotate.CornerRadius = v, 0, 80);
+        r.Int("annotate", "blur_intensity", v => c.Annotate.BlurIntensity = v, 1, 40);
+        r.Double("annotate", "font_size", v => c.Annotate.FontSize = v, 8, 144);
+        r.Bool("annotate", "font_bold", v => c.Annotate.FontBold = v);
+        r.String("annotate", "blur_style", v => c.Annotate.BlurStyle = v, "pixelated", "gaussian", "skeleton", "solid", "mosaic", "blur");
+        r.String("annotate", "arrow_path_style", v => c.Annotate.ArrowPathStyle = v, "straight", "curvedLeft", "curvedRight", "left", "right");
+        r.String("annotate", "arrow_body_style", v => c.Annotate.ArrowBodyStyle = v, "classic", "tapered");
+        r.Bool("annotate", "arrow_outline", v => c.Annotate.ArrowOutline = v);
 
         r.Bool("capture.after.screenshot", "save", v => c.AfterCapture.Save = v);
         r.Bool("capture.after.screenshot", "quick_access", v => c.AfterCapture.QuickAccess = v);
@@ -256,6 +267,17 @@ public sealed class ConfigStore
         Set(doc, "annotate", "last_inset_color", c.Annotate.LastInsetColor);
         Set(doc, "annotate", "show_sidebar_on_open", c.Annotate.ShowSidebarOnOpen);
         Set(doc, "annotate", "scroll_wheel_adjust_enabled", c.Annotate.ScrollWheelAdjustEnabled);
+        Set(doc, "annotate", "stroke_width", c.Annotate.StrokeWidth);
+        Set(doc, "annotate", "color", c.Annotate.Color);
+        Set(doc, "annotate", "dash_style", c.Annotate.DashStyle);
+        Set(doc, "annotate", "corner_radius", c.Annotate.CornerRadius);
+        Set(doc, "annotate", "blur_intensity", (long)c.Annotate.BlurIntensity);
+        Set(doc, "annotate", "font_size", c.Annotate.FontSize);
+        Set(doc, "annotate", "font_bold", c.Annotate.FontBold);
+        Set(doc, "annotate", "blur_style", c.Annotate.BlurStyle);
+        Set(doc, "annotate", "arrow_path_style", c.Annotate.ArrowPathStyle);
+        Set(doc, "annotate", "arrow_body_style", c.Annotate.ArrowBodyStyle);
+        Set(doc, "annotate", "arrow_outline", c.Annotate.ArrowOutline);
 
         Set(doc, "capture.after.screenshot", "save", c.AfterCapture.Save);
         Set(doc, "capture.after.screenshot", "quick_access", c.AfterCapture.QuickAccess);
