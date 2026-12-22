@@ -107,6 +107,7 @@ internal sealed class PinHudPill : Border
             PinHudKind.Recognizing => L10n.T("pin.hud.recognizing"),
             PinHudKind.CopiedText => string.Format(L10n.T("pin.hud.copiedText"), hud.Value),
             PinHudKind.Beautify => L10n.T(hud.Flag ? "pin.hud.beautifyOn" : "pin.hud.beautifyOff"),
+            PinHudKind.Annotated => L10n.T("pin.hud.annotated"),
             _ => L10n.T("pin.hud.noText"),
         };
         Visibility = Visibility.Visible;
@@ -163,13 +164,14 @@ internal sealed class PinMoveControlBar : Grid
     private readonly Button closeBtn;
     private readonly FrameworkElement grip;
     private readonly Button zoomBtn;
+    private readonly Button annotateBtn;
     private readonly Button translateBtn;
     private readonly Button beautifyBtn;
     private readonly Button shelfBtn;
     private readonly Button microCloseBtn;
     private PinChromeDensity density = PinChromeDensity.Full;
 
-    public PinMoveControlBar(Action onDragStart, Action onClose, Action onResetZoom, Action onTranslate, Action onToggleBeautify, Action onCollapse)
+    public PinMoveControlBar(Action onDragStart, Action onClose, Action onResetZoom, Action onAnnotate, Action onTranslate, Action onToggleBeautify, Action onCollapse)
     {
         VerticalAlignment = VerticalAlignment.Top;
         HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -178,6 +180,8 @@ internal sealed class PinMoveControlBar : Grid
         closeBtn = MakeMiniButton("✕", onClose);
         grip = MakeGrip(onDragStart);
         zoomBtn = MakePillButton("100%", onResetZoom);
+        annotateBtn = MakeMiniButton("✎", onAnnotate);
+        annotateBtn.ToolTip = L10n.T("pin.annotate");
         translateBtn = MakeMiniButton("译", onTranslate);
         beautifyBtn = MakeMiniButton("▣", onToggleBeautify);
         shelfBtn = MakeMiniButton("⇥", onCollapse);
@@ -186,6 +190,7 @@ internal sealed class PinMoveControlBar : Grid
         row.Children.Add(closeBtn);
         row.Children.Add(grip);
         row.Children.Add(zoomBtn);
+        row.Children.Add(annotateBtn);
         row.Children.Add(translateBtn);
         row.Children.Add(beautifyBtn);
         row.Children.Add(shelfBtn);
@@ -223,9 +228,9 @@ internal sealed class PinMoveControlBar : Grid
         Children.Add(microCloseBtn);
     }
 
-    public void SetHovered(bool isHovered, bool isGhost)
+    public void SetHovered(bool isHovered, bool isGhost, bool isAnnotating = false)
     {
-        Visibility = isHovered && !isGhost ? Visibility.Visible : Visibility.Collapsed;
+        Visibility = isHovered && !isGhost && !isAnnotating ? Visibility.Visible : Visibility.Collapsed;
     }
 
     public void UpdateLayout(double viewportWidth, double viewportHeight, int zoomPercent, bool isBeautified)
@@ -247,6 +252,7 @@ internal sealed class PinMoveControlBar : Grid
         bar.Margin = new Thickness(0, compact ? 5 : 8, 0, 0);
         closeBtn.Width = closeBtn.Height = compact ? 20 : 22;
         zoomBtn.FontSize = compact ? 10.5 : 11.5;
+        annotateBtn.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         translateBtn.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         beautifyBtn.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         shelfBtn.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;

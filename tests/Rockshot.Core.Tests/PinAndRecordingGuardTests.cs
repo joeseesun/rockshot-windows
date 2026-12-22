@@ -112,9 +112,34 @@ public class PinAndRecordingGuardTests
         Assert.Equal(PinKey.Collapse, PinKeys.Resolve("E", false, false));
         Assert.Equal(PinKey.RecognizeText, PinKeys.Resolve("O", false, false));
         Assert.Equal(PinKey.ToggleBeautify, PinKeys.Resolve("B", false, false));
+        Assert.Equal(PinKey.ToggleAnnotate, PinKeys.Resolve("A", false, false));
+        Assert.Equal(PinKey.ToggleAnnotate, PinKeys.Resolve("a", false, false));
+        Assert.Null(PinKeys.Resolve("A", true, false));
         Assert.Null(PinKeys.Resolve("T", true, false));
         Assert.Null(new PinHud(PinHudKind.Recognizing).Duration);
         Assert.Equal(TimeSpan.FromSeconds(1.6), new PinHud(PinHudKind.NoText).Duration);
+        Assert.Equal(TimeSpan.FromSeconds(1.1), new PinHud(PinHudKind.Annotated).Duration);
+    }
+
+    [Fact]
+    public void AnnotateToolbarLayoutPlacesBelowFlipsAboveAndClampsX()
+    {
+        var area = new PinRect(0, 0, 1920, 1040);
+
+        var below = PinAnnotateToolbarLayout.Place(new PinRect(700, 300, 400, 260), 480, 56, area);
+        Assert.False(below.PlacedAbove);
+        Assert.Equal(568, below.Frame.Y);
+        Assert.Equal(660, below.Frame.X);
+
+        var above = PinAnnotateToolbarLayout.Place(new PinRect(700, 780, 400, 240), 480, 56, area);
+        Assert.True(above.PlacedAbove);
+        Assert.Equal(716, above.Frame.Y);
+
+        var leftClamp = PinAnnotateToolbarLayout.Place(new PinRect(10, 300, 120, 100), 480, 56, area);
+        Assert.Equal(8, leftClamp.Frame.X);
+
+        var rightClamp = PinAnnotateToolbarLayout.Place(new PinRect(1800, 300, 110, 100), 480, 56, area);
+        Assert.Equal(1912, rightClamp.Frame.Right);
     }
 
     [Fact]

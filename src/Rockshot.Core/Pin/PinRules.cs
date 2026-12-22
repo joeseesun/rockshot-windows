@@ -479,11 +479,11 @@ public static class PinChromeLayout
 // MARK: - Keys & HUD
 // ============================================================
 
-public enum PinKey { TranslateText, OpacityDown, OpacityUp, Collapse, RecognizeText, ToggleBeautify }
+public enum PinKey { TranslateText, OpacityDown, OpacityUp, Collapse, RecognizeText, ToggleBeautify, ToggleAnnotate }
 
 public static class PinKeys
 {
-    /// <summary>钉图获得焦点时的单键命令：T 翻译文字、[ ] 透明度、E 收纳至右侧架、O 识别文字、B 边框美化。带 Ctrl/Alt 的组合不算。</summary>
+    /// <summary>钉图获得焦点时的单键命令：T 翻译文字、[ ] 透明度、E 收纳至右侧架、O 识别文字、B 边框美化、A 原地标注。带 Ctrl/Alt 的组合不算。</summary>
     public static PinKey? Resolve(string key, bool ctrl, bool alt) => ctrl || alt ? null : key.ToUpperInvariant() switch
     {
         "T" => PinKey.TranslateText,
@@ -492,11 +492,12 @@ public static class PinKeys
         "E" => PinKey.Collapse,
         "O" => PinKey.RecognizeText,
         "B" => PinKey.ToggleBeautify,
+        "A" => PinKey.ToggleAnnotate,
         _ => null,
     };
 }
 
-public enum PinHudKind { Opacity, Zoom, Recognizing, CopiedText, NoText, Beautify }
+public enum PinHudKind { Opacity, Zoom, Recognizing, CopiedText, NoText, Beautify, Annotated }
 
 public readonly record struct PinHud(PinHudKind Kind, int Value = 0, bool Flag = false)
 {
@@ -507,4 +508,58 @@ public readonly record struct PinHud(PinHudKind Kind, int Value = 0, bool Flag =
         PinHudKind.CopiedText or PinHudKind.NoText => TimeSpan.FromSeconds(1.6),
         _ => TimeSpan.FromSeconds(1.1),
     };
+}
+
+// ============================================================
+// MARK: - In-place annotation toolbar layout
+// ============================================================
+
+/// <summary>钉图外挂标注悬浮条定位规则（Y 向下）：优先停在钉图正下方，贴底自动翻到正上方并夹紧到工作区内。</summary>
+public static class PinAnnotateToolbarLayout
+{
+    public readonly record struct ToolbarPlacement(PinRect Frame, bool PlacedAbove);
+
+    public static ToolbarPlacement Place(
+        PinRect pinFrame,
+        double toolbarWidth,
+        double toolbarHeight,
+        PinRect workArea,
+        double gap = 8,
+        double margin = 8)
+    {
+        var minX = workArea.X + margin;
+        var maxX = Math.Max(minX, workArea.Right - margin - toolbarWidth);
+        var x = Math.Clamp(pinFrame.CenterX - toolbarWidth / 2, minX, maxX);
+
+        var minY = workArea.Y + margin;
+        var maxY = Math.Max(minY, workArea.Bottom - margin - toolbarHeight);
+
+        var belowY = pinFrame.Bottom + gap;
+        bool placedAbove;
+        double idealY;
+        if (belowY + toolbarHeight <= workArea.Bottom - margin)
+        {
+            placedAbove = false;
+            idealY = belowY;
+        }
+        else
+        {
+            var aboveY = pinFrame.Y - gap - toolbarHeight;
+            if (aboveY >= minY)
+            {
+                placedAbove = true;
+                idealY = aboveY;
+            }
+            else
+            {
+                var spaceBelow = workArea.Bottom - pinFrame.Bottom;
+                var spaceAbove = pinFrame.Y - workArea.Y;
+                placedAbove = spaceAbove > spaceBelow;
+                idealY = placedAbove ? aboveY : belowY;
+            }
+        }
+
+        var y = Math.Clamp(idealY, minY, maxY);
+        return new ToolbarPlacement(new PinRect(x, y, toolbarWidth, toolbarHeight), placedAbove);
+    }
 }

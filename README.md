@@ -4,7 +4,7 @@
 
 A screenshot tool and clipboard history in one small Windows app. It is the Windows edition of [Rockshot for macOS](https://github.com/joeseesun/rockshot), with the same features and data format.
 
-> **v0.6.13 体验更新 · Usability update**：标注工具参数（线宽、颜色、线型、圆角、打码强度与样式、字号加粗、箭头样式）现已跨会话持久化到 `config.toml` `[annotate]`，画完选中后调整及滚轮调参均会自动记住，且打码强度与线宽语义隔离。Annotation tool defaults (stroke width, color, dash style, corner radius, blur intensity & style, font size/bold, arrow style) now persist across sessions in `config.toml` `[annotate]`, including edits to selected items and mouse-wheel adjustments, with blur intensity isolated from stroke width.
+> **v0.6.14 体验更新 · Usability update**：**超级钉图统一原地标注**——按 `A` 或点顶部铅笔即可在钉图上直接启动外挂悬浮工具条，完整复用主标注引擎（选择、矩形/椭圆/箭头/直线、画笔/荧光笔、多行中文 IME 文字与样式条、真实马赛克/模糊、聚光灯、序号、撤销重做、`Ctrl+E` 一键进完整编辑器），标注非破坏性挂载在干净原图上并与边框美化隔离。Super Pin now supports unified in-place annotation (`A` or pen icon) with an attached floating toolbar reusing the main `AnnotateDocument` + `AnnotateCanvas` engine (multiline IME text & style bar, selection, shapes, arrows, pen/highlighter, real mosaic/blur, spotlight, counters, undo/redo, `Ctrl+E` full editor), kept non-destructively beneath border beautify.
 
 ## 功能 · Features
 

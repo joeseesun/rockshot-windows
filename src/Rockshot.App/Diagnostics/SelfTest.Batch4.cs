@@ -39,6 +39,13 @@ internal sealed partial class SelfTest
             w.ToggleBeautify();
             if (w.IsBeautified) throw new InvalidOperationException("pin beautify did not toggle off");
 
+            w.Perform(PinKey.ToggleAnnotate);
+            await Idle(200);
+            if (!w.IsAnnotating) throw new InvalidOperationException("pin in-place annotate did not enter");
+            w.CancelAnnotate();
+            await Idle(150);
+            if (w.IsAnnotating) throw new InvalidOperationException("pin in-place annotate did not exit");
+
             w.Perform(PinKey.Collapse);
             await Idle(300);
             if (!w.IsTuckedInShelf || w.IsVisible || PinShelfManager.Shared.Count < 1)

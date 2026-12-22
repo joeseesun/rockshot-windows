@@ -21,6 +21,7 @@ using Rockshot.App.Capture;
 using Rockshot.App.Clipboard;
 using Rockshot.App.Infrastructure;
 using Rockshot.App.Ocr;
+using Rockshot.Core.Annotate;
 using Rockshot.Core.Config;
 using Rockshot.Core.Pin;
 using Rockshot.Core.Storage;
@@ -35,10 +36,13 @@ internal sealed class PinWindow : Window
 
     private readonly Guid id = Guid.NewGuid();
     private readonly BitmapSource cleanImage;
+    private BitmapSource annotatedBaseImage;
     private BitmapSource image;
     private readonly Int32Rect? screenRect;
     private readonly Canvas viewport = new() { ClipToBounds = true };
     private readonly Image img;
+    private readonly Grid annotateHost = new() { Visibility = Visibility.Collapsed };
+    private readonly Canvas annotateTextOverlay = new();
     private readonly PixelGridLayer grid = new();
     private readonly PinHudPill hud = new();
     private readonly PinUnlockPill unlock;
@@ -47,6 +51,14 @@ internal sealed class PinWindow : Window
     private PinGhostSession ghost;
     private bool isBeautified;
     private bool isTuckedInShelf;
+    private bool isAnnotating;
+    private AnnotateDocument? annotateDoc;
+    private AnnotateCanvas? annotateCanvas;
+    private AnnotateDocument.Snapshot? preAnnotateSnapshot;
+    private PinAnnotateToolbarWindow? annotateToolbar;
+    private TextBox? textEditor;
+    private string textEditorOriginal = "";
+    private bool textEditorIsNew;
     private double zoom = 1;
     private double baseWidth;
     private double baseHeight;
@@ -65,6 +77,7 @@ internal sealed class PinWindow : Window
     public double Zoom => zoom;
     public bool IsGhost => ghost.IsActive;
     public bool IsBeautified => isBeautified;
+    public bool IsAnnotating => isAnnotating;
     public bool IsTuckedInShelf => isTuckedInShelf;
     public bool IsGridVisible => grid.IsGridVisible;
     public PinEdgeTab? EdgeTab { get; private set; }
@@ -73,8 +86,9 @@ internal sealed class PinWindow : Window
     private PinWindow(BitmapSource image, Int32Rect? screenRect)
     {
         cleanImage = image;
+        annotatedBaseImage = image;
         isBeautified = ConfigAccessor?.Invoke().QuickAccess.PinBeautifyEnabled ?? false;
-        this.image = isBeautified ? RenderBeautified(cleanImage) : cleanImage;
+        this.image = isBeautified ? RenderBeautified(annotatedBaseImage) : annotatedBaseImage;
         this.screenRect = screenRect;
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
@@ -92,11 +106,13 @@ internal sealed class PinWindow : Window
             onDragStart: BeginWindowDrag,
             onClose: Close,
             onResetZoom: () => ZoomAt(1),
+            onAnnotate: () => Perform(PinKey.ToggleAnnotate),
             onTranslate: () => Perform(PinKey.TranslateText),
             onToggleBeautify: () => Perform(PinKey.ToggleBeautify),
             onCollapse: () => Perform(PinKey.Collapse));
         var stage = new Grid();
         stage.Children.Add(viewport);
+        stage.Children.Add(annotateHost);
         stage.Children.Add(grid);
         stage.Children.Add(moveBar);
         stage.Children.Add(hud);
@@ -138,12 +154,15 @@ internal sealed class PinWindow : Window
             ReleaseMouseCapture();
         };
         MouseWheel += OnWheel;
-        MouseEnter += (_, _) => moveBar.SetHovered(true, ghost.IsActive);
-        MouseLeave += (_, _) => moveBar.SetHovered(false, ghost.IsActive);
+        MouseEnter += (_, _) => moveBar.SetHovered(true, ghost.IsActive, isAnnotating);
+        MouseLeave += (_, _) => moveBar.SetHovered(false, ghost.IsActive, isAnnotating);
+        LocationChanged += (_, _) => RepositionAnnotateToolbar();
+        SizeChanged += (_, _) => RepositionAnnotateToolbar();
         KeyDown += OnKey;
         ghostTimer.Tick += (_, _) => UpdateGhostHitTest();
         Closed += (_, _) =>
         {
+            DetachAnnotateToolbar();
             ghostTimer.Stop();
             EdgeTab?.Close();
             if (isTuckedInShelf) PinShelfManager.Shared.CloseEntry(id);
@@ -269,6 +288,7 @@ internal sealed class PinWindow : Window
 
     private void OnWheel(object sender, MouseWheelEventArgs e)
     {
+        if (isAnnotating) return;
         if (Keyboard.Modifiers == ModifierKeys.Control)
         {
             SetOpacity(PinOpacity.Adjust(Opacity, e.Delta > 0 ? PinOpacity.Step : -PinOpacity.Step));
@@ -308,6 +328,82 @@ internal sealed class PinWindow : Window
 
     private void OnKey(object sender, KeyEventArgs e)
     {
+        if (isAnnotating)
+        {
+            if (textEditor is not null) return;
+            var aMods = Keyboard.Modifiers;
+            if (e.Key == Key.Escape)
+            {
+                if (annotateCanvas is { Selected: not null })
+                {
+                    annotateCanvas.ClearSelection();
+                    annotateToolbar?.Sync();
+                }
+                else
+                {
+                    CancelAnnotate();
+                }
+                e.Handled = true;
+                return;
+            }
+            if (e.Key is Key.Enter or Key.Return && aMods == ModifierKeys.None)
+            {
+                CommitAnnotate();
+                e.Handled = true;
+                return;
+            }
+            if (aMods == ModifierKeys.Control)
+            {
+                switch (e.Key)
+                {
+                    case Key.Z: annotateCanvas?.Undo(); annotateToolbar?.Sync(); e.Handled = true; return;
+                    case Key.Y: annotateCanvas?.Redo(); annotateToolbar?.Sync(); e.Handled = true; return;
+                    case Key.C: CommitAnnotate(copyAfter: true); e.Handled = true; return;
+                    case Key.E: OpenFullEditor(); e.Handled = true; return;
+                }
+            }
+            if (aMods == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key == Key.Z)
+            {
+                annotateCanvas?.Redo();
+                annotateToolbar?.Sync();
+                e.Handled = true;
+                return;
+            }
+            if (aMods == ModifierKeys.None)
+            {
+                if (e.Key is Key.Delete or Key.Back)
+                {
+                    annotateCanvas?.DeleteSelected();
+                    annotateToolbar?.Sync();
+                    e.Handled = true;
+                    return;
+                }
+                var mappedTool = e.Key switch
+                {
+                    Key.V => AnnotateTool.Select,
+                    Key.R => AnnotateTool.Rectangle,
+                    Key.F => AnnotateTool.FilledRectangle,
+                    Key.O => AnnotateTool.Ellipse,
+                    Key.A => AnnotateTool.Arrow,
+                    Key.L => AnnotateTool.Line,
+                    Key.T => AnnotateTool.Text,
+                    Key.P => AnnotateTool.Pen,
+                    Key.H => AnnotateTool.Highlighter,
+                    Key.B => AnnotateTool.Blur,
+                    Key.S => AnnotateTool.Spotlight,
+                    Key.N => AnnotateTool.Counter,
+                    _ => (AnnotateTool?)null,
+                };
+                if (mappedTool is { } tool && annotateCanvas is not null)
+                {
+                    SelectAnnotateTool(tool);
+                    e.Handled = true;
+                    return;
+                }
+            }
+            return;
+        }
+
         if (e.Key == Key.Escape) { Close(); e.Handled = true; return; }
         var mods = Keyboard.Modifiers;
         if (mods == ModifierKeys.Control)
@@ -393,23 +489,253 @@ internal sealed class PinWindow : Window
             case PinKey.Collapse: TuckToRightShelf(); break;
             case PinKey.RecognizeText: _ = RecognizeTextAsync(); break;
             case PinKey.ToggleBeautify: ToggleBeautify(); break;
+            case PinKey.ToggleAnnotate: ToggleAnnotate(); break;
         }
+    }
+
+    public void ToggleAnnotate()
+    {
+        if (isAnnotating) CommitAnnotate();
+        else BeginAnnotate();
+    }
+
+    public void BeginAnnotate()
+    {
+        if (isAnnotating) return;
+        SetGhost(false);
+
+        if (annotateDoc is null || annotateCanvas is null)
+        {
+            annotateDoc = new AnnotateDocument(cleanImage) { Background = BackgroundStyle.None };
+            annotateCanvas = new AnnotateCanvas(annotateDoc) { Tool = AnnotateTool.Arrow };
+            annotateCanvas.Changed += () => annotateToolbar?.Sync();
+            annotateCanvas.SelectionChanged += () => annotateToolbar?.Sync();
+            annotateCanvas.TextEditRequested += ShowPinTextEditor;
+            annotateCanvas.CommitActiveTextEditRequested += CommitPinTextEditor;
+
+            var innerSurface = new Grid { Width = cleanImage.PixelWidth, Height = cleanImage.PixelHeight };
+            innerSurface.Children.Add(annotateCanvas);
+            innerSurface.Children.Add(annotateTextOverlay);
+            var viewbox = new Viewbox { Stretch = Stretch.Uniform, Child = innerSurface };
+            annotateHost.Children.Clear();
+            annotateHost.Children.Add(viewbox);
+        }
+
+        preAnnotateSnapshot = annotateDoc.Save();
+        isAnnotating = true;
+        moveBar.SetHovered(false, ghost.IsActive, isAnnotating: true);
+
+        // 编辑期隐藏美化边距，保证标注画布与干净原图像素 1:1 对齐。
+        if (isBeautified)
+        {
+            ApplyDisplayedImage(annotatedBaseImage);
+        }
+
+        viewport.Visibility = Visibility.Collapsed;
+        annotateHost.Visibility = Visibility.Visible;
+        grid.Visibility = Visibility.Collapsed;
+
+        annotateToolbar = new PinAnnotateToolbarWindow(
+            owner: this,
+            canvas: annotateCanvas,
+            onSelectTool: SelectAnnotateTool,
+            onOpenFullEditor: OpenFullEditor,
+            onCopy: () => CommitAnnotate(copyAfter: true),
+            onCancel: CancelAnnotate,
+            onCommit: () => CommitAnnotate(),
+            onStyleChanged: SyncActivePinTextEditorAppearance,
+            onRefocusEditor: () => { if (textEditor is not null) Dispatcher.BeginInvoke(() => textEditor?.Focus()); },
+            isEditingText: () => textEditor is not null);
+        annotateToolbar.Show();
+        RepositionAnnotateToolbar();
+        annotateCanvas.Focus();
+    }
+
+    public void CommitAnnotate(bool copyAfter = false)
+    {
+        if (!isAnnotating || annotateDoc is null) return;
+        CommitPinTextEditor();
+        annotatedBaseImage = AnnotateRenderer.Export(annotateDoc);
+        DetachAnnotateToolbar();
+        isAnnotating = false;
+        annotateHost.Visibility = Visibility.Collapsed;
+        viewport.Visibility = Visibility.Visible;
+        grid.Visibility = Visibility.Visible;
+        ApplyDisplayedImage(isBeautified ? RenderBeautified(annotatedBaseImage) : annotatedBaseImage);
+        if (copyAfter) ClipboardWriter.WriteImage(image, null, ingest: true);
+        else hud.Show(new PinHud(PinHudKind.Annotated));
+    }
+
+    public void CancelAnnotate()
+    {
+        if (!isAnnotating || annotateDoc is null) return;
+        CancelPinTextEditor();
+        if (preAnnotateSnapshot is { } snap)
+        {
+            annotateDoc.Restore(snap);
+            preAnnotateSnapshot = null;
+        }
+        DetachAnnotateToolbar();
+        isAnnotating = false;
+        annotateHost.Visibility = Visibility.Collapsed;
+        viewport.Visibility = Visibility.Visible;
+        grid.Visibility = Visibility.Visible;
+        ApplyDisplayedImage(isBeautified ? RenderBeautified(annotatedBaseImage) : annotatedBaseImage);
+    }
+
+    private void OpenFullEditor()
+    {
+        if (isAnnotating) CommitAnnotate();
+        OpenInEditor?.Invoke(annotatedBaseImage);
+        Close();
+    }
+
+    private void SelectAnnotateTool(AnnotateTool tool)
+    {
+        if (annotateCanvas is null) return;
+        CommitPinTextEditor();
+        annotateCanvas.Tool = tool;
+        annotateToolbar?.Sync();
+        annotateCanvas.Focus();
+    }
+
+    private void DetachAnnotateToolbar()
+    {
+        annotateToolbar?.Close();
+        annotateToolbar = null;
+    }
+
+    private void RepositionAnnotateToolbar()
+    {
+        if (!isAnnotating || annotateToolbar is null) return;
+        var monitor = MonitorHere();
+        annotateToolbar.Reposition(ImageFrame(), Dips(monitor.WorkArea, monitor));
+    }
+
+    private void ApplyDisplayedImage(BitmapSource next)
+    {
+        image = next;
+        img.Source = image;
+        var (scaleX, scaleY) = Native.MonitorDpiScale(MonitorHere().Handle, Scale);
+        baseWidth = image.PixelWidth / scaleX;
+        baseHeight = image.PixelHeight / scaleY;
+        ApplySize();
+    }
+
+    private void ShowPinTextEditor(Point at, TextAnnotation t)
+    {
+        CommitPinTextEditor();
+        if (annotateCanvas is null) return;
+        textEditorOriginal = t.Text;
+        textEditorIsNew = !annotateCanvas.Document.Items.Contains(t);
+        annotateCanvas.EditingText = t;
+
+        var box = new TextBox
+        {
+            Text = t.Text,
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            BorderBrush = new SolidColorBrush(Color.FromRgb(0x3B, 0x82, 0xF6)),
+            BorderThickness = new Thickness(1),
+            Tag = t,
+        };
+        textEditor = box;
+        SyncActivePinTextEditorAppearance();
+        annotateTextOverlay.Children.Add(box);
+
+        box.LostKeyboardFocus += (_, e) =>
+        {
+            if (annotateToolbar?.OwnsFocus(e.NewFocus) == true) return;
+            CommitPinTextEditor();
+        };
+        box.PreviewKeyDown += (_, e) =>
+        {
+            var isEnter = e.Key is Key.Enter or Key.Return;
+            var action = TextAnnotationRules.ResolveEditKey(
+                isEnter,
+                e.Key == Key.Escape,
+                Keyboard.Modifiers.HasFlag(ModifierKeys.Control),
+                Keyboard.Modifiers.HasFlag(ModifierKeys.Alt));
+            switch (action)
+            {
+                case TextEditKeyAction.Commit:
+                    CommitPinTextEditor();
+                    annotateCanvas?.Focus();
+                    e.Handled = true;
+                    break;
+                case TextEditKeyAction.Cancel:
+                    CancelPinTextEditor();
+                    annotateCanvas?.Focus();
+                    e.Handled = true;
+                    break;
+            }
+        };
+
+        annotateToolbar?.Sync();
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (textEditor is null) return;
+            textEditor.Focus();
+            if (!string.IsNullOrEmpty(textEditor.Text)) textEditor.SelectAll();
+        });
+    }
+
+    private void SyncActivePinTextEditorAppearance()
+    {
+        if (textEditor is not { Tag: TextAnnotation t } box || annotateCanvas is null) return;
+        var origin = annotateCanvas.ToCanvas(t.Origin);
+        var size = TextAnnotationRules.ClampFontSize(t.FontSize);
+        var (padX, padY) = TextAnnotationRules.LabelPadding(size, t.HasBackground);
+        box.FontSize = size;
+        box.FontFamily = new FontFamily(t.FontFamilyName);
+        box.FontWeight = t.Bold ? FontWeights.SemiBold : FontWeights.Normal;
+        box.Foreground = new SolidColorBrush(t.Color);
+        box.CaretBrush = new SolidColorBrush(t.Color);
+        box.Padding = new Thickness(padX, padY, padX, padY);
+        var bgColor = t.HasBackground
+            ? t.Background
+            : ContrastHalo.IsLightColor(t.Color.R, t.Color.G, t.Color.B)
+                ? Color.FromArgb(0xCC, 0x18, 0x18, 0x1B)
+                : Color.FromArgb(0xCC, 0xFF, 0xFF, 0xFF);
+        box.Background = new SolidColorBrush(bgColor);
+        box.MinWidth = t.MaxWidth is > 0 ? Math.Max(60, t.MaxWidth.Value + padX * 2) : 60;
+        box.MaxWidth = t.MaxWidth is > 0
+            ? Math.Max(60, t.MaxWidth.Value + padX * 2 + 4)
+            : Math.Max(120, cleanImage.PixelWidth - origin.X - 8);
+        Canvas.SetLeft(box, origin.X - 1);
+        Canvas.SetTop(box, origin.Y - 1);
+    }
+
+    private void CommitPinTextEditor()
+    {
+        if (textEditor is not { } box) return;
+        textEditor = null;
+        annotateTextOverlay.Children.Remove(box);
+        annotateCanvas?.FinishTextEdit((TextAnnotation)box.Tag, box.Text);
+        annotateToolbar?.Sync();
+    }
+
+    private void CancelPinTextEditor()
+    {
+        if (textEditor is not { } box) return;
+        textEditor = null;
+        annotateTextOverlay.Children.Remove(box);
+        annotateCanvas?.CancelTextEdit((TextAnnotation)box.Tag, textEditorOriginal, textEditorIsNew);
+        annotateToolbar?.Sync();
     }
 
     public void ToggleBeautify()
     {
+        if (isAnnotating) return;
         isBeautified = !isBeautified;
         if (ConfigAccessor?.Invoke() is { } cfg)
         {
             cfg.QuickAccess.PinBeautifyEnabled = isBeautified;
             SaveConfigAction?.Invoke();
         }
-        image = isBeautified ? RenderBeautified(cleanImage) : cleanImage;
-        img.Source = image;
-        var (scaleX, scaleY) = Native.MonitorDpiScale(MonitorHere().Handle, Scale);
-        baseWidth = image.PixelWidth / scaleX;
-        baseHeight = image.PixelHeight / scaleY;
-        ApplySize();
+        ApplyDisplayedImage(isBeautified ? RenderBeautified(annotatedBaseImage) : annotatedBaseImage);
         hud.Show(new PinHud(PinHudKind.Beautify, Flag: isBeautified));
     }
 
@@ -537,6 +863,7 @@ internal sealed class PinWindow : Window
 
     private void OnLeftDown(object sender, MouseButtonEventArgs e)
     {
+        if (isAnnotating) return;
         if (e.ClickCount == 2) { Close(); return; }
         double x = Left, y = Top;
         DragMove();
@@ -550,6 +877,7 @@ internal sealed class PinWindow : Window
     public void TuckToRightShelf()
     {
         if (isTuckedInShelf) return;
+        if (isAnnotating) CommitAnnotate();
         SetGhost(false);
         var monitor = MonitorHere();
         var dpiScale = Monitors.DpiScale(monitor, Scale);
@@ -562,7 +890,7 @@ internal sealed class PinWindow : Window
             new PinShelfEntry(
                 id,
                 image,
-                cleanImage,
+                annotatedBaseImage,
                 isBeautified,
                 Restore: () => RestoreFromShelf(pin, visible),
                 ClosePin: () => { isTuckedInShelf = false; Close(); }),
@@ -608,9 +936,10 @@ internal sealed class PinWindow : Window
             menu.Items.Add(item);
         }
         Add("pin.copy", () => ClipboardWriter.WriteImage(image, null, ingest: true));
+        Add("pin.annotate", () => Perform(PinKey.ToggleAnnotate));
         Add("pin.ocr", () => Perform(PinKey.RecognizeText));
         Add("pin.translate", () => Perform(PinKey.TranslateText));
-        Add("pin.edit", () => { OpenInEditor?.Invoke(image); Close(); });
+        Add("pin.edit", OpenFullEditor);
         menu.Items.Add(new Separator());
         var beautifyItem = new MenuItem { Header = L10n.T("pin.beautify"), IsCheckable = true, IsChecked = isBeautified };
         beautifyItem.Click += (_, _) => { ToggleBeautify(); beautifyItem.IsChecked = isBeautified; };
