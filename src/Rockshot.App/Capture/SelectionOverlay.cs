@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 依赖 Capture/ScreenGrabber（ScreenImage、Monitors）、Capture/WindowFinder、Capture/SelectionMagnifier、Infrastructure/Native、Infrastructure/L10n、Rockshot.Core.Capture（AreaSelectionStateMachine、SelectionOverlayMath）
  * [OUTPUT]: SelectionMode、SelectionResult（含 PinImmediately）、SelectionSession（Start / RunAsync / ShowForInspection / Completion / Overlays）
- * [POS]: 区域截图、识别文字、取色共用的选区界面。每显示器一个置顶覆盖窗，支持框选、窗口吸附、双层高对比十字线与放大镜，
+ * [POS]: 区域截图、识别文字、取色共用的选区界面。每显示器一个置顶覆盖窗，DWM 可用时暂隐至首帧，超时取消。支持框选、窗口吸附、双层高对比十字线与放大镜，
  *        以及快捷操作：X 切换 HEX/RGB、C 立即复制当前色值、Space 拖拽平移选区、T 立即贴图。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
@@ -42,6 +42,8 @@ internal sealed class SelectionSession
     private readonly TaskCompletionSource<SelectionResult?> done = new();
     private readonly List<SelectionOverlayWindow> overlays = [];
     private readonly DispatcherTimer escapeTimer;
+    private const int FirstFrameTimeoutMs = 2000;
+    private long? firstFrameDeadline;
     private AreaSelectionInteractionMode interactionMode = AreaSelectionInteractionMode.ManualRegion;
     private bool escapeReleasedSinceShow;
     private bool refreezing;
@@ -71,7 +73,7 @@ internal sealed class SelectionSession
         this.shortcutTips = shortcutTips;
         this.refreezeProvider = refreezeProvider;
         escapeTimer = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(40) };
-        escapeTimer.Tick += (_, _) => PollEscape();
+        escapeTimer.Tick += (_, _) => PollCancellation();
     }
 
     internal static SelectionSession Start(
@@ -119,12 +121,13 @@ internal sealed class SelectionSession
 
     internal async Task RefreezeAsync()
     {
-        if (refreezing || DragOwner is not null || refreezeProvider is null || done.Task.IsCompleted) return;
+        if (firstFrameDeadline is not null || refreezing || DragOwner is not null || refreezeProvider is null || done.Task.IsCompleted) return;
         refreezing = true;
         try
         {
             foreach (var o in overlays) o.Hide();
             await Task.Delay(50);
+            if (finishing) return;
             var (freshScreen, freshWindows) = await refreezeProvider();
             if (done.Task.IsCompleted) return;
             screen = freshScreen;
@@ -160,11 +163,9 @@ internal sealed class SelectionSession
 
     private void Show()
     {
-        Native.WasPressed(Native.VK_ESCAPE);
         escapeReleasedSinceShow = (Native.GetAsyncKeyState(Native.VK_ESCAPE) & 0x8000) == 0;
         try
         {
-            var cursorMonitor = Monitors.AtCursor();
             foreach (var monitor in screen.Monitors)
             {
                 var slice = screen.Crop(monitor.Bounds);
@@ -173,20 +174,30 @@ internal sealed class SelectionSession
                 w.Closed += (_, _) => Cancel();
                 overlays.Add(w);
                 w.Show();
+                if (finishing) return;
             }
             if (overlays.Count == 0)
             {
                 Cancel();
                 return;
             }
+            firstFrameDeadline = Environment.TickCount64 + FirstFrameTimeoutMs;
             escapeTimer.Start();
-            ActivatePrimary(cursorMonitor);
+            TryStartInput();
         }
         catch (Exception ex)
         {
             Log.Error("SelectionOverlay show failed", ex);
             Cancel();
         }
+    }
+
+    internal void TryStartInput()
+    {
+        if (firstFrameDeadline is null || PollCancellation() || overlays.Any(o => o.AwaitingFirstFrame)) return;
+        foreach (var o in overlays) o.IsEnabled = true;
+        ActivatePrimary(Monitors.AtCursor());
+        firstFrameDeadline = null;
     }
 
     private void ActivatePrimary(MonitorInfo cursorMonitor)
@@ -198,27 +209,31 @@ internal sealed class SelectionSession
         primary.Focus();
         primary.Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
         {
-            if (finishing || primary.IsActive) return;
+            if (finishing || refreezing || DragOwner is not null || overlays.Any(o => o.IsActive)) return;
             if (primary.Hwnd != IntPtr.Zero) Native.SetForegroundWindow(primary.Hwnd);
             primary.Activate();
             primary.Focus();
         });
     }
 
-    private void PollEscape()
+    internal bool PollCancellation()
     {
-        if (finishing || done.Task.IsCompleted)
+        if (finishing) return true;
+        if (firstFrameDeadline is long deadline && Environment.TickCount64 >= deadline)
         {
-            escapeTimer.Stop();
-            return;
+            Cancel();
+            Log.Warn("SelectionOverlay timed out waiting for the first frame");
+            return true;
         }
-        var down = (Native.GetAsyncKeyState(Native.VK_ESCAPE) & 0x8000) != 0;
+        var state = Native.GetAsyncKeyState(Native.VK_ESCAPE);
+        var down = (state & 0x8000) != 0;
         if (!escapeReleasedSinceShow)
         {
             if (!down) escapeReleasedSinceShow = true;
-            return;
+            return false;
         }
-        if (down) Cancel();
+        if (down || (firstFrameDeadline is not null && (state & 1) != 0)) Cancel();
+        return finishing;
     }
 
     internal void Finish(SelectionResult? result)
@@ -271,6 +286,7 @@ internal sealed class SelectionOverlayWindow : Window
 
     public MonitorInfo Monitor { get; }
     internal IntPtr Hwnd => hwnd;
+    internal bool AwaitingFirstFrame { get; private set; }
 
     private readonly AreaSelectionStateMachine state;
     private bool pickColorPressed;
@@ -302,6 +318,7 @@ internal sealed class SelectionOverlayWindow : Window
         Topmost = true;
         Background = Brushes.Black;
         ShowActivated = false;
+        IsEnabled = false;
         Cursor = Cursors.None;
         // 先放到目标显示器附近；SourceInitialized 里按物理像素精确摆放
         Left = monitor.Bounds.X;
@@ -361,7 +378,15 @@ internal sealed class SelectionOverlayWindow : Window
         {
             hwnd = new WindowInteropHelper(this).Handle;
             Native.SetToolWindow(hwnd, noActivate: false);
+            AwaitingFirstFrame = Native.TrySetCloak(hwnd, true);
+            if (AwaitingFirstFrame)
+                ContentRendered += RevealFirstFrame;
             Place();
+        };
+        Closed += (_, _) =>
+        {
+            ContentRendered -= RevealFirstFrame;
+            hwnd = IntPtr.Zero;
         };
         DpiChanged += (_, _) => Dispatcher.BeginInvoke(Place);
         Loaded += (_, _) =>
@@ -378,13 +403,30 @@ internal sealed class SelectionOverlayWindow : Window
         PreviewKeyUp += OnKeyUp;
         MouseEnter += (_, _) =>
         {
-            if (session.DragOwner is null) Activate();
+            if (IsEnabled && !IsActive && session.DragOwner is null) Activate();
         };
     }
 
-    private void Place() =>
+    private void RevealFirstFrame(object? sender, EventArgs e)
+    {
+        ContentRendered -= RevealFirstFrame;
+        if (hwnd == IntPtr.Zero || session.PollCancellation()) return;
+        if (!Native.TrySetCloak(hwnd, false))
+        {
+            session.Cancel();
+            Log.Warn("SelectionOverlay failed to uncloak");
+            return;
+        }
+        AwaitingFirstFrame = false;
+        session.TryStartInput();
+    }
+
+    private void Place()
+    {
+        if (hwnd == IntPtr.Zero) return;
         Native.SetWindowPos(hwnd, Native.HWND_TOPMOST, Monitor.Bounds.X, Monitor.Bounds.Y, Monitor.Bounds.Width, Monitor.Bounds.Height,
-            Native.SWP_SHOWWINDOW);
+            Native.SWP_NOACTIVATE);
+    }
 
     // ------------------------------------------------------------
     // 坐标：DIP（本窗口）⇄ 物理像素（虚拟屏）

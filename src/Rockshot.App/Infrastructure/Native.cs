@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 user32 / gdi32 / dwmapi / kernel32 / shcore
- *          另含低级键盘钩子（粘贴栈观察 Ctrl+V）、输入穿透开关（钉图临摹）、桌面图标列表（录屏隐藏图标）
+ *          另含低级键盘钩子（粘贴栈观察 Ctrl+V）、输入穿透开关（钉图临摹）、桌面图标列表（录屏隐藏图标）、选区首帧显隐
  * [OUTPUT]: Native（全部 P/Invoke 声明、常量与结构体）
  * [POS]: 应用层唯一的 Win32 互操作入口。其他文件不写 DllImport，只调用这里，
  *        方便集中审查签名与 64 位兼容性。
@@ -109,12 +109,12 @@ internal static partial class Native
     /// <summary>Windows 10 2004+：窗口不出现在任何截屏与录屏里（BitBlt 也看不到）。</summary>
     public const uint WDA_EXCLUDEFROMCAPTURE = 0x11;
     public const int MOD_ALT = 0x1, MOD_CONTROL = 0x2, MOD_SHIFT = 0x4, MOD_WIN = 0x8, MOD_NOREPEAT = 0x4000;
-    public const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10, SWP_SHOWWINDOW = 0x40;
+    public const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10;
     public static readonly IntPtr HWND_TOPMOST = new(-1);
     public const int SRCCOPY = 0x00CC0020, CAPTUREBLT = 0x40000000;
     public const int CURSOR_SHOWING = 0x1;
     public const int DI_NORMAL = 0x3;
-    public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9, DWMWA_CLOAKED = 14;
+    public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9, DWMWA_CLOAK = 13, DWMWA_CLOAKED = 14;
     public const uint GA_ROOT = 2;
     public const uint INPUT_KEYBOARD = 1, KEYEVENTF_KEYUP = 0x2;
     public const uint INPUT_MOUSE = 0, MOUSEEVENTF_WHEEL = 0x0800;
@@ -205,6 +205,7 @@ internal static partial class Native
     // MARK: - dwmapi / kernel32
     // ============================================================
 
+    [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hWnd, int attr, in int value, int size);
     [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hWnd, int attr, out RECT value, int size);
     [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hWnd, int attr, out int value, int size);
     [DllImport("kernel32.dll")] public static extern IntPtr GlobalLock(IntPtr hMem);
@@ -244,6 +245,13 @@ internal static partial class Native
         if (DwmGetWindowAttribute(hWnd, DWMWA_EXTENDED_FRAME_BOUNDS, out RECT r, Marshal.SizeOf<RECT>()) == 0) return r;
         GetWindowRect(hWnd, out r);
         return r;
+    }
+
+    public static bool TrySetCloak(IntPtr hWnd, bool cloak)
+    {
+        try { return DwmSetWindowAttribute(hWnd, DWMWA_CLOAK, cloak ? 1 : 0, sizeof(int)) >= 0; }
+        catch (DllNotFoundException) { return false; }
+        catch (EntryPointNotFoundException) { return false; }
     }
 
     public static bool IsCloaked(IntPtr hWnd) =>
