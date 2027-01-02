@@ -4,7 +4,7 @@
 
 A screenshot tool and clipboard history in one small Windows app. It is the Windows edition of [Rockshot for macOS](https://github.com/joeseesun/rockshot), with the same features and data format.
 
-> **v0.6.14 体验更新 · Usability update**：**超级钉图统一原地标注**——按 `A` 或点顶部铅笔即可在钉图上直接启动外挂悬浮工具条，完整复用主标注引擎（选择、矩形/椭圆/箭头/直线、画笔/荧光笔、多行中文 IME 文字与样式条、真实马赛克/模糊、聚光灯、序号、撤销重做、`Ctrl+E` 一键进完整编辑器），标注非破坏性挂载在干净原图上并与边框美化隔离。Super Pin now supports unified in-place annotation (`A` or pen icon) with an attached floating toolbar reusing the main `AnnotateDocument` + `AnnotateCanvas` engine (multiline IME text & style bar, selection, shapes, arrows, pen/highlighter, real mosaic/blur, spotlight, counters, undo/redo, `Ctrl+E` full editor), kept non-destructively beneath border beautify.
+> **v0.6.15 修复更新 · Bug fix**：修复亮色桌面下开启区域截图时选区遮罩先黑闪一帧的问题——DWM 可用时在首帧 `ContentRendered` 前暂隐遮罩窗口，所有显示器就绪后再启用输入并激活光标所在屏，同时补齐 `Esc` 与 2 秒首帧超时取消保护（感谢 [@Oxidane-bot](https://github.com/Oxidane-bot) 提交 [#9](https://github.com/joeseesun/rockshot-windows/pull/9)，关闭 [#8](https://github.com/joeseesun/rockshot-windows/issues/8)）。Fixed the brief black flash when opening the area selection overlay on bright desktops by using `DWMWA_CLOAK` until each overlay's first `ContentRendered`, enabling input and activating the cursor monitor once ready, with `Esc` and 2s timeout cancellation (thanks [@Oxidane-bot](https://github.com/Oxidane-bot), [#9](https://github.com/joeseesun/rockshot-windows/pull/9), closes [#8](https://github.com/joeseesun/rockshot-windows/issues/8)).
 
 ## 功能 · Features
 
